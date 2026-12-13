@@ -8,6 +8,7 @@ export type Book = {
   rating: number;
   ratingCount: number;
   readTime: string;
+  wordCount: number;
   price: number;
   cover: string;
   accent: string;
@@ -26,6 +27,7 @@ export const books: Book[] = [
     rating: 4.9,
     ratingCount: 284,
     readTime: '5 hr read',
+    wordCount: 68000,
     price: 12.99,
     cover: 'cover-rose',
     accent: 'island',
@@ -42,6 +44,7 @@ export const books: Book[] = [
     rating: 4.8,
     ratingCount: 196,
     readTime: '3 hr read',
+    wordCount: 42000,
     price: 9.99,
     cover: 'cover-sage',
     accent: 'sun',
@@ -57,6 +60,7 @@ export const books: Book[] = [
     rating: 4.7,
     ratingCount: 142,
     readTime: '6 hr read',
+    wordCount: 83000,
     price: 14.99,
     cover: 'cover-blue',
     accent: 'moon',
@@ -72,6 +76,7 @@ export const books: Book[] = [
     rating: 4.9,
     ratingCount: 318,
     readTime: '2 hr read',
+    wordCount: 28000,
     price: 8.99,
     cover: 'cover-yellow',
     accent: 'flower',
@@ -87,6 +92,7 @@ export const books: Book[] = [
     rating: 4.6,
     ratingCount: 173,
     readTime: '4 hr read',
+    wordCount: 61000,
     price: 11.99,
     cover: 'cover-violet',
     accent: 'orbit',
@@ -102,6 +108,7 @@ export const books: Book[] = [
     rating: 4.8,
     ratingCount: 91,
     readTime: '2 hr read',
+    wordCount: 25000,
     price: 10.99,
     cover: 'cover-orange',
     accent: 'harvest',
@@ -117,6 +124,7 @@ export const books: Book[] = [
     rating: 4.7,
     ratingCount: 207,
     readTime: '5 hr read',
+    wordCount: 72000,
     price: 13.99,
     cover: 'cover-green',
     accent: 'leaves',
@@ -132,6 +140,7 @@ export const books: Book[] = [
     rating: 4.8,
     ratingCount: 156,
     readTime: '4 hr read',
+    wordCount: 54000,
     price: 10.99,
     cover: 'cover-pink',
     accent: 'heart',

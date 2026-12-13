@@ -10,41 +10,22 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 import BookCover from './components/BookCover';
+import { Icon, type IconName } from './components/Icon';
 import { books, genres, getBook, type Book } from './data/books';
-
-type IconName = 'book' | 'store' | 'shelf' | 'space' | 'search' | 'heart' | 'arrow' | 'clock' | 'sparkle' | 'close' | 'plus' | 'minus' | 'bookmark' | 'check' | 'menu';
-
-function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  const common = {
-    width: size,
-    height: size,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.8,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true as const,
-  };
-  const shapes: Record<IconName, ReactNode> = {
-    book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z" /><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10h6" /></>,
-    store: <><path d="M3 10v10h18V10M2 4h20l-1.5 6H3.5z" /><path d="M9 20v-6h6v6M7 4v6m5-6v6m5-6v6" /></>,
-    shelf: <><path d="M4 4h16v16H4zM4 9h16M4 15h16M9 4v5m6-5v5M9 15v5m6-5v5" /></>,
-    space: <><path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z" /><path d="m19 3 .7 2.3L22 6l-2.3.7L19 9l-.7-2.3L16 6l2.3-.7z" /></>,
-    search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
-    heart: <path d="M20.8 8.8c0 5.4-8.8 11-8.8 11s-8.8-5.6-8.8-11A4.8 4.8 0 0 1 12 6.4a4.8 4.8 0 0 1 8.8 2.4Z" />,
-    arrow: <><path d="M19 12H5M12 19l-7-7 7-7" /></>,
-    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-    sparkle: <><path d="m12 3 1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8z" /><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" /></>,
-    close: <><path d="m18 6-12 12M6 6l12 12" /></>,
-    plus: <><path d="M12 5v14M5 12h14" /></>,
-    minus: <path d="M5 12h14" />,
-    bookmark: <path d="M6 4h12v17l-6-4-6 4z" />,
-    check: <path d="m5 12 4 4L19 6" />,
-    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
-  };
-  return <svg {...common}>{shapes[name]}</svg>;
-}
+import {
+  BookStudioPage,
+  DictionaryPage,
+  GoalsPage,
+  HighlightsPage,
+  LoginPage,
+  NotepadPage,
+  ProfilePage,
+  RequestsPage,
+  SavedPage,
+  SettingsPage,
+  SpacePage,
+  SubscriptionPage,
+} from './pages/PreviewPages';
 
 function readIds(key: string) {
   const stored = window.localStorage.getItem(key);
@@ -56,8 +37,22 @@ function AppContent() {
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => readIds('readsphere-wishlist'));
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const overflowItems: { label: string; path: string; icon: IconName }[] = [
+    { label: 'Sign in / create account', path: '/login', icon: 'user' },
+    { label: 'Profile', path: '/profile', icon: 'user' },
+    { label: 'Dictionary', path: '/dictionary', icon: 'search' },
+    { label: 'Highlights', path: '/highlights', icon: 'bookmark' },
+    { label: 'Saved quotes', path: '/saved', icon: 'quote' },
+    { label: 'Reading goals', path: '/goals', icon: 'target' },
+    { label: 'Personal notepad', path: '/notepad', icon: 'pen' },
+    { label: 'Book Studio', path: '/studio', icon: 'book' },
+    { label: 'Book requests', path: '/requests', icon: 'list' },
+    { label: 'Rentals & membership', path: '/membership', icon: 'headphones' },
+    { label: 'Settings & security', path: '/settings', icon: 'settings' },
+  ];
 
   useEffect(() => {
     window.localStorage.setItem('readsphere-shelf', shelfIds.join(','));
@@ -112,7 +107,7 @@ function AppContent() {
         </Link>
         <div className="sidebar-label">YOUR LIBRARY</div>
         <nav className="side-nav" aria-label="Main navigation">
-          <NavLink end to="/" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="store" />Discover</NavLink>
+          <NavLink end to="/" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="store" />Store</NavLink>
           <NavLink to="/shelf" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shelf" />My shelf<span className="nav-count">{shelfIds.length}</span></NavLink>
           <NavLink to="/wishlist" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="heart" />Read-list<span className="nav-count">{wishlistIds.length}</span></NavLink>
           <NavLink to="/space" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="space" />Space<span className="soon-dot" /></NavLink>
@@ -137,26 +132,41 @@ function AppContent() {
             <kbd>⌘ K</kbd>
           </form>
           <div className="topbar-actions">
-            <button className="avatar top-avatar" aria-label="Account" onClick={() => notify('Account settings will be available when sign-in is connected.')}>R</button>
+            <div className="overflow-wrap">
+              <button className={`more-button ${moreOpen ? 'active' : ''}`} aria-label="More features" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}><Icon name="menu" size={18} /><span>More</span></button>
+              {moreOpen && <div className="overflow-menu" aria-label="More features menu">{overflowItems.map((item) => <Link key={item.path} to={item.path} onClick={() => setMoreOpen(false)}><Icon name={item.icon} size={16} />{item.label}</Link>)}</div>}
+            </div>
+            <Link to="/profile" className="avatar top-avatar" aria-label="Profile">R</Link>
           </div>
         </header>
 
         <main className="page-content">
           <Routes>
-            <Route path="/" element={<StorePage onOpenSample={openSample} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
+            <Route path="/" element={<StorePage onOpenSample={openSample} wishlistIds={wishlistIds} shelfIds={shelfIds} onToggleWishlist={toggleWishlist} />} />
             <Route path="/search" element={<SearchPage wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
-            <Route path="/book/:id" element={<BookDetailPage shelfIds={shelfIds} wishlistIds={wishlistIds} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} />} />
+            <Route path="/book/:id" element={<BookDetailPage shelfIds={shelfIds} wishlistIds={wishlistIds} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} />} />
             <Route path="/reader/:id" element={<ReaderPage onSave={notify} />} />
             <Route path="/shelf" element={<ShelfPage ids={shelfIds} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} />} />
             <Route path="/wishlist" element={<WishlistPage ids={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} />} />
-            <Route path="/space" element={<SpacePage />} />
+            <Route path="/highlights" element={<HighlightsPage />} />
+            <Route path="/saved" element={<SavedPage />} />
+            <Route path="/goals" element={<GoalsPage />} />
+            <Route path="/notepad" element={<NotepadPage />} />
+            <Route path="/studio" element={<BookStudioPage />} />
+            <Route path="/requests" element={<RequestsPage />} />
+            <Route path="/membership" element={<SubscriptionPage />} />
+            <Route path="/login" element={<LoginPage onNotify={notify} />} />
+            <Route path="/dictionary" element={<DictionaryPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/space" element={<SpacePage onNotify={notify} />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>
       </div>
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        <NavLink end to="/"><Icon name="store" size={21} /><span>Discover</span></NavLink>
+        <NavLink end to="/"><Icon name="store" size={21} /><span>Store</span></NavLink>
         <NavLink to="/shelf"><Icon name="shelf" size={21} /><span>Shelf</span></NavLink>
         <NavLink to="/wishlist"><Icon name="heart" size={21} /><span>Saved</span></NavLink>
         <NavLink to="/space"><Icon name="space" size={21} /><span>Space</span></NavLink>
@@ -202,8 +212,12 @@ function BookRow({ title, eyebrow, items, wishlistIds, onToggleWishlist, action 
   );
 }
 
-function StorePage({ onOpenSample, wishlistIds, onToggleWishlist }: { onOpenSample: (id: string) => void; wishlistIds: string[]; onToggleWishlist: (id: string) => void }) {
+function StorePage({ onOpenSample, wishlistIds, shelfIds, onToggleWishlist }: { onOpenSample: (id: string) => void; wishlistIds: string[]; shelfIds: string[]; onToggleWishlist: (id: string) => void }) {
   const featured = books.find((book) => book.featured) ?? books[0];
+  const recentBook = books.find((book) => shelfIds.includes(book.id));
+  const recommendations = recentBook
+    ? books.filter((book) => book.id !== recentBook.id && (book.genre === recentBook.genre || book.author === recentBook.author)).slice(0, 4)
+    : books.filter((book) => book.rating >= 4.8).slice(0, 4);
   return (
     <div className="store-page">
       <div className="demo-banner"><span className="demo-pulse" /> Preview edition <span className="banner-divider">·</span> Browse original sample titles; checkout is not connected yet.</div>
@@ -235,6 +249,7 @@ function StorePage({ onOpenSample, wishlistIds, onToggleWishlist }: { onOpenSamp
       </div>
 
       <BookRow eyebrow="PICKED FOR YOU" title="A good place to begin" items={books.slice(0, 4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} action={<Link className="text-link" to="/search">See all books <span>↗</span></Link>} />
+      <BookRow eyebrow={recentBook ? `BECAUSE YOU READ ${recentBook.title.toUpperCase()}` : 'READER FAVORITES'} title={recentBook ? 'A few more in that spirit' : 'Readers are loving these'} items={recommendations.length ? recommendations : books.filter((book) => book.id !== recentBook?.id).slice(0, 4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />
 
       <section className="genre-section">
         <SectionHeading eyebrow="FOLLOW YOUR CURIOSITY" title="Browse by mood" />
@@ -257,20 +272,24 @@ function SearchPage({ wishlistIds, onToggleWishlist }: { wishlistIds: string[]; 
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
   const genre = params.get('genre') ?? '';
+  const [mode, setMode] = useState<'title' | 'author' | 'genre' | 'story'>('title');
   const [sort, setSort] = useState('recommended');
   const results = useMemo(() => {
     const filtered = books.filter((book) => {
-      const matchesQuery = !query || `${book.title} ${book.author} ${book.genre} ${book.description}`.toLowerCase().includes(query.toLowerCase());
+      const haystack = mode === 'author' ? book.author : mode === 'genre' ? book.genre : mode === 'story' ? `${book.description} ${book.tagline} ${book.genre}` : book.title;
+      const matchesQuery = !query || haystack.toLowerCase().includes(query.toLowerCase());
       const matchesGenre = !genre || book.genre === genre;
       return matchesQuery && matchesGenre;
     });
     if (sort === 'rating') return filtered.sort((a, b) => b.rating - a.rating);
     if (sort === 'title') return filtered.sort((a, b) => a.title.localeCompare(b.title));
     return filtered;
-  }, [query, genre, sort]);
+  }, [query, genre, sort, mode]);
   return (
     <div className="listing-page">
       <div className="page-intro"><span className="eyebrow">THE BOOKSHELF</span><h1>{genre || (query ? 'Search results' : 'Explore the collection')}</h1><p>Good books for wherever your mind wants to wander.</p></div>
+      <div className="search-modes" role="tablist" aria-label="Search type">{([{ id: 'title', label: 'Title' }, { id: 'author', label: 'Author' }, { id: 'genre', label: 'Genre' }, { id: 'story', label: 'AI story search' }] as const).map((item) => <button key={item.id} role="tab" aria-selected={mode === item.id} className={mode === item.id ? 'active' : ''} onClick={() => setMode(item.id)}>{item.label}</button>)}</div>
+      {mode === 'story' && <div className="ai-preview-note"><Icon name="sparkle" size={16} /> Story matching is a local catalogue preview. AI search will be connected to the book catalogue later.</div>}
       <div className="filter-bar">
         <div className="filter-chips">
           <button className={`filter-chip ${!genre ? 'selected' : ''}`} onClick={() => setParams(query ? { q: query } : {})}>All books</button>
@@ -283,14 +302,41 @@ function SearchPage({ wishlistIds, onToggleWishlist }: { wishlistIds: string[]; 
   );
 }
 
-function BookDetailPage({ shelfIds, wishlistIds, onOpenSample, onToggleWishlist, onAddSample }: {
-  shelfIds: string[]; wishlistIds: string[]; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void;
+function BookDetailPage({ shelfIds, wishlistIds, onOpenSample, onToggleWishlist, onAddSample, onNotify }: {
+  shelfIds: string[]; wishlistIds: string[]; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void;
 }) {
   const { id } = useParams();
   const book = getBook(id);
   if (!book) return <NotFoundPage />;
   const isOnShelf = shelfIds.includes(book.id);
   const related = books.filter((item) => item.id !== book.id && item.genre === book.genre).slice(0, 3);
+  return <BookDetailContent key={book.id} book={book} isOnShelf={isOnShelf} related={related} wishlistIds={wishlistIds} onOpenSample={onOpenSample} onToggleWishlist={onToggleWishlist} onAddSample={onAddSample} onNotify={onNotify} />;
+}
+
+function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample, onToggleWishlist, onAddSample, onNotify }: {
+  book: Book; isOnShelf: boolean; related: Book[]; wishlistIds: string[]; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void;
+}) {
+  const [rating, setRating] = useState<number>(() => Number(window.localStorage.getItem(`readsphere-rating-${book.id}`) ?? 0));
+  const [comment, setComment] = useState('');
+  const [comments, setComments] = useState<string[]>(() => JSON.parse(window.localStorage.getItem(`readsphere-comments-${book.id}`) ?? '[]') as string[]);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiOpen, setAiOpen] = useState(false);
+  const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
+  const [rentalDays, setRentalDays] = useState(7);
+  const [rentalOpen, setRentalOpen] = useState(false);
+  const rentalMultiplier = rentalDays === 7 ? 1 : rentalDays === 14 ? 1.6 : 2.5;
+  const rentalPrice = Math.min(book.price * 0.6, Math.max(1.49, book.wordCount / 1000 * 0.07 * rentalMultiplier));
+  const submitComment = (event: FormEvent) => {
+    event.preventDefault();
+    const body = comment.trim();
+    if (!body) return;
+    if (/<\s*(img|video|audio|iframe)|!\[[^\]]*\]\s*\(|data:image/i.test(body)) {
+      onNotify('Comments accept text only; media and embedded content are not allowed.');
+      return;
+    }
+    const next = [body.slice(0, 2000), ...comments];
+    setComments(next); window.localStorage.setItem(`readsphere-comments-${book.id}`, JSON.stringify(next)); setComment('');
+  };
   return (
     <div className="detail-page">
       <Link to="/" className="back-link"><Icon name="arrow" size={17} /> Back to discover</Link>
@@ -303,15 +349,27 @@ function BookDetailPage({ shelfIds, wishlistIds, onOpenSample, onToggleWishlist,
           <div className="detail-rating"><span>★</span> <strong>{book.rating.toFixed(1)}</strong><span className="rating-divider">/</span><span>{book.ratingCount} reader ratings</span></div>
           <p className="detail-tagline">{book.tagline}</p>
           <p className="detail-description">{book.description}</p>
-          <div className="detail-facts"><span><Icon name="clock" size={16} /> {book.readTime}</span><span><Icon name="book" size={16} /> Sample available</span></div>
+          <div className="detail-facts"><span><Icon name="clock" size={16} /> {book.readTime}</span><span><Icon name="book" size={16} /> ~{book.wordCount.toLocaleString()} words</span><span><Icon name="headphones" size={16} /> Audio planned</span></div>
           <div className="detail-actions">
             <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{isOnShelf ? 'Continue sample' : 'Read free sample'} <span>↗</span></button>
             <button className={`button button-outline ${wishlistIds.includes(book.id) ? 'wishlisted' : ''}`} onClick={() => onToggleWishlist(book.id)}><Icon name="heart" size={17} /> {wishlistIds.includes(book.id) ? 'Saved' : 'Add to read-list'}</button>
           </div>
+          <div className="purchase-options">
+            <button onClick={() => onNotify('Ebook checkout is not connected. No payment was taken.')}><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>${book.price.toFixed(2)}</small></span></button>
+            <button onClick={() => { setRentalType('ebook'); setRentalOpen((open) => !open); }}><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>Price based on length</small></span></button>
+            <button onClick={() => onNotify('Audiobook purchasing is not connected yet.')}><Icon name="headphones" size={16} /><span><strong>Buy audiobook</strong><small>Audio edition</small></span></button>
+            <button onClick={() => { setRentalType('audio'); setRentalOpen((open) => !open); }}><Icon name="headphones" size={16} /><span><strong>Rent audiobook</strong><small>Temporary access</small></span></button>
+          </div>
+          {rentalOpen && <div className="rental-quote"><div><span className="eyebrow">{rentalType === 'ebook' ? 'EBOOK RENTAL' : 'AUDIOBOOK RENTAL'} · ESTIMATE</span><strong>{book.wordCount.toLocaleString()} words</strong></div><label>Access<select value={rentalDays} onChange={(event) => setRentalDays(Number(event.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label><div className="rental-price"><small>Example price</small><strong>${rentalPrice.toFixed(2)}</strong></div><button className="button button-dark" onClick={() => onNotify('Rental checkout is not connected. This is an example quote only; no payment was taken.')}>Continue <span>↗</span></button><small className="rental-disclaimer">Illustrative length-based estimate, capped at 60% of the ebook price. Final pricing requires publisher and payment integrations.</small></div>}
           <div className="commerce-note"><span className="commerce-lock">i</span><span>Purchase and rentals are not available in this preview. No payment will be taken.</span></div>
           {!isOnShelf && <button className="quiet-text-button" onClick={() => onAddSample(book.id)}>Add sample to my demo shelf</button>}
         </div>
       </section>
+      <section className="book-community">
+        <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>Your rating is saved on this device.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => { setRating(star); window.localStorage.setItem(`readsphere-rating-${book.id}`, String(star)); }}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
+        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={submitComment}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((text, index) => <article className="reader-comment" key={`${text}-${index}`}><span className="avatar">R</span><div><strong>Reader · just now</strong><p>{text}</p></div></article>)}</div>
+      </section>
+      <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode is shown as the default. AI chat is not connected in this preview.</p></div><button className="button button-outline" onClick={() => setAiOpen((open) => !open)}>{aiOpen ? 'Close book chat' : 'Ask about this book'} <span>↗</span></button>{aiOpen && <div className="book-ai-form"><label className="spoiler-toggle"><input type="checkbox" defaultChecked /> Spoiler-safe · answers stop at your reading position</label><div className="prompt-chips">{['Discuss a character', 'Explain a theme', 'Recap so far'].map((prompt) => <button key={prompt} onClick={() => setAiPrompt(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onNotify('Book AI is not connected yet. Your prompt was not sent.'); setAiPrompt(''); }}><input aria-label="Question about this book" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={`Ask something about ${book.title}...`} /><button className="button button-dark" type="submit">Ask</button></form></div>}</section>
       <section className="detail-extra"><div className="detail-extra-copy"><span className="eyebrow">A NOTE FROM THE EDITORS</span><h2>For the days when<br />you want to get lost.</h2><p>We think the best stories meet you where you are, then leave you somewhere new. This one does both.</p></div><div className="quote-card"><span className="quote-mark">“</span><p>{book.tagline}</p><span>— from the ReadSphere editors</span></div></section>
       {related.length > 0 && <BookRow eyebrow="KEEP EXPLORING" title="More in this corner" items={related} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />}
     </div>
@@ -394,12 +452,40 @@ function ReaderPage({ onSave }: { onSave: (message: string) => void }) {
   const book = getBook(id);
   const [fontSize, setFontSize] = useState(19);
   const [bookmarked, setBookmarked] = useState(false);
+  const [selection, setSelection] = useState('');
+  const [dictionary, setDictionary] = useState('');
+  const [askOpen, setAskOpen] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'sepia' | 'dark'>('light');
+  const [font, setFont] = useState<'serif' | 'sans' | 'dyslexia'>('serif');
+  const [lineSpacing, setLineSpacing] = useState(1.9);
   useEffect(() => {
     setBookmarked(window.localStorage.getItem(`readsphere-bookmark-${id}`) === 'saved');
   }, [id]);
   if (!book) return <NotFoundPage />;
+  const captureSelection = () => {
+    window.setTimeout(() => {
+      const text = window.getSelection()?.toString().trim() ?? '';
+      if (!text) return;
+      setSelection(text);
+      setDictionary(text.split(/\s+/).length === 1 ? text.replace(/[.,!?;:]/g, '') : '');
+    }, 0);
+  };
+  const savePassage = (kind: 'highlight' | 'quote' | 'note') => {
+    const key = kind === 'highlight' ? 'readsphere-highlights' : kind === 'quote' ? 'readsphere-quotes' : 'readsphere-notes';
+    const existing = JSON.parse(window.localStorage.getItem(key) ?? '[]') as (string | { title: string; body: string; updated: string; bookId?: string; bookTitle?: string; author?: string; chapter?: string; color?: string; text?: string; createdAt?: string })[];
+    const passage = { text: selection, bookId: book.id, bookTitle: book.title, author: book.author, chapter: 'Chapter One', color: 'sage', createdAt: new Date().toISOString() };
+    const next = kind === 'note' ? [{ title: `Note from ${book.title}`, body: selection, updated: new Date().toLocaleDateString() }, ...existing] : [passage, ...existing];
+    window.localStorage.setItem(key, JSON.stringify(next));
+    onSave(kind === 'highlight' ? 'Passage added to Highlights' : kind === 'quote' ? 'Quote saved' : 'Passage saved to your Notepad');
+    setSelection('');
+    window.getSelection()?.removeAllRanges();
+  };
+  const definitions: Record<string, string> = { quiet: 'Making little or no noise; calm or still.', island: 'A piece of land surrounded by water.', promise: 'A declaration that something will or will not be done.' };
+  const definition = dictionary ? definitions[dictionary.toLowerCase()] : '';
   return (
-    <div className="reader-page">
+    <div className={`reader-page reader-theme-${theme}`}>
       <div className="reader-toolbar">
         <Link to={`/book/${book.id}`} className="reader-back"><Icon name="arrow" size={18} /><span>Book details</span></Link>
         <div className="reader-toolbar-actions">
@@ -408,25 +494,26 @@ function ReaderPage({ onSave }: { onSave: (message: string) => void }) {
           <button className="reader-icon-button" aria-label="Decrease text size" onClick={() => setFontSize((size) => Math.max(16, size - 1))}><Icon name="minus" size={18} /></button>
           <span className="font-size-label">Aa</span>
           <button className="reader-icon-button" aria-label="Increase text size" onClick={() => setFontSize((size) => Math.min(26, size + 1))}><Icon name="plus" size={18} /></button>
+          <button className={`reader-icon-button ${settingsOpen ? 'active' : ''}`} aria-label="Display settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><Icon name="settings" size={17} /></button>
         </div>
       </div>
+      {settingsOpen && <div className="reader-display-settings"><label>Theme<select value={theme} onChange={(event) => setTheme(event.target.value as typeof theme)}><option value="light">Light</option><option value="sepia">Sepia</option><option value="dark">Dark</option></select></label><label>Typeface<select value={font} onChange={(event) => setFont(event.target.value as typeof font)}><option value="serif">Book serif</option><option value="sans">Sans serif</option><option value="dyslexia">Dyslexia-friendly spacing</option></select></label><label>Line spacing<select value={lineSpacing} onChange={(event) => setLineSpacing(Number(event.target.value))}><option value={1.6}>Compact</option><option value={1.9}>Comfortable</option><option value={2.2}>Relaxed</option></select></label></div>}
       <article className="reading-content">
         <div className="reading-chapter"><span className="eyebrow">CHAPTER ONE</span><span className="chapter-rule" /></div>
         <h1>{book.title}</h1><p className="reading-byline">by {book.author}</p>
         <div className="reading-divider"><span>✳</span></div>
-        <div className="reading-text" style={{ fontSize: `${fontSize}px` }}>
+        <div className={`reading-text reader-font-${font}`} style={{ fontSize: `${fontSize}px`, lineHeight: lineSpacing }} onMouseUp={captureSelection} onTouchEnd={captureSelection}>
           {(sampleParagraphs[book.id] ?? []).map((paragraph, index) => <p key={index} className={index === 2 && book.id === 'small-hours' ? 'dialogue' : ''}>{paragraph}</p>)}
         </div>
+        {selection && <div className="selection-tools"><span className="eyebrow">SELECTED PASSAGE</span><blockquote>{selection}</blockquote><div><button onClick={() => savePassage('highlight')}><Icon name="bookmark" size={15} /> Highlight</button><button onClick={() => savePassage('note')}><Icon name="pen" size={15} /> Note</button><button onClick={() => savePassage('quote')}><Icon name="quote" size={15} /> Save quote</button><button onClick={() => { setAskOpen(true); setDictionary(''); }}><Icon name="sparkle" size={15} /> Ask AI</button></div></div>}
+        {dictionary && <aside className="dictionary-card"><span className="eyebrow">DICTIONARY · PREVIEW</span><strong>{dictionary}</strong><p>{definition || 'This demo dictionary has no definition for this word yet.'}</p><button onClick={() => { setAskOpen(true); setQuestion(`What does “${dictionary}” mean in this passage?`); }}>Ask about it in context</button></aside>}
+        {askOpen && <aside className="reader-ai-card"><div><span className="eyebrow"><Icon name="sparkle" size={13} /> BOOK COMPANION · DEMO</span><button aria-label="Close AI preview" onClick={() => setAskOpen(false)}><Icon name="close" size={16} /></button></div><p>{selection ? `You selected: “${selection.slice(0, 180)}${selection.length > 180 ? '…' : ''}”` : 'Ask a question about the passage.'}</p><div className="prompt-chips">{['Explain simply', 'Summarise this', 'What does this mean here?'].map((prompt) => <button key={prompt} onClick={() => setQuestion(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onSave('AI companion is not connected. Your question was not sent.'); setQuestion(''); }}><input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about this passage..." /><button className="button button-dark" type="submit">Ask</button></form><small>In the full app, answers will use book context, include citations, and respect your reading position.</small></aside>}
         <div className="sample-end"><span className="sample-end-icon"><Icon name="sparkle" size={18} /></span><span>End of this free sample</span><Link to={`/book/${book.id}`}>Explore the book <span>↗</span></Link></div>
         <div className="reader-progress"><span style={{ width: '18%' }} /></div>
         <div className="reader-page-count"><span>Sample · 18%</span><span>1 / 6</span></div>
       </article>
     </div>
   );
-}
-
-function SpacePage() {
-  return <div className="space-coming"><span className="space-orbit"><Icon name="space" size={31} /></span><span className="eyebrow">A PLACE TO MAKE THINGS</span><h1>Your ideas will<br />feel at home here.</h1><p>Space is where readers become writers. A quiet place for notes, essays, and stories of your own.</p><span className="coming-label">COMING IN A FUTURE EDITION</span><Link to="/" className="text-link">Back to discovering <span>↗</span></Link></div>;
 }
 
 function NotFoundPage() {
