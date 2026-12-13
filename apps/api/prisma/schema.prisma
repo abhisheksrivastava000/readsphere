@@ -1,0 +1,106 @@
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["clientExtensions"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String
+  token       String   @unique
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+  revoked     Boolean  @default(false)
+  user        User     @relation(fields: [userId], references: [id])
+}
+
+model User {
+  id               String   @id @default(uuid())
+  email            String   @unique
+  passwordHash     String?
+  role             Role     @default(CUSTOMER)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  profile          UserProfile?
+  sessions         Session[]
+  devices          Device[]
+  libraryItems     LibraryItem[]
+  refreshTokens    RefreshToken[]
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  CONTENT_MANAGER
+  SUPPORT_AGENT
+  CUSTOMER
+  GUEST
+}
+
+model UserProfile {
+  id        String @id @default(uuid())
+  userId    String @unique
+  name      String?
+  avatarUrl String?
+  phone     String?
+  language  String?
+  country   String?
+  currency  String?
+  user      User   @relation(fields: [userId], references: [id])
+}
+
+model Session {
+  id          String   @id @default(uuid())
+  userId      String
+  deviceId    String?
+  refreshToken String
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id])
+}
+
+model Device {
+  id        String @id @default(uuid())
+  userId    String
+  name      String?
+  type      String? // e.g., "android", "ios", "web"
+  createdAt DateTime @default(now())
+  user      User   @relation(fields: [userId], references: [id])
+}
+
+model Book {
+  id          String   @id @default(uuid())
+  title       String
+  subtitle    String?
+  description String?
+  isbn        String?  @unique
+  publishedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  files       BookFile[]
+}
+
+model BookFile {
+  id           String   @id @default(uuid())
+  bookId       String
+  format       String   // "EPUB", "PDF"
+  storageKey   String   // S3 key
+  sizeBytes    Int
+  checksum     String
+  encryptionKey String? // optional per‑book key ref
+  createdAt    DateTime @default(now())
+  book         Book     @relation(fields: [bookId], references: [id])
+}
+
+model LibraryItem {
+  id          String   @id @default(uuid())
+  userId      String
+  bookId      String
+  purchasedAt DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id])
+  book        Book     @relation(fields: [bookId], references: [id])
+}
