@@ -7,7 +7,6 @@ import { ConfigService, ConfigModule } from '@nestjs/config';
 import { JwtStrategy } from './jwt.strategy';
 import { PrismaModule } from '../prisma/prisma.module';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { LogoutDto } from './dto/logout.dto';
 
 @Module({
   imports: [

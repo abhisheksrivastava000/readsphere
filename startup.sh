@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -e
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
 # ------------------------------------------------------------
 # Startup script for ReadSphere MVP (local development)
@@ -25,43 +27,56 @@ set -e
 
 # 1. Start Docker services
 echo "🚀 Starting Docker compose stack..."
-DockerComposeFile="infra/docker-compose.yml"
+DockerComposeFile="$SCRIPT_DIR/infra/docker-compose.yml"
 if [ -f "$DockerComposeFile" ]; then
   if ! docker info > /dev/null 2>&1; then
     echo "❌ Docker is not running. Start Docker Desktop and try again." >&2
     exit 1
   fi
+  if [ ! -f "$SCRIPT_DIR/infra/.env" ]; then
+    echo "❌ Missing infra/.env. Create it from the local development settings before starting." >&2
+    exit 1
+  fi
+  set -a
+  source "$SCRIPT_DIR/infra/.env"
+  set +a
+  # Compose service names resolve inside containers, not in host-run dev processes.
+  DATABASE_URL="${DATABASE_URL/@postgres:5432/@localhost:5432}"
+  REDIS_URL="${REDIS_URL/@redis:6379/@localhost:6379}"
   docker compose -f "$DockerComposeFile" up -d postgres redis
 else
   echo "❌ Docker compose file not found at $DockerComposeFile" >&2
   exit 1
 fi
 
-# Wait a few seconds for DB to become ready
+# Wait for PostgreSQL to become ready
 echo "⏳ Waiting for PostgreSQL to be ready..."
-for i in {1..10}; do
-  if pg_isready -h localhost -p 5432 > /dev/null 2>&1; then
+PostgresReady=false
+for i in {1..30}; do
+  if docker compose -f "$DockerComposeFile" exec -T postgres pg_isready -U postgres > /dev/null 2>&1; then
     echo "✅ PostgreSQL is ready"
+    PostgresReady=true
     break
   fi
   sleep 1
 done
+if [ "$PostgresReady" != true ]; then
+  echo "❌ PostgreSQL did not become ready in time." >&2
+  exit 1
+fi
 
 # 2. Run Prisma migrations & generate client
 echo "🔧 Running Prisma migrations..."
-pnpm -C apps/api run prisma:migrate dev --name init
+pnpm -C apps/api run prisma:migrate
 
 echo "🔧 Generating Prisma client..."
 pnpm -C apps/api run prisma:generate
 
 # 3. Seed the database
 echo "🌱 Seeding the database..."
-node scripts/seed.ts
+pnpm -C apps/api run seed
 
 # 4. Start API and Web in parallel (using & for background)
-# Ensure we are in project root
-cd "$(dirname "$0")"
-
 echo "🚀 Starting NestJS API..."
 pnpm -C apps/api run dev &
 API_PID=$!

@@ -13,6 +13,16 @@ pnpm -C apps/web dev
 
 Open the local URL printed by Vite (normally `http://localhost:5173`).
 
+## Run the local API and web app
+
+Requires Docker Desktop, Node.js 20 or newer, pnpm, and a local `infra/.env` file. Run:
+
+```bash
+./startup.sh
+```
+
+The script starts PostgreSQL and Redis in Docker, applies the Prisma migration, seeds the development database, and starts the API and web app on the host. Press Ctrl+C to stop the processes and containers.
+
 The preview includes:
 
 - **Store:** book discovery, title/author/genre search, local story-description matching, curated recommendations, book descriptions, and read-list actions.
