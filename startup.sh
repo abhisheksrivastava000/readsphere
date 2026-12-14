@@ -5,7 +5,7 @@ set -e
 # Startup script for ReadSphere MVP (local development)
 # ------------------------------------------------------------
 # This script will:
-#   1. Bring up the Docker compose stack (Postgres, Redis, MinIO, Mailhog)
+#   1. Bring up PostgreSQL and Redis with Docker Compose
 #   2. Run Prisma migrations and generate the client
 #   3. Seed the database with initial data
 #   4. Start the NestJS API in watch mode
@@ -27,9 +27,14 @@ set -e
 echo "🚀 Starting Docker compose stack..."
 DockerComposeFile="infra/docker-compose.yml"
 if [ -f "$DockerComposeFile" ]; then
-  docker compose -f "$DockerComposeFile" up -d
+  if ! docker info > /dev/null 2>&1; then
+    echo "❌ Docker is not running. Start Docker Desktop and try again." >&2
+    exit 1
+  fi
+  docker compose -f "$DockerComposeFile" up -d postgres redis
 else
-  echo "⚠️ Docker compose file not found at $DockerComposeFile"
+  echo "❌ Docker compose file not found at $DockerComposeFile" >&2
+  exit 1
 fi
 
 # Wait a few seconds for DB to become ready
