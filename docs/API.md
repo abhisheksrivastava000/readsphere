@@ -57,6 +57,24 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" "http://localhost:3000/books?skip=
 ]
 ```
 
+## Audiobooks (Protected)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/audiobooks/generate` | Sends supplied book text to ElevenLabs and returns an MP3 attachment. Requires JWT auth and an `ELEVENLABS_API_KEY` configured on the API server. |
+
+### Generate an audiobook
+
+The request body requires the source `text` and an ElevenLabs `voiceId`. Text up to 500,000 characters is split into provider-sized requests. The text is sent to ElevenLabs for synthesis; the API key is never sent to the browser.
+
+```bash
+curl -X POST http://localhost:3000/audiobooks/generate \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"The book text to narrate.","voiceId":"YOUR_ELEVENLABS_VOICE_ID"}' \
+  --output audiobook.mp3
+```
+
 ---
 
 ## Error handling

@@ -22,6 +22,7 @@ Requires Docker Desktop, Node.js 20 or newer, pnpm, and a local `infra/.env` fil
 ```
 
 The script starts PostgreSQL and Redis in Docker, applies the Prisma migration, seeds the development database, and starts the API and web app on the host. Press Ctrl+C to stop the processes and containers.
+Set `ELEVENLABS_API_KEY` in `infra/.env` to enable the authenticated audiobook-generation API.
 
 The preview includes:
 
@@ -34,9 +35,9 @@ The preview includes:
 
 ### Preview vs. production
 
-This is a product-design prototype, not a production reading/publishing service. Local sample content, comments, ratings, goals, notes, article drafts, and conversations are saved in this browser only. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; generated audiobook editions are not created. The dictionary contains a few demo terms. Story search uses local text matching, not an AI model.
+This is a product-design prototype, not a production reading/publishing service. Local sample content, comments, ratings, goals, notes, article drafts, and conversations are saved in this browser only. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; the web preview does not call the audiobook-generation API. The dictionary contains a few demo terms. Story search uses local text matching, not an AI model.
 
-Authentication (Google/email), TOTP/backup-code verification, EPUB rendering, cloud sync, generated audiobook editions, AI chat, publisher catalog, moderation, subscriptions, purchases, and payment processing require backend and third-party integrations that are not connected. Purchase and rent controls show preview information only; **no payments are taken**. Comments accept text only; article media attachments are separate from comments.
+Authentication (Google/email), TOTP/backup-code verification, EPUB rendering, cloud sync, AI chat, publisher catalog, moderation, subscriptions, purchases, and payment processing require backend and third-party integrations that are not connected. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Purchase and rent controls show preview information only; **no payments are taken**. Comments accept text only; article media attachments are separate from comments.
 
 ## Checks
 

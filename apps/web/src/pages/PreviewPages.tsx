@@ -5,13 +5,18 @@ import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
 
 type ArticleMedia = { kind: 'image' | 'audio' | 'video'; name: string; url: string };
-type Article = { title: string; subtitle?: string; author: string; authors?: string[]; category: string; body: string; media?: ArticleMedia[] };
+type Article = { id?: string; title: string; subtitle?: string; author: string; authors?: string[]; category: string; body: string; media?: ArticleMedia[] };
+type ArticleComment = { author: string; authorId?: string; body: string; createdAt: string };
 type PassageEntry = { text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
 const starterArticles: Article[] = [
   { title: 'The art of beginning again', author: 'Mina Lee', category: 'On living', body: 'There is a kind of courage in returning to the page. Not because the page remembers what you meant to do, but because it offers you the space to begin again.' },
   { title: 'A small guide to paying attention', author: 'Ari Flores', category: 'Creative practice', body: 'Attention is a form of generosity. We give it to the things we hope to understand, and sometimes the things we notice change the shape of the day.' },
   { title: 'What the garden taught me about waiting', author: 'Nina Okafor', category: 'Notes from home', body: 'Nothing in the garden arrives on our schedule. The best we can do is tend the soil, make room for light, and learn what patience looks like in green.' },
 ];
+
+function articleId(article: Article) {
+  return article.id ?? `${article.author.toLowerCase()}::${article.title.toLowerCase()}`;
+}
 
 function storedPassages(key: string): PassageEntry[] {
   const passages = stored<(PassageEntry | string)[]>(key, []);
@@ -527,9 +532,68 @@ function SectionMini({ title }: { title: string }) { return <h2 className="mini-
 
 export function ProfilePage() {
   const [profile, setProfile] = useState(() => stored('readsphere-profile', { name: 'Reader', bio: '', email: '' }));
+  const [articles] = useState<Article[]>(() => stored('readsphere-articles', starterArticles));
+  const [likedIds] = useState<string[]>(() => stored('readsphere-liked-articles', []));
+  const [comments] = useState<Record<string, ArticleComment[]>>(() => stored('readsphere-article-comments', {}));
+  const [subscribers] = useState<string[]>(() => stored('readsphere-subscribers', []));
   const [saved, setSaved] = useState(false);
-  return <div className="listing-page feature-page"><PageIntro label="YOUR ACCOUNT" title="Profile" description="A little about you, and how other readers see you." /><DemoLabel />
-    <form className="profile-form" onSubmit={(event) => { event.preventDefault(); save('readsphere-profile', profile); setSaved(true); }}><div className="profile-avatar">R</div><label>Display name<input value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} /></label><label>Email address<input type="email" placeholder="Sign-in is not connected" value={profile.email} onChange={(event) => setProfile({ ...profile, email: event.target.value })} /></label><label>About you<textarea value={profile.bio} onChange={(event) => setProfile({ ...profile, bio: event.target.value })} placeholder="What do you love to read?" /></label><button className="button button-dark" type="submit">Save profile</button>{saved && <span className="form-success">Saved on this device.</span>}</form>
+  const [activeTab, setActiveTab] = useState<'Posts' | 'Likes' | 'Comments' | 'Subscribers'>('Posts');
+  const [editing, setEditing] = useState(false);
+  const ownPosts = articles.filter((article) => article.category === 'Your writing');
+  const likedArticles = articles.filter((article) => likedIds.includes(articleId(article)));
+  const ownComments = Object.entries(comments).flatMap(([id, entries]) => entries
+    .filter((comment) => comment.authorId === 'local-reader' || comment.author === profile.name)
+    .map((comment) => ({ article: articles.find((item) => articleId(item) === id), comment })))
+    .filter((entry): entry is { article: Article; comment: ArticleComment } => Boolean(entry.article));
+  const activityCounts = {
+    posts: ownPosts.length,
+    likes: likedArticles.length,
+    comments: ownComments.length,
+    subscribers: subscribers.length,
+  };
+  const tabItems = ['Posts', 'Likes', 'Comments', 'Subscribers'] as const;
+  const renderArticleList = (items: Article[], emptyTitle: string, emptyBody: string) => items.length
+    ? <div className="profile-activity-list">{items.map((article) => <article className="profile-activity-card" key={articleId(article)}>
+      <span className="eyebrow">{article.category.toUpperCase()} · BY {article.author.toUpperCase()}</span>
+      <h3>{article.title}</h3>
+      {article.subtitle && <p className="profile-activity-subtitle">{article.subtitle}</p>}
+      <p>{article.body.slice(0, 220)}{article.body.length > 220 ? '…' : ''}</p>
+      <span className="profile-activity-meta">{(comments[articleId(article)] ?? []).length} comments · {(likedIds.includes(articleId(article)) ? 1 : 0)} likes</span>
+    </article>)}</div>
+    : <div className="profile-empty"><h3>{emptyTitle}</h3><p>{emptyBody}</p></div>;
+  return <div className="listing-page feature-page">
+    <PageIntro label="YOUR ACCOUNT" title="Your profile" description="Your writing, reading activity, and community at a glance." />
+    <DemoLabel />
+    <section className="profile-overview">
+      <div className="profile-overview-top">
+        <div className="profile-avatar">{profile.name.trim().charAt(0).toUpperCase() || 'R'}</div>
+        <div className="profile-overview-copy"><span className="eyebrow">READSPHERE READER</span><h2>{profile.name || 'Reader'}</h2><p>{profile.bio || 'Add a few words about what you love to read.'}</p>{profile.email && <span className="profile-email">{profile.email}</span>}</div>
+        <button className="button button-outline profile-edit-button" type="button" onClick={() => setEditing((current) => !current)}>{editing ? 'Close editor' : 'Edit profile'}</button>
+      </div>
+      <div className="profile-stats" aria-label="Profile activity">
+        <div><strong>{activityCounts.posts}</strong><span>Posts</span></div>
+        <div><strong>{activityCounts.likes}</strong><span>Likes given</span></div>
+        <div><strong>{activityCounts.comments}</strong><span>Comments</span></div>
+        <div><strong>{activityCounts.subscribers || '—'}</strong><span>Subscribers</span></div>
+      </div>
+    </section>
+    {editing && <form className="profile-form profile-edit-form" onSubmit={(event) => { event.preventDefault(); save('readsphere-profile', profile); setSaved(true); setEditing(false); }}>
+      <label>Display name<input value={profile.name} onChange={(event) => { setProfile({ ...profile, name: event.target.value }); setSaved(false); }} /></label>
+      <label>Email address<input type="email" placeholder="Sign-in is not connected" value={profile.email} onChange={(event) => { setProfile({ ...profile, email: event.target.value }); setSaved(false); }} /></label>
+      <label>About you<textarea value={profile.bio} onChange={(event) => { setProfile({ ...profile, bio: event.target.value }); setSaved(false); }} placeholder="What do you love to read?" /></label>
+      <button className="button button-dark" type="submit">Save profile</button>{saved && <span className="form-success">Saved on this device.</span>}
+    </form>}
+    <section className="profile-activity">
+      <div className="profile-tabs" role="tablist" aria-label="Profile activity">{tabItems.map((tab) => <button key={tab} role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'active' : ''} onClick={() => setActiveTab(tab)}>{tab}<span>{tab === 'Subscribers' && !subscribers.length ? '—' : activityCounts[tab.toLowerCase() as keyof typeof activityCounts]}</span></button>)}</div>
+      {activeTab === 'Posts' && renderArticleList(ownPosts, 'Your posts will show up here', 'Publish an article in Space and it will appear on your profile.')}
+      {activeTab === 'Likes' && renderArticleList(likedArticles, 'No liked posts yet', 'When you like a post in Space, you can find it here.')}
+      {activeTab === 'Comments' && (ownComments.length
+        ? <div className="profile-activity-list">{ownComments.map(({ article, comment }, index) => <article className="profile-comment-card" key={`${articleId(article)}-${comment.createdAt}-${index}`}><span className="eyebrow">COMMENTED ON</span><h3>{article.title}</h3><blockquote>{comment.body}</blockquote><time>{new Date(comment.createdAt).toLocaleDateString()}</time></article>)}</div>
+        : <div className="profile-empty"><h3>Your comments will show up here</h3><p>Join the conversation on a Space article to see your comments in this list.</p></div>)}
+      {activeTab === 'Subscribers' && (subscribers.length
+        ? <div className="profile-subscriber-list">{subscribers.map((subscriber) => <div key={subscriber}><span className="profile-subscriber-avatar">{subscriber.charAt(0).toUpperCase()}</span><strong>{subscriber}</strong></div>)}</div>
+        : <div className="profile-empty"><h3>Subscriber details are not connected yet</h3><p>Profiles and sign-in are currently saved in this browser. Subscriber lists will appear here when community accounts are available.</p></div>)}
+    </section>
   </div>;
 }
 
@@ -586,6 +650,9 @@ export function SubscriptionPage() {
 export function SpacePage({ onNotify }: { onNotify: (message: string) => void }) {
   const [tab, setTab] = useState<'Read' | 'Listen' | 'Chat' | 'My writing'>('Read');
   const [articles, setArticles] = useState<Article[]>(() => stored('readsphere-articles', starterArticles));
+  const [likedIds, setLikedIds] = useState<string[]>(() => stored('readsphere-liked-articles', []));
+  const [articleComments, setArticleComments] = useState<Record<string, ArticleComment[]>>(() => stored('readsphere-article-comments', {}));
+  const [commentDraft, setCommentDraft] = useState('');
   const [drafting, setDrafting] = useState(false);
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -637,9 +704,25 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const submitArticle = (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !body.trim()) return;
-    const article = { title: title.trim(), subtitle: subtitle.trim(), author: authors.join(', ') || 'You', authors, category: 'Your writing', body, media };
+    const article = { id: crypto.randomUUID(), title: title.trim(), subtitle: subtitle.trim(), author: authors.join(', ') || 'You', authors, category: 'Your writing', body, media };
     const next = [article, ...articles];
-    setArticles(next); save('readsphere-articles', next.map(({ title: articleTitle, subtitle: articleSubtitle, author, authors: articleAuthors, category, body: articleBody }) => ({ title: articleTitle, subtitle: articleSubtitle, author, authors: articleAuthors, category, body: articleBody }))); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setMedia([]); setDrafting(false); setSelectedArticle(article); setTab('Read'); onNotify('Your article was published in this local preview.');
+    setArticles(next); save('readsphere-articles', next.map(({ id, title: articleTitle, subtitle: articleSubtitle, author, authors: articleAuthors, category, body: articleBody }) => ({ id, title: articleTitle, subtitle: articleSubtitle, author, authors: articleAuthors, category, body: articleBody }))); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setMedia([]); setDrafting(false); setSelectedArticle(article); setTab('Read'); onNotify('Your article was published in this local preview.');
+  };
+  const toggleArticleLike = (article: Article) => {
+    const id = articleId(article);
+    const next = likedIds.includes(id) ? likedIds.filter((item) => item !== id) : [...likedIds, id];
+    setLikedIds(next);
+    save('readsphere-liked-articles', next);
+  };
+  const submitArticleComment = (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedArticle || !commentDraft.trim()) return;
+    const id = articleId(selectedArticle);
+    const currentProfile = stored('readsphere-profile', { name: 'Reader' });
+    const next = { ...articleComments, [id]: [...(articleComments[id] ?? []), { author: currentProfile.name || 'Reader', authorId: 'local-reader', body: commentDraft.trim(), createdAt: new Date().toISOString() }] };
+    setArticleComments(next);
+    save('readsphere-article-comments', next);
+    setCommentDraft('');
   };
   const addMedia = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -668,15 +751,23 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       <h2>{selectedArticle.title}</h2>
       {selectedArticle.subtitle && <p className="article-reading-subtitle">{selectedArticle.subtitle}</p>}
       <div className="article-reading-byline">By {selectedArticle.author}</div>
-      <div className="article-reading-actions"><button className="button button-outline" onClick={() => toggleNarration(selectedArticle)}>{playing === selectedArticle.title ? 'Stop narration' : 'Listen to article'}</button></div>
+      <div className="article-reading-actions">
+        <button className={`button button-outline ${likedIds.includes(articleId(selectedArticle)) ? 'article-liked' : ''}`} aria-pressed={likedIds.includes(articleId(selectedArticle))} onClick={() => toggleArticleLike(selectedArticle)}>{likedIds.includes(articleId(selectedArticle)) ? '♥ Liked' : '♡ Like'} · {likedIds.includes(articleId(selectedArticle)) ? 1 : 0}</button>
+        <button className="button button-outline" onClick={() => toggleNarration(selectedArticle)}>{playing === selectedArticle.title ? 'Stop narration' : 'Listen to article'}</button>
+      </div>
       <div className="article-reading-body"><MarkdownBody body={selectedArticle.body} /></div>
       {selectedArticle.media?.map((item, index) => item.kind === 'image'
         ? <img className="article-reading-media" key={`${item.name}-${index}`} src={item.url} alt={item.name} />
         : item.kind === 'video'
           ? <video className="article-reading-media" key={`${item.name}-${index}`} src={item.url} controls aria-label={`Video: ${item.name}`} />
           : <audio className="article-reading-audio" key={`${item.name}-${index}`} src={item.url} controls aria-label={`Audio: ${item.name}`} />)}
+      <section className="article-comments">
+        <h3>Conversation <span>{(articleComments[articleId(selectedArticle)] ?? []).length}</span></h3>
+        {(articleComments[articleId(selectedArticle)] ?? []).map((comment, index) => <article className="article-comment" key={`${comment.createdAt}-${index}`}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
+        <form className="article-comment-form" onSubmit={submitArticleComment}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
+      </section>
       <p className="article-narration-note">Listen uses your browser’s voice. Generated audiobook editions are not connected in this preview.</p>
-    </article> : <><div className="feature-toolbar"><span>Stories for curious minds</span><button className="button button-dark" onClick={() => { setAuthors([]); setDrafting(true); }}><Icon name="plus" size={16} /> Write an article</button></div>{drafting && <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setDrafting(false); setMedia([]); }} onContinue={submitArticle} continueLabel="Continue" />}<div className="article-list">{articles.map((article, index) => <article className="article-card" key={`${article.title}-${index}`}><div className={`article-art article-art-${index % 3}`}>{article.media?.[0]?.kind === 'image' ? <img src={article.media[0].url} alt={article.media[0].name} /> : <><span>{article.category}</span><i>✳</i></>}</div><div className="article-copy"><span className="eyebrow">{article.category.toUpperCase()} · 4 MIN READ</span><h2><button className="article-open-button" onClick={() => setSelectedArticle(article)}>{article.title}</button></h2><p>{article.body}</p><button className="article-open-link" onClick={() => setSelectedArticle(article)}>Read article ↗</button><div className="article-byline"><span className="avatar article-avatar">{article.author[0]}</span><span>{article.author}</span><button onClick={() => onNotify('Article comments are text-only in the product design. Comments are not connected in this preview.')}>Comment</button></div><button className="listen-inline" onClick={() => toggleNarration(article)}>{playing === article.title ? '■ Stop narration' : '▶ Listen to article'}</button></div></article>)}</div></>)}
+    </article> : <><div className="feature-toolbar"><span>Stories for curious minds</span><button className="button button-dark" onClick={() => { setAuthors([]); setDrafting(true); }}><Icon name="plus" size={16} /> Write an article</button></div>{drafting && <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setDrafting(false); setMedia([]); }} onContinue={submitArticle} continueLabel="Continue" />}<div className="article-list">{articles.map((article, index) => <article className="article-card" key={articleId(article)}><div className={`article-art article-art-${index % 3}`}>{article.media?.[0]?.kind === 'image' ? <img src={article.media[0].url} alt={article.media[0].name} /> : <><span>{article.category}</span><i>✳</i></>}</div><div className="article-copy"><span className="eyebrow">{article.category.toUpperCase()} · 4 MIN READ</span><h2><button className="article-open-button" onClick={() => setSelectedArticle(article)}>{article.title}</button></h2><p>{article.body}</p><button className="article-open-link" onClick={() => setSelectedArticle(article)}>Read article ↗</button><div className="article-byline"><span className="avatar article-avatar">{article.author[0]}</span><span>{article.author}</span><button onClick={() => setSelectedArticle(article)}>Comment · {(articleComments[articleId(article)] ?? []).length}</button></div><div className="article-card-actions"><button className={likedIds.includes(articleId(article)) ? 'article-liked' : ''} aria-pressed={likedIds.includes(articleId(article))} onClick={() => toggleArticleLike(article)}>{likedIds.includes(articleId(article)) ? '♥ Liked' : '♡ Like'} · {likedIds.includes(articleId(article)) ? 1 : 0}</button><button onClick={() => setSelectedArticle(article)}>View conversation</button><button className="listen-inline" onClick={() => toggleNarration(article)}>{playing === article.title ? '■ Stop narration' : '▶ Listen'}</button></div></div></article>)}</div></>)}
     {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open the full article in Read.</p></div></div><div className="listen-list">{articles.map((article, index) => <article className="listen-card" key={`${article.title}-${index}`}><button className={`play-button ${playing === article.title ? 'playing' : ''}`} aria-label={`${playing === article.title ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.title ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · ARTICLE</span><button className="listen-article-link" onClick={() => { setSelectedArticle(article); setTab('Read'); }}>{article.title}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">Article</span></article>)}</div></>}
     {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat preview</strong><small>Private messaging needs accounts, blocking, reporting, and moderation. This local demo is not sent to anyone.</small></span></div><div className="conversation-list"><span className="eyebrow">SAMPLE CONVERSATIONS</span>{['Mina Lee · Writer', 'Ari Flores · Essayist', 'Nina Okafor · Reader'].map((person, index) => <button className="conversation-row" key={person} onClick={() => setMessage(`Hello ${person.split(' ')[0]}! `)}><span className={`avatar chat-avatar chat-avatar-${index}`}>{person[0]}</span><span><strong>{person.split(' · ')[0]}</strong><small>{person.split(' · ')[1]} · sample profile</small></span><span className="conversation-arrow">↗</span></button>)}</div><div className="chat-messages">{messages.map((text, index) => <p className="chat-message" key={`${text}-${index}`}>{text}</p>)}</div><form className="chat-composer" onSubmit={sendMessage}><input aria-label="Demo message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a local demo message..." /><button className="button button-dark" type="submit">Send</button></form></div>}
     {tab === 'My writing' && <div className="writing-home"><span className="studio-decoration"><Icon name="pen" size={30} /></span><h2>Every good article starts somewhere.</h2><p>Draft a Markdown article, then share it in the Read section. This preview keeps it in your browser only.</p><button className="button button-dark" onClick={() => { setTab('Read'); setDrafting(true); }}>Start writing <span>↗</span></button></div>}
