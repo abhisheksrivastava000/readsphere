@@ -532,19 +532,25 @@ function SectionMini({ title }: { title: string }) { return <h2 className="mini-
 
 export function ProfilePage() {
   const [profile, setProfile] = useState(() => stored('readsphere-profile', { name: 'Reader', bio: '', email: '' }));
-  const [articles] = useState<Article[]>(() => stored('readsphere-articles', starterArticles));
-  const [likedIds] = useState<string[]>(() => stored('readsphere-liked-articles', []));
-  const [comments] = useState<Record<string, ArticleComment[]>>(() => stored('readsphere-article-comments', {}));
+  const [articles, setArticles] = useState<Article[]>(() => stored('readsphere-articles', starterArticles));
+  const [likedIds, setLikedIds] = useState<string[]>(() => stored('readsphere-liked-articles', []));
+  const [comments, setComments] = useState<Record<string, ArticleComment[]>>(() => stored('readsphere-article-comments', {}));
   const [subscribers] = useState<string[]>(() => stored('readsphere-subscribers', []));
   const [saved, setSaved] = useState(false);
   const [activeTab, setActiveTab] = useState<'Posts' | 'Likes' | 'Comments' | 'Subscribers'>('Posts');
   const [editing, setEditing] = useState(false);
+  const [, setBookCommentVersion] = useState(0);
   const ownPosts = articles.filter((article) => article.category === 'Your writing');
   const likedArticles = articles.filter((article) => likedIds.includes(articleId(article)));
-  const ownComments = Object.entries(comments).flatMap(([id, entries]) => entries
-    .filter((comment) => comment.authorId === 'local-reader' || comment.author === profile.name)
-    .map((comment) => ({ article: articles.find((item) => articleId(item) === id), comment })))
-    .filter((entry): entry is { article: Article; comment: ArticleComment } => Boolean(entry.article));
+  const ownComments = [
+    ...Object.entries(comments).flatMap(([id, entries]) => entries
+      .map((comment, commentIndex) => ({ id, comment, commentIndex }))
+      .filter(({ comment }) => comment.authorId === 'local-reader' || comment.author === profile.name)
+      .map(({ id, comment, commentIndex }) => ({ source: 'article' as const, id, comment, commentIndex, title: articles.find((item) => articleId(item) === id)?.title }))
+      .filter((entry): entry is typeof entry & { title: string } => Boolean(entry.title))),
+    ...books.flatMap((book) => stored<(string | { body: string; author: string; createdAt: string })[]>(`readsphere-comments-${book.id}`, [])
+      .map((entry, commentIndex) => ({ source: 'book' as const, id: book.id, commentIndex, title: book.title, comment: typeof entry === 'string' ? { body: entry, author: 'Reader', createdAt: '' } : entry }))),
+  ];
   const activityCounts = {
     posts: ownPosts.length,
     likes: likedArticles.length,
@@ -552,6 +558,38 @@ export function ProfilePage() {
     subscribers: subscribers.length,
   };
   const tabItems = ['Posts', 'Likes', 'Comments', 'Subscribers'] as const;
+  const deletePost = (article: Article) => {
+    if (!window.confirm(`Delete "${article.title}"? This will also remove its comments.`)) return;
+    const id = articleId(article);
+    const nextArticles = articles.filter((item) => articleId(item) !== id);
+    const nextLikes = likedIds.filter((item) => item !== id);
+    const nextComments = { ...comments };
+    delete nextComments[id];
+    setArticles(nextArticles);
+    setLikedIds(nextLikes);
+    setComments(nextComments);
+    save('readsphere-articles', nextArticles);
+    save('readsphere-liked-articles', nextLikes);
+    save('readsphere-article-comments', nextComments);
+  };
+  const deleteComment = (source: 'article' | 'book', id: string, commentIndex: number) => {
+    if (source === 'article') {
+      const comment = comments[id]?.[commentIndex];
+      if (!comment || (comment.authorId !== 'local-reader' && comment.author !== profile.name)) return;
+    }
+    if (!window.confirm('Delete this comment?')) return;
+    if (source === 'article') {
+      const nextEntries = comments[id].filter((_, index) => index !== commentIndex);
+      const nextComments = { ...comments, [id]: nextEntries };
+      setComments(nextComments);
+      save('readsphere-article-comments', nextComments);
+    } else {
+      const key = `readsphere-comments-${id}`;
+      const nextEntries = stored<(string | { body: string; author: string; createdAt: string })[]>(key, []).filter((_, index) => index !== commentIndex);
+      save(key, nextEntries);
+      setBookCommentVersion((version) => version + 1);
+    }
+  };
   const renderArticleList = (items: Article[], emptyTitle: string, emptyBody: string) => items.length
     ? <div className="profile-activity-list">{items.map((article) => <article className="profile-activity-card" key={articleId(article)}>
       <span className="eyebrow">{article.category.toUpperCase()} · BY {article.author.toUpperCase()}</span>
@@ -559,6 +597,7 @@ export function ProfilePage() {
       {article.subtitle && <p className="profile-activity-subtitle">{article.subtitle}</p>}
       <p>{article.body.slice(0, 220)}{article.body.length > 220 ? '…' : ''}</p>
       <span className="profile-activity-meta">{(comments[articleId(article)] ?? []).length} comments · {(likedIds.includes(articleId(article)) ? 1 : 0)} likes</span>
+      {activeTab === 'Posts' && article.category === 'Your writing' && <button className="profile-delete-button" type="button" onClick={() => deletePost(article)}>Delete post</button>}
     </article>)}</div>
     : <div className="profile-empty"><h3>{emptyTitle}</h3><p>{emptyBody}</p></div>;
   return <div className="listing-page feature-page">
@@ -588,7 +627,7 @@ export function ProfilePage() {
       {activeTab === 'Posts' && renderArticleList(ownPosts, 'Your posts will show up here', 'Publish an article in Space and it will appear on your profile.')}
       {activeTab === 'Likes' && renderArticleList(likedArticles, 'No liked posts yet', 'When you like a post in Space, you can find it here.')}
       {activeTab === 'Comments' && (ownComments.length
-        ? <div className="profile-activity-list">{ownComments.map(({ article, comment }, index) => <article className="profile-comment-card" key={`${articleId(article)}-${comment.createdAt}-${index}`}><span className="eyebrow">COMMENTED ON</span><h3>{article.title}</h3><blockquote>{comment.body}</blockquote><time>{new Date(comment.createdAt).toLocaleDateString()}</time></article>)}</div>
+        ? <div className="profile-activity-list">{ownComments.map(({ source, id, comment, commentIndex, title }, index) => <article className="profile-comment-card" key={`${source}-${id}-${comment.createdAt}-${index}`}><span className="eyebrow">{source === 'article' ? 'COMMENTED ON' : 'BOOK COMMENT'}</span><h3>{title}</h3><blockquote>{comment.body}</blockquote>{comment.createdAt && <time>{new Date(comment.createdAt).toLocaleDateString()}</time>}<button className="profile-delete-button" type="button" onClick={() => deleteComment(source, id, commentIndex)}>Delete comment</button></article>)}</div>
         : <div className="profile-empty"><h3>Your comments will show up here</h3><p>Join the conversation on a Space article to see your comments in this list.</p></div>)}
       {activeTab === 'Subscribers' && (subscribers.length
         ? <div className="profile-subscriber-list">{subscribers.map((subscriber) => <div key={subscriber}><span className="profile-subscriber-avatar">{subscriber.charAt(0).toUpperCase()}</span><strong>{subscriber}</strong></div>)}</div>

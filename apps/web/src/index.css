@@ -211,7 +211,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .shelf-context { display: flex; align-items: center; gap: 7px; margin: 17px 0 22px; color: #96998f; font-size: 9px; }
 .context-dot { width: 5px; height: 5px; border-radius: 50%; background: #9ba989; }
 .shelf-card { min-width: 0; }
-.shelf-read-button { display: flex; width: 100%; justify-content: space-between; margin-top: 7px; padding: 8px 1px; border: 0; border-top: 1px solid var(--line); background: transparent; color: #5e7457; text-align: left; font-size: 9px; cursor: pointer; }
+.shelf-card-actions { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); }
+.shelf-read-button { display: flex; width: 100%; justify-content: space-between; padding: 2px 1px; border: 0; background: transparent; color: #5e7457; text-align: left; font-size: 9px; cursor: pointer; }
+.shelf-remove-button, .profile-delete-button { padding: 5px 8px; border: 1px solid #eadcda; border-radius: 5px; background: #fffafa; color: #a05252; font-size: 8px; cursor: pointer; }
+.shelf-remove-button:hover, .profile-delete-button:hover { border-color: #d7aaaa; background: #fff3f2; color: #8d3434; }
 
 .back-link { display: inline-flex; align-items: center; gap: 8px; margin: 24px 0 19px; color: #8c9185; font-size: 10px; }
 .back-link:hover { color: #475b44; }
@@ -618,6 +621,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .profile-activity-card > p { margin: 6px 0; color: #81877b; font-size: 10px; line-height: 1.7; }
 .profile-activity-card .profile-activity-subtitle { color: #9a9e92; font-family: var(--serif); font-size: 12px; }
 .profile-activity-meta, .profile-comment-card time { display: block; margin-top: 10px; color: #969a8e; font-size: 8px; }
+.profile-delete-button { margin-top: 12px; }
 .profile-comment-card blockquote { margin: 10px 0 0; padding-left: 12px; border-left: 2px solid #d5ddcf; color: #737b6d; font-family: var(--serif); font-size: 13px; line-height: 1.7; }
 .profile-empty { margin-top: 15px; padding: 27px 19px; border: 1px dashed #dfe3d9; border-radius: 7px; background: #fbfbf8; }
 .profile-empty h3 { margin: 0 0 6px; color: #586250; font-family: var(--serif); font-size: 18px; font-weight: 400; }

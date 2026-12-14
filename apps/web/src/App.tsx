@@ -89,6 +89,10 @@ function AppContent() {
     setShelfIds((current) => current.includes(id) ? current : [...current, id]);
     notify('Sample added to your demo shelf');
   };
+  const removeFromShelf = (id: string) => {
+    setShelfIds((current) => current.filter((item) => item !== id));
+    notify('Book removed from your shelf');
+  };
   const openSample = (id: string) => {
     addSampleToShelf(id);
     navigate(`/reader/${id}`);
@@ -146,7 +150,7 @@ function AppContent() {
             <Route path="/search" element={<SearchPage wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
             <Route path="/book/:id" element={<BookDetailPage shelfIds={shelfIds} wishlistIds={wishlistIds} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} />} />
             <Route path="/reader/:id" element={<ReaderPage onSave={notify} />} />
-            <Route path="/shelf" element={<ShelfPage ids={shelfIds} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} />} />
+            <Route path="/shelf" element={<ShelfPage ids={shelfIds} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} onRemoveFromShelf={removeFromShelf} />} />
             <Route path="/wishlist" element={<WishlistPage ids={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} />} />
             <Route path="/highlights" element={<HighlightsPage />} />
             <Route path="/saved" element={<SavedPage />} />
@@ -318,7 +322,10 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
 }) {
   const [rating, setRating] = useState<number>(() => Number(window.localStorage.getItem(`readsphere-rating-${book.id}`) ?? 0));
   const [comment, setComment] = useState('');
-  const [comments, setComments] = useState<string[]>(() => JSON.parse(window.localStorage.getItem(`readsphere-comments-${book.id}`) ?? '[]') as string[]);
+  const [comments, setComments] = useState<{ body: string; author: string; createdAt: string }[]>(() => {
+    const saved = JSON.parse(window.localStorage.getItem(`readsphere-comments-${book.id}`) ?? '[]') as (string | { body: string; author: string; createdAt: string })[];
+    return saved.map((item) => typeof item === 'string' ? { body: item, author: 'Reader', createdAt: new Date().toISOString() } : item);
+  });
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
   const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
@@ -334,8 +341,14 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
       onNotify('Comments accept text only; media and embedded content are not allowed.');
       return;
     }
-    const next = [body.slice(0, 2000), ...comments];
+    const next = [{ body: body.slice(0, 2000), author: 'Reader', createdAt: new Date().toISOString() }, ...comments];
     setComments(next); window.localStorage.setItem(`readsphere-comments-${book.id}`, JSON.stringify(next)); setComment('');
+  };
+  const deleteComment = (index: number) => {
+    if (!window.confirm('Delete your comment?')) return;
+    const next = comments.filter((_, commentIndex) => commentIndex !== index);
+    setComments(next);
+    window.localStorage.setItem(`readsphere-comments-${book.id}`, JSON.stringify(next));
   };
   return (
     <div className="detail-page">
@@ -367,7 +380,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
       </section>
       <section className="book-community">
         <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>Your rating is saved on this device.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => { setRating(star); window.localStorage.setItem(`readsphere-rating-${book.id}`, String(star)); }}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
-        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={submitComment}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((text, index) => <article className="reader-comment" key={`${text}-${index}`}><span className="avatar">R</span><div><strong>Reader · just now</strong><p>{text}</p></div></article>)}</div>
+        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={submitComment}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item, index) => <article className="reader-comment" key={`${item.createdAt}-${index}`}><span className="avatar">R</span><div><strong>{item.author} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p><button className="reader-comment-delete" onClick={() => deleteComment(index)}>Delete comment</button></div></article>)}</div>
       </section>
       <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode is shown as the default. AI chat is not connected in this preview.</p></div><button className="button button-outline" onClick={() => setAiOpen((open) => !open)}>{aiOpen ? 'Close book chat' : 'Ask about this book'} <span>↗</span></button>{aiOpen && <div className="book-ai-form"><label className="spoiler-toggle"><input type="checkbox" defaultChecked /> Spoiler-safe · answers stop at your reading position</label><div className="prompt-chips">{['Discuss a character', 'Explain a theme', 'Recap so far'].map((prompt) => <button key={prompt} onClick={() => setAiPrompt(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onNotify('Book AI is not connected yet. Your prompt was not sent.'); setAiPrompt(''); }}><input aria-label="Question about this book" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={`Ask something about ${book.title}...`} /><button className="button button-dark" type="submit">Ask</button></form></div>}</section>
       <section className="detail-extra"><div className="detail-extra-copy"><span className="eyebrow">A NOTE FROM THE EDITORS</span><h2>For the days when<br />you want to get lost.</h2><p>We think the best stories meet you where you are, then leave you somewhere new. This one does both.</p></div><div className="quote-card"><span className="quote-mark">“</span><p>{book.tagline}</p><span>— from the ReadSphere editors</span></div></section>
@@ -376,7 +389,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
   );
 }
 
-function ShelfPage({ ids, wishlistIds, onToggleWishlist, onOpenSample }: { ids: string[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void; onOpenSample: (id: string) => void }) {
+function ShelfPage({ ids, wishlistIds, onToggleWishlist, onOpenSample, onRemoveFromShelf }: { ids: string[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void; onOpenSample: (id: string) => void; onRemoveFromShelf: (id: string) => void }) {
   const [activeTab, setActiveTab] = useState<'shelf' | 'wishlist'>('shelf');
   const shelfBooks = books.filter((book) => ids.includes(book.id));
   const wantedBooks = books.filter((book) => wishlistIds.includes(book.id));
@@ -389,7 +402,7 @@ function ShelfPage({ ids, wishlistIds, onToggleWishlist, onOpenSample }: { ids: 
         <button role="tab" aria-selected={activeTab === 'wishlist'} className={activeTab === 'wishlist' ? 'active' : ''} onClick={() => setActiveTab('wishlist')}>Read-list <span>{wantedBooks.length}</span></button>
       </div>
       <div className="shelf-context"><span className="context-dot" /> This preview stores sample titles on this device only.</div>
-      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>Read sample <span>→</span></button>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample and it will be waiting here when you return.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
+      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions"><button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>Read sample <span>→</span></button><button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button></div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample and it will be waiting here when you return.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
     </div>
   );
 }
