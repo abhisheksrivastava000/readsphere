@@ -63,6 +63,7 @@ function RichEditor({
   onCancel,
   onContinue,
   continueLabel,
+  onExport,
   authorName = 'abhishek srivastava',
 }: {
   title: string;
@@ -74,9 +75,11 @@ function RichEditor({
   onCancel: () => void;
   onContinue: (event: FormEvent) => void;
   continueLabel: string;
+  onExport?: () => void;
   authorName?: string;
 }) {
   const [previewing, setPreviewing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const textArea = useRef<HTMLTextAreaElement>(null);
 
   const insertMarkdown = (before: string, after = '', fallback = '') => {
@@ -155,7 +158,10 @@ function RichEditor({
         <span className="toolbar-divider" />
         <button type="button" className="toolbar-select toolbar-button" onClick={() => insertMarkdown('[', '](button-url)', 'Button')}>Button <span>⌄</span></button>
         <button type="button" className="toolbar-select toolbar-template" onClick={() => setBody(`${body}\n\n## Section title\n\nStart writing...`)}>Template <span>⌄</span></button>
-        <button type="button" className="toolbar-select toolbar-more">More <span>⌄</span></button>
+        <div className="toolbar-more-wrap">
+          <button type="button" className="toolbar-select toolbar-more" aria-expanded={moreOpen} onClick={() => setMoreOpen((current) => !current)}>More <span>⌄</span></button>
+          {moreOpen && onExport && <div className="toolbar-more-menu"><button type="button" onClick={() => { onExport(); setMoreOpen(false); }}>Export .md</button></div>}
+        </div>
       </div>
 
       <main className="rich-editor-canvas">
@@ -239,36 +245,39 @@ export function GoalsPage() {
 }
 
 export function NotepadPage() {
-  const [notes, setNotes] = useState<{ title: string; body: string; updated: string }[]>(() => stored('readsphere-notes', []));
+  const [notes, setNotes] = useState<{ title: string; subtitle?: string; body: string; updated: string }[]>(() => stored('readsphere-notes', []));
   const [active, setActive] = useState<number | null>(null);
   const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
-  const openNew = () => { setActive(-1); setTitle(''); setBody(''); };
-  const openNote = (index: number) => { setActive(index); setTitle(notes[index].title); setBody(notes[index].body); };
-  const saveNote = () => {
+  const openNew = () => { setActive(-1); setTitle(''); setSubtitle(''); setBody(''); };
+  const openNote = (index: number) => { setActive(index); setTitle(notes[index].title); setSubtitle(notes[index].subtitle ?? ''); setBody(notes[index].body); };
+  const saveNote = (event: FormEvent) => {
+    event.preventDefault();
     if (!title.trim() && !body.trim()) return;
-    const entry = { title: title.trim() || 'Untitled note', body, updated: new Date().toLocaleDateString() };
+    const entry = { title: title.trim() || 'Untitled note', subtitle: subtitle.trim(), body, updated: new Date().toLocaleDateString() };
     const next = [...notes];
     if (active === null || active === -1) next.unshift(entry); else next[active] = entry;
-    setNotes(next); save('readsphere-notes', next); setActive(null);
+    setNotes(next); save('readsphere-notes', next); setActive(null); setSubtitle('');
   };
   return <div className="listing-page feature-page"><PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private drafts and ideas, saved as simple Markdown on this device." /><DemoLabel />
-    {active !== null ? <section className="writing-editor"><input className="editor-title" aria-label="Note title" placeholder="A title for this note" value={title} onChange={(event) => setTitle(event.target.value)} /><div className="markdown-hint">Markdown supported · **bold** · *italic* · # heading</div><textarea aria-label="Note body" placeholder="Start writing. This space is yours..." value={body} onChange={(event) => setBody(event.target.value)} /><div className="editor-footer"><button className="button button-outline" onClick={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}\n\n${body}`)}>Export .md</button><button className="button button-outline" onClick={() => setActive(null)}>Cancel</button><button className="button button-dark" onClick={saveNote}>Save note</button></div></section> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note, index) => <article className="note-card" key={`${note.title}-${index}`}><button className="note-card-open" onClick={() => openNote(index)}><span className="eyebrow">MARKDOWN NOTE · {note.updated}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}\n\n${note.body}`)}>Export .md</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
+    {active !== null ? <RichEditor title={title} subtitle={subtitle} body={body} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} onCancel={() => { setActive(null); setSubtitle(''); }} onContinue={saveNote} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" /> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note, index) => <article className="note-card" key={`${note.title}-${index}`}><button className="note-card-open" onClick={() => openNote(index)}><span className="eyebrow">MARKDOWN NOTE · {note.updated}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}${note.subtitle ? `\n\n${note.subtitle}` : ''}\n\n${note.body}`)}>Export .md</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
   </div>;
 }
 
 export function BookStudioPage() {
-  const [projects, setProjects] = useState<{ title: string; body: string }[]>(() => stored('readsphere-projects', []));
+  const [projects, setProjects] = useState<{ title: string; subtitle?: string; body: string }[]>(() => stored('readsphere-projects', []));
   const [writing, setWriting] = useState(false);
   const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
   const create = (event: FormEvent) => {
     event.preventDefault();
-    const next = [{ title: title.trim() || 'Untitled book', body }, ...projects];
-    setProjects(next); save('readsphere-projects', next); setWriting(false); setTitle(''); setBody('');
+    const next = [{ title: title.trim() || 'Untitled book', subtitle: subtitle.trim(), body }, ...projects];
+    setProjects(next); save('readsphere-projects', next); setWriting(false); setTitle(''); setSubtitle(''); setBody('');
   };
   return <div className="listing-page feature-page"><PageIntro label="YOUR WRITING DESK" title="Book Studio" description="Start a manuscript, draft in Markdown, and keep your ideas in one place." /><DemoLabel />
-    {writing ? <form className="writing-editor" onSubmit={create}><input className="editor-title" aria-label="Book title" placeholder="Your book's working title" value={title} onChange={(event) => setTitle(event.target.value)} /><div className="markdown-hint">Chapter one · Markdown · Autosave coming later</div><textarea aria-label="Book manuscript" placeholder="# Chapter one&#10;&#10;Every story starts somewhere..." value={body} onChange={(event) => setBody(event.target.value)} /><div className="editor-footer"><button type="button" className="button button-outline" onClick={() => downloadMarkdown(title || 'manuscript', `# ${title || 'Untitled book'}\n\n${body}`)}>Export .md</button><button type="button" className="button button-outline" onClick={() => setWriting(false)}>Cancel</button><button className="button button-dark" type="submit">Save draft</button></div></form> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={() => setWriting(true)}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={`${project.title}-${index}`}><span className="eyebrow">MANUSCRIPT · DRAFT</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words</span><button className="note-export" onClick={() => downloadMarkdown(project.title, `# ${project.title}\n\n${project.body}`)}>Export .md</button></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Make a new project and write at your own pace. Publishing and EPUB export will come in a later edition.</p><button className="button button-dark" onClick={() => setWriting(true)}>Start your first draft <span>↗</span></button></div>}</>}
+    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} onCancel={() => setWriting(false)} onContinue={create} onExport={() => downloadMarkdown(title || 'manuscript', `# ${title || 'Untitled book'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save draft" /> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={() => setWriting(true)}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={`${project.title}-${index}`}><span className="eyebrow">MANUSCRIPT · DRAFT</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words</span><button className="note-export" onClick={() => downloadMarkdown(project.title, `# ${project.title}${project.subtitle ? `\n\n${project.subtitle}` : ''}\n\n${project.body}`)}>Export .md</button></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Make a new project and write at your own pace. Publishing and EPUB export will come in a later edition.</p><button className="button button-dark" onClick={() => setWriting(true)}>Start your first draft <span>↗</span></button></div>}</>}
   </div>;
 }
 
