@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ReadSphere</string>
+    <string name="title_activity_main">ReadSphere</string>
+    <string name="package_name">com.readsphere.app</string>
+    <string name="custom_url_scheme">com.readsphere.app</string>
+</resources>

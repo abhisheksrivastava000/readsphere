@@ -28,6 +28,17 @@ prisma/*.db
 prisma/**/*.db
 # Vite / React
 .vite/
+# Capacitor native build output
+apps/web/android/.gradle/
+apps/web/android/local.properties
+apps/web/android/**/build/
+apps/web/android/captures/
+apps/web/ios/App/Pods/
+apps/web/ios/App/DerivedData/
+apps/web/ios/App/build/
+apps/web/ios/App/App.xcworkspace/xcuserdata/
+apps/web/ios/App/*.xcodeproj/xcuserdata/
+apps/web/ios/App/*.xcuserstate
 # Misc
 *.swp
 *.swo

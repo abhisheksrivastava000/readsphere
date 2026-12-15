@@ -13,6 +13,39 @@ pnpm -C apps/web dev
 
 Open the local URL printed by Vite (normally `http://localhost:5173`).
 
+## Build the iOS and Android apps
+
+The mobile apps use Capacitor to package the responsive React app in native iOS
+and Android projects.
+
+Requirements: Node.js 20 or newer, pnpm, and the relevant native toolchain:
+
+- iOS: macOS with Xcode installed and configured.
+- Android: Android Studio with the Android SDK installed.
+
+Install dependencies and generate each native project once:
+
+```bash
+pnpm install
+pnpm --filter web build
+pnpm --filter web mobile:add:ios
+pnpm --filter web mobile:add:android
+```
+
+Open the native projects in Xcode or Android Studio:
+
+```bash
+pnpm --filter web mobile:open:ios
+pnpm --filter web mobile:open:android
+```
+
+After changing the web app, rebuild and copy the updated app into the native
+projects with `pnpm --filter web mobile:sync`, then run/build it from Xcode or
+Android Studio. Use the `com.readsphere.app` application identifier configured
+in [apps/web/capacitor.config.ts](./apps/web/capacitor.config.ts) when setting up
+store listings and signing. Store submission still requires developer accounts,
+signing/provisioning, store metadata, and final app icons/screenshots.
+
 ## Configure local environment
 
 Requirements: Docker Desktop, Node.js 20 or newer, and pnpm. Create the local
@@ -98,7 +131,7 @@ pnpm -C apps/web build
 - `apps/web`: React, TypeScript, and Vite storefront/reader preview.
 - `apps/api`: NestJS and Prisma services, including role-protected admin and moderation endpoints.
 - `apps/admin`: React admin panel for catalog, accounts, and community moderation.
+- `apps/web/ios` and `apps/web/android`: Capacitor native projects for distributing the customer app.
 - `packages/`: reserved workspace directories; shared packages are not implemented yet.
-- Mobile clients are not present in this checkout.
 
-The detailed product requirements are reflected in the web experience, while backend catalog and entitlement APIs, production EPUB reading, authentication, payments, AI services, and mobile clients remain future work.
+The detailed product requirements are reflected in the web experience, while backend catalog and entitlement APIs, production EPUB reading, authentication, payments, and AI services remain future work.
