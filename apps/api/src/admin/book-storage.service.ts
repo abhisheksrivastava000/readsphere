@@ -1,0 +1,103 @@
+import {
+  BadRequestException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  CreateBucketCommand,
+  DeleteObjectCommand,
+  HeadBucketCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { createHash, randomUUID } from 'node:crypto';
+import { extname } from 'node:path';
+import { Express } from 'express';
+
+export type BookFormat = 'PDF' | 'EPUB';
+
+@Injectable()
+export class BookStorageService {
+  private client?: S3Client;
+
+  constructor(private readonly config: ConfigService) {}
+
+  async store(file: Express.Multer.File): Promise<{ storageKey: string; format: BookFormat; checksum: string }> {
+    const format = this.getFormat(file.originalname);
+    this.validateFileSignature(file.buffer, format);
+    const client = this.getClient();
+    const bucket = this.getBucket();
+    await this.ensureBucket(client, bucket);
+
+    const storageKey = `books/${randomUUID()}.${format.toLowerCase()}`;
+    const checksum = createHash('sha256').update(file.buffer).digest('hex');
+    await client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: storageKey,
+        Body: file.buffer,
+        ContentLength: file.size,
+        ContentType: format === 'PDF' ? 'application/pdf' : 'application/epub+zip',
+      }),
+    );
+    return { storageKey, format, checksum };
+  }
+
+  async remove(storageKey: string): Promise<void> {
+    await this.getClient().send(
+      new DeleteObjectCommand({ Bucket: this.getBucket(), Key: storageKey }),
+    );
+  }
+
+  assertConfigured(): void {
+    this.getClient();
+  }
+
+  private getClient(): S3Client {
+    if (this.client) return this.client;
+    const accessKeyId = this.config.get<string>('MINIO_ACCESS_KEY');
+    const secretAccessKey = this.config.get<string>('MINIO_SECRET_KEY');
+    if (!accessKeyId || !secretAccessKey) {
+      throw new ServiceUnavailableException('Book storage is not configured');
+    }
+    this.client = new S3Client({
+      endpoint: this.config.get<string>('MINIO_ENDPOINT') || 'http://localhost:9000',
+      region: 'us-east-1',
+      forcePathStyle: true,
+      credentials: { accessKeyId, secretAccessKey },
+    });
+    return this.client;
+  }
+
+  private getBucket(): string {
+    return this.config.get<string>('MINIO_BUCKET') || 'readsphere';
+  }
+
+  private async ensureBucket(client: S3Client, bucket: string): Promise<void> {
+    try {
+      await client.send(new HeadBucketCommand({ Bucket: bucket }));
+    } catch (error) {
+      const response = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (response.name !== 'NotFound' && response.$metadata?.httpStatusCode !== 404) {
+        throw error;
+      }
+      await client.send(new CreateBucketCommand({ Bucket: bucket }));
+    }
+  }
+
+  private getFormat(filename: string): BookFormat {
+    const extension = extname(filename).toLowerCase();
+    if (extension === '.pdf') return 'PDF';
+    if (extension === '.epub') return 'EPUB';
+    throw new BadRequestException('Only PDF and EPUB files are supported');
+  }
+
+  private validateFileSignature(buffer: Buffer, format: BookFormat): void {
+    const isPdf = format === 'PDF' && buffer.subarray(0, 5).toString() === '%PDF-';
+    const hasZipHeader = buffer[0] === 0x50 && buffer[1] === 0x4b;
+    if (!isPdf && !(format === 'EPUB' && hasZipHeader)) {
+      throw new BadRequestException(`The uploaded file is not a valid ${format} file`);
+    }
+  }
+}

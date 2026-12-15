@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -29,12 +29,43 @@ export class AuthService {
 
   async validateUser(email: string, password: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user?.passwordHash) return null;
+    if (!user?.passwordHash || user.isBlocked) return null;
     return await argon2.verify(user.passwordHash, password) ? user : null;
   }
 
   async login(userId: string, email: string) {
     return this.issueTokens(userId, email);
+  }
+
+  async refresh(refreshToken: string) {
+    let payload: { sub: string; email: string };
+    try {
+      payload = await this.jwtService.verifyAsync<{ sub: string; email: string }>(refreshToken, {
+        secret: this.config.get<string>('JWT_REFRESH_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { token: refreshToken },
+      include: { user: true },
+    });
+    if (!stored || stored.revoked || stored.expiresAt <= new Date() || stored.userId !== payload.sub) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+    if (stored.user.isBlocked) {
+      throw new ForbiddenException('This account has been blocked');
+    }
+
+    const revoked = await this.prisma.refreshToken.updateMany({
+      where: { id: stored.id, revoked: false },
+      data: { revoked: true },
+    });
+    if (!revoked.count) {
+      throw new UnauthorizedException('Refresh token has already been used');
+    }
+    return this.issueTokens(stored.user.id, stored.user.email);
   }
 
   async logout(dto: LogoutDto) {

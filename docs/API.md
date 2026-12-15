@@ -77,6 +77,40 @@ curl -X POST http://localhost:3000/audiobooks/generate \
 
 ---
 
+## Administration (Admin and Super Admin)
+
+All `/admin` endpoints require a bearer access token and an `ADMIN` or `SUPER_ADMIN` role.
+Book uploads accept one PDF or EPUB file, up to 50 MB. Files are stored in the configured
+MinIO/S3 bucket; the upload must have the matching file extension and file signature.
+Set a unique `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `infra/.env` before running the seed
+script to create or rotate the super-admin account.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/admin/stats` | Counts books, users, posts, and comments. |
+| `GET` | `/admin/books` | List catalog books and file formats. |
+| `POST` | `/admin/books` | Create a book with multipart fields `title`, optional `subtitle`, `description`, `isbn`, `publishedAt`, and required `file`. |
+| `DELETE` | `/admin/books/:id` | Remove a book, its file metadata, stored files, and library entries. |
+| `GET` | `/admin/users` | List users without password or token data. |
+| `PATCH` | `/admin/users/:id/block` | Block an account. Blocked users cannot sign in or use protected API routes. |
+| `PATCH` | `/admin/users/:id/unblock` | Restore an account. |
+| `GET` | `/admin/posts` | List the latest 100 posts with author and comment count. |
+| `DELETE` | `/admin/posts/:id` | Delete a post and its comments. |
+| `GET` | `/admin/comments` | List the latest 100 comments with author and post. |
+| `DELETE` | `/admin/comments/:id` | Delete a comment. |
+
+Post and comment records are persisted in the API database. The current web preview's
+community content is stored locally in the browser and is not included in API moderation.
+
+Configure `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and `MINIO_BUCKET`
+for file uploads.
+
+Apply database changes before starting the API:
+
+```bash
+pnpm --filter api exec prisma migrate deploy
+```
+
 ## Error handling
 
 All error responses follow the RFC 7807 *problem+json* format, e.g.:

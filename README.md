@@ -13,15 +13,62 @@ pnpm -C apps/web dev
 
 Open the local URL printed by Vite (normally `http://localhost:5173`).
 
-## Run the local API and web app
+## Configure local environment
 
-Requires Docker Desktop, Node.js 20 or newer, pnpm, and a local `infra/.env` file. Run:
+Requirements: Docker Desktop, Node.js 20 or newer, and pnpm. Create the local
+environment file from the example:
+
+```bash
+cp .env.example infra/.env
+```
+
+Edit `infra/.env` and set:
+
+- `ADMIN_EMAIL` to the email address you will use to sign in.
+- `ADMIN_PASSWORD` to a unique password of at least 12 characters.
+- `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` to unique random values.
+
+The `.env` file is local and git-ignored; do not commit it or share its secrets.
+The seed script reads the admin credentials from this file, hashes the password,
+and creates or updates the super-admin account when the seed runs.
+
+## Start the admin panel
+
+Run this from the repository root:
+
+```bash
+./startup-admin.sh
+```
+
+The script uses `infra/.env` and:
+
+1. Checks Docker and verifies the admin email and password are configured.
+2. Starts PostgreSQL, Redis, and MinIO containers, then waits for PostgreSQL and MinIO.
+3. Applies pending Prisma migrations and generates the Prisma client.
+4. Seeds or updates the super-admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+5. Starts the API and admin UI on your computer. It does not start the customer web app.
+
+Open **http://localhost:5174** and sign in using the email and password from
+`infra/.env`. The API runs at **http://localhost:3000**. Keep the terminal open while
+using the panel; press **Ctrl+C** to stop the API and admin processes. The script stops
+only database, Redis, or MinIO containers it started itself; containers that were
+already running are left alone.
+
+Use `./startup-admin.sh` instead of `./startup.sh` when you want the admin panel.
+Do not run both scripts at the same time because they each start an API on port 3000.
+
+## Run the local API and customer web app
+
+After configuring `infra/.env`, run:
 
 ```bash
 ./startup.sh
 ```
 
-The script starts PostgreSQL and Redis in Docker, applies the Prisma migration, seeds the development database, and starts the API and web app on the host. Press Ctrl+C to stop the processes and containers.
+This starts PostgreSQL and Redis in Docker, applies migrations, seeds the database,
+and starts the API and customer web app on the host. The web app is normally at
+**http://localhost:5173**. Press Ctrl+C to stop the processes and containers.
+
 Set `ELEVENLABS_API_KEY` in `infra/.env` to enable the authenticated audiobook-generation API.
 
 The preview includes:
@@ -49,8 +96,8 @@ pnpm -C apps/web build
 ## Repository status
 
 - `apps/web`: React, TypeScript, and Vite storefront/reader preview.
-- `apps/api`: NestJS and Prisma scaffold; not yet connected to the preview.
-- `apps/admin`: Vite scaffold; admin workflows are not implemented.
+- `apps/api`: NestJS and Prisma services, including role-protected admin and moderation endpoints.
+- `apps/admin`: React admin panel for catalog, accounts, and community moderation.
 - `packages/`: reserved workspace directories; shared packages are not implemented yet.
 - Mobile clients are not present in this checkout.
 
