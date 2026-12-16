@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadBucketCommand,
   PutObjectCommand,
   S3Client,
@@ -19,6 +21,7 @@ export type BookFormat = 'PDF' | 'EPUB';
 
 @Injectable()
 export class BookStorageService {
+  private readonly logger = new Logger(BookStorageService.name);
   private client?: S3Client;
 
   constructor(private readonly config: ConfigService) {}
@@ -28,19 +31,28 @@ export class BookStorageService {
     this.validateFileSignature(file.buffer, format);
     const client = this.getClient();
     const bucket = this.getBucket();
-    await this.ensureBucket(client, bucket);
-
     const storageKey = `books/${randomUUID()}.${format.toLowerCase()}`;
     const checksum = createHash('sha256').update(file.buffer).digest('hex');
-    await client.send(
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: storageKey,
-        Body: file.buffer,
-        ContentLength: file.size,
-        ContentType: format === 'PDF' ? 'application/pdf' : 'application/epub+zip',
-      }),
-    );
+    try {
+      await this.ensureBucket(client, bucket);
+      await client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: storageKey,
+          Body: file.buffer,
+          ContentLength: file.size,
+          ContentType: format === 'PDF' ? 'application/pdf' : 'application/epub+zip',
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        'Could not store uploaded book in S3-compatible storage',
+        error instanceof Error ? error.stack : undefined,
+      );
+      throw new ServiceUnavailableException(
+        'Book storage is unavailable or rejected the upload. Check the storage endpoint, credentials, and bucket access.',
+      );
+    }
     return { storageKey, format, checksum };
   }
 
@@ -48,6 +60,24 @@ export class BookStorageService {
     await this.getClient().send(
       new DeleteObjectCommand({ Bucket: this.getBucket(), Key: storageKey }),
     );
+  }
+
+  async read(storageKey: string): Promise<Buffer> {
+    try {
+      const object = await this.getClient().send(
+        new GetObjectCommand({ Bucket: this.getBucket(), Key: storageKey }),
+      );
+      if (!object.Body) {
+        throw new Error('Stored book file has no content.');
+      }
+      return Buffer.from(await object.Body.transformToByteArray());
+    } catch (error) {
+      this.logger.error(
+        'Could not retrieve book file from S3-compatible storage',
+        error instanceof Error ? error.stack : undefined,
+      );
+      throw new ServiceUnavailableException('The purchased book file is temporarily unavailable.');
+    }
   }
 
   assertConfigured(): void {

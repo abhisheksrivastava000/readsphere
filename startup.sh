@@ -7,7 +7,7 @@ cd "$SCRIPT_DIR"
 # Startup script for ReadSphere MVP (local development)
 # ------------------------------------------------------------
 # This script will:
-#   1. Bring up PostgreSQL and Redis with Docker Compose
+#   1. Bring up PostgreSQL, Redis, and S3-compatible storage with Docker Compose
 #   2. Run Prisma migrations and generate the client
 #   3. Seed the database with initial data
 #   4. Start the NestJS API in watch mode
@@ -43,7 +43,17 @@ if [ -f "$DockerComposeFile" ]; then
   # Compose service names resolve inside containers, not in host-run dev processes.
   DATABASE_URL="${DATABASE_URL/@postgres:5432/@localhost:5432}"
   REDIS_URL="${REDIS_URL/@redis:6379/@localhost:6379}"
-  docker compose -f "$DockerComposeFile" up -d postgres redis
+  MINIO_ENDPOINT="${MINIO_ENDPOINT:-http://localhost:9000}"
+  MINIO_ENDPOINT="${MINIO_ENDPOINT/minio:9000/localhost:9000}"
+  export DATABASE_URL REDIS_URL MINIO_ENDPOINT
+
+  api_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 1 http://127.0.0.1:3000/ || true)"
+  if [ "$api_status" != "000" ]; then
+    echo "An API is already responding on port 3000. Stop the other startup script with Ctrl+C before starting this one." >&2
+    exit 1
+  fi
+
+  docker compose -f "$DockerComposeFile" up -d postgres redis minio
 else
   echo "❌ Docker compose file not found at $DockerComposeFile" >&2
   exit 1
@@ -62,6 +72,21 @@ for i in {1..30}; do
 done
 if [ "$PostgresReady" != true ]; then
   echo "❌ PostgreSQL did not become ready in time." >&2
+  exit 1
+fi
+
+echo "⏳ Waiting for S3-compatible storage to be ready..."
+MinioReady=false
+for i in {1..30}; do
+  if curl --fail --silent "${MINIO_ENDPOINT%/}/minio/health/ready" > /dev/null; then
+    echo "✅ S3-compatible storage is ready"
+    MinioReady=true
+    break
+  fi
+  sleep 1
+done
+if [ "$MinioReady" != true ]; then
+  echo "❌ S3-compatible storage did not become ready in time." >&2
   exit 1
 fi
 

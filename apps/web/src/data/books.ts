@@ -10,6 +10,10 @@ export type Book = {
   readTime: string;
   wordCount: number;
   price: number;
+  currency?: string;
+  audiobookPrice?: number | null;
+  formats?: string[];
+  uploaded?: boolean;
   cover: string;
   accent: string;
   featured?: boolean;

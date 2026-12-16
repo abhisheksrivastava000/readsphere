@@ -1,0 +1,7 @@
+ALTER TABLE "Book"
+ADD COLUMN "author" TEXT NOT NULL DEFAULT 'Unknown author',
+ADD COLUMN "genre" TEXT NOT NULL DEFAULT 'Uncategorized',
+ADD COLUMN "tagline" TEXT,
+ADD COLUMN "priceCents" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "audiobookPriceCents" INTEGER,
+ADD COLUMN "currency" TEXT NOT NULL DEFAULT 'USD';

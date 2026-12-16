@@ -21,6 +21,8 @@ Thumbs.db
 # Docker
 Dockerfile
 docker-compose.yml
+!apps/*/Dockerfile
+!infra/docker-compose.yml
 # Coverage reports
 coverage/
 # Prisma

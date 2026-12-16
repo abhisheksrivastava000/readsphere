@@ -11,7 +11,12 @@ type AdminUser = {
 type AdminBook = {
   id: string;
   title: string;
+  author: string;
+  genre: string;
   subtitle: string | null;
+  priceCents: number;
+  audiobookPriceCents: number | null;
+  currency: string;
   createdAt: string;
   files: { id: string; format: string; sizeBytes: number }[];
 };
@@ -108,6 +113,10 @@ function formatSize(bytes: number) {
   return bytes < 1024 * 1024
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatPrice(cents: number, currency: string) {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(cents / 100);
 }
 
 export default function App() {
@@ -309,15 +318,21 @@ export default function App() {
                   event.preventDefault();
                   const form = event.currentTarget;
                   const data = new FormData(form);
-                  ['subtitle', 'description', 'isbn', 'publishedAt'].forEach((field) => {
+                  ['subtitle', 'description', 'tagline', 'isbn', 'publishedAt', 'audiobookPrice'].forEach((field) => {
                     if (!String(data.get(field) || '').trim()) data.delete(field);
                   });
                   void runAction(async () => { await request('/admin/books', token, { method: 'POST', body: data }); form.reset(); }, 'Book added to the catalog.');
                 }}>
                   <label htmlFor="book-title">Title <span>*</span></label><input id="book-title" name="title" placeholder="The book title" required maxLength={200} />
+                  <label htmlFor="book-author">Author <span>*</span></label><input id="book-author" name="author" placeholder="Author name" required maxLength={200} />
+                  <label htmlFor="book-genre">Genre <span>*</span></label><input id="book-genre" name="genre" placeholder="e.g. Literary fiction" required maxLength={100} />
                   <label htmlFor="book-subtitle">Subtitle</label><input id="book-subtitle" name="subtitle" placeholder="Optional subtitle" maxLength={250} />
+                  <label htmlFor="book-tagline">Short tagline</label><input id="book-tagline" name="tagline" placeholder="A short line to feature in the store" maxLength={250} />
                   <label htmlFor="book-description">Description</label><textarea id="book-description" name="description" rows={3} placeholder="A short description for this title" maxLength={5000} />
                   <div className="form-pair"><div><label htmlFor="book-isbn">ISBN</label><input id="book-isbn" name="isbn" placeholder="Optional" /></div><div><label htmlFor="book-published">Publication date</label><input id="book-published" name="publishedAt" type="date" /></div></div>
+                  <div className="form-pair"><div><label htmlFor="book-price">Ebook price <span>*</span></label><input id="book-price" name="price" type="number" min="0.01" max="999999" step="0.01" placeholder="9.99" required /></div><div><label htmlFor="book-currency">Currency</label><select id="book-currency" name="currency" defaultValue="USD"><option value="USD">USD ($)</option><option value="INR">INR (₹)</option></select></div></div>
+                  <label htmlFor="book-audiobook-price">Audiobook price</label><input id="book-audiobook-price" name="audiobookPrice" type="number" min="0.01" max="999999" step="0.01" placeholder="Leave blank if unavailable" />
+                  <p className="field-hint">Optional. Only set a price if an audiobook edition is available.</p>
                   <label htmlFor="book-file">Book file <span>*</span></label>
                   <input id="book-file" name="file" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" required />
                   <p className="field-hint">PDF or EPUB · up to 50 MB. Files are stored securely.</p>
@@ -325,7 +340,7 @@ export default function App() {
                 </form>
               </section>
               <section className="panel-card table-card"><div className="section-title table-heading"><div><p className="eyebrow">LIBRARY</p><h2>Book catalog <span className="title-count">{books.length}</span></h2></div><input className="table-search" aria-label="Search books" placeholder="Search titles…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
-                <div className="data-list">{filteredBooks.length ? filteredBooks.map((book) => <article className="data-row book-row" key={book.id}><span className="book-thumbnail">▤</span><span className="row-main"><strong>{book.title}</strong><small>{book.subtitle || 'No subtitle'} · Added {formatDate(book.createdAt)}</small><span className="format-list">{book.files.map((file) => <i key={file.id}>{file.format} · {formatSize(file.sizeBytes)}</i>)}</span></span><button className="danger-button" onClick={() => { if (window.confirm(`Delete “${book.title}” and its uploaded files?`)) void runAction(() => request(`/admin/books/${book.id}`, token, { method: 'DELETE' }), 'Book deleted.'); }} aria-label={`Delete ${book.title}`}>Delete</button></article>) : <div className="empty-note">No books found. Add your first title using the form.</div>}</div>
+                <div className="data-list">{filteredBooks.length ? filteredBooks.map((book) => <article className="data-row book-row" key={book.id}><span className="book-thumbnail">▤</span><span className="row-main"><strong>{book.title}</strong><small>{book.author} · {book.genre} · Added {formatDate(book.createdAt)}</small><span className="format-list">{book.files.map((file) => <i key={file.id}>{file.format} · {formatSize(file.sizeBytes)}</i>)}<i>Ebook {formatPrice(book.priceCents, book.currency)}</i>{book.audiobookPriceCents !== null && <i>Audio {formatPrice(book.audiobookPriceCents, book.currency)}</i>}</span></span><button className="danger-button" onClick={() => { if (window.confirm(`Delete “${book.title}” and its uploaded files?`)) void runAction(() => request(`/admin/books/${book.id}`, token, { method: 'DELETE' }), 'Book deleted.'); }} aria-label={`Delete ${book.title}`}>Delete</button></article>) : <div className="empty-note">No books found. Add your first title using the form.</div>}</div>
               </section>
             </div>
           )}

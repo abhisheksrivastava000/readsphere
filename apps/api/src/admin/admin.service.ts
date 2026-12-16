@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { BookStorageService } from './book-storage.service';
+import { BookStorageService } from '../storage/book-storage.service';
 import { CreateBookDto } from './dto/create-book.dto';
 import { Express } from 'express';
 
@@ -40,16 +40,28 @@ export class AdminService {
       throw new BadRequestException('Upload a PDF or EPUB file');
     }
     const title = dto.title.trim();
-    if (!title) throw new BadRequestException('Book title cannot be empty');
+    const author = dto.author.trim();
+    const genre = dto.genre.trim();
+    if (!title || !author || !genre) {
+      throw new BadRequestException('Title, author, and genre cannot be empty');
+    }
     const storedFile = await this.bookStorage.store(file);
     try {
       return await this.prisma.book.create({
         data: {
           title,
+          author,
+          genre,
           subtitle: dto.subtitle?.trim() || undefined,
           description: dto.description?.trim() || undefined,
+          tagline: dto.tagline?.trim() || undefined,
           isbn: dto.isbn?.trim() || undefined,
           publishedAt: dto.publishedAt ? new Date(dto.publishedAt) : undefined,
+          priceCents: Math.round(Number(dto.price) * 100),
+          audiobookPriceCents: dto.audiobookPrice === undefined
+            ? undefined
+            : Math.round(Number(dto.audiobookPrice) * 100),
+          currency: dto.currency || 'USD',
           files: {
             create: {
               format: storedFile.format,

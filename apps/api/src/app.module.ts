@@ -6,6 +6,7 @@ import { BooksModule } from './books/books.module';
 import { MeModule } from './me/me.module';
 import { AudiobooksModule } from './audiobooks/audiobooks.module';
 import { AdminModule } from './admin/admin.module';
+import { PaymentsModule } from './payments/payments.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { AdminModule } from './admin/admin.module';
     BooksModule,
     AudiobooksModule,
     AdminModule,
+    PaymentsModule,
   ],
   controllers: [],
   providers: [],

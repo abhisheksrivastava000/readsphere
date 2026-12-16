@@ -1,25 +1,77 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Book } from '@prisma/client';
+import { BookStorageService } from '../storage/book-storage.service';
 
 @Injectable()
 export class BooksService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly bookStorage: BookStorageService,
+  ) {}
 
-  async findOne(id: string): Promise<Book> {
-    const book = await this.prisma.book.findUnique({ where: { id } });
+  async findOne(id: string) {
+    const book = await this.prisma.book.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        title: true,
+        author: true,
+        genre: true,
+        subtitle: true,
+        description: true,
+        tagline: true,
+        isbn: true,
+        publishedAt: true,
+        priceCents: true,
+        audiobookPriceCents: true,
+        currency: true,
+        createdAt: true,
+        files: { select: { id: true, format: true, sizeBytes: true } },
+      },
+    });
     if (!book) {
       throw new NotFoundException('Book not found');
     }
     return book;
   }
 
-  async findAll(skip?: number, take?: number): Promise<Book[]> {
-    const args: any = {};
-    if (skip !== undefined) args.skip = skip;
-    if (take !== undefined) args.take = take;
-    return this.prisma.book.findMany(args);
+  async findAll(skip = 0, take = 50) {
+    return this.prisma.book.findMany({
+      skip: Math.max(0, skip),
+      take: Math.min(100, Math.max(1, take)),
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        title: true,
+        author: true,
+        genre: true,
+        subtitle: true,
+        description: true,
+        tagline: true,
+        isbn: true,
+        publishedAt: true,
+        priceCents: true,
+        audiobookPriceCents: true,
+        currency: true,
+        createdAt: true,
+        files: { select: { id: true, format: true, sizeBytes: true } },
+      },
+    });
   }
 
-  // Additional CRUD methods can be added later (create, update, delete, pagination)
+  async getPurchasedFile(bookId: string, userId: string) {
+    const item = await this.prisma.libraryItem.findUnique({
+      where: { userId_bookId: { userId, bookId } },
+      include: { book: { include: { files: true } } },
+    });
+    if (!item) throw new NotFoundException('Purchase not found in your library.');
+    const file = item.book.files.find((candidate) => ['PDF', 'EPUB'].includes(candidate.format));
+    if (!file) throw new NotFoundException('The ebook file is unavailable.');
+    const content = await this.bookStorage.read(file.storageKey);
+    return {
+      title: item.book.title,
+      format: file.format,
+      content,
+    };
+  }
 }

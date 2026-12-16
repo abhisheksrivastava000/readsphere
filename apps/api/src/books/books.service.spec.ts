@@ -1,19 +1,24 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { BooksService } from './books.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotFoundException } from '@nestjs/common';
+import { BookStorageService } from '../storage/book-storage.service';
 
 describe('BooksService', () => {
   let service: BooksService;
-  let prisma: PrismaService;
 
   const mockBook = {
     id: 'book-123',
     title: 'Test Book',
+    author: 'Test Author',
+    genre: 'Mystery',
     subtitle: null,
     description: 'A test book',
+    tagline: null,
     isbn: '1234567890',
     publishedAt: null,
+    priceCents: 999,
+    audiobookPriceCents: null,
+    currency: 'USD',
     createdAt: new Date(),
     updatedAt: new Date(),
     files: [],
@@ -21,41 +26,81 @@ describe('BooksService', () => {
 
   const prismaMock = {
     book: {
-      findUnique: jest.fn().mockImplementation(({ where: { id } }) => {
+      findUnique: jest.fn().mockImplementation(({ where: { id } }: { where: { id: string } }) => {
         if (id === mockBook.id) return Promise.resolve(mockBook);
         return Promise.resolve(null);
       }),
       findMany: jest.fn().mockImplementation((args) => {
-        // simple mock returning array of mockBook repeated for demonstration
         const result = [mockBook];
         return Promise.resolve(result);
       }),
     },
-  } as unknown as PrismaService;
-    book: {
-      findUnique: jest.fn().mockImplementation(({ where: { id } }) => {
-        if (id === mockBook.id) return Promise.resolve(mockBook);
-        return Promise.resolve(null);
-      }),
+    libraryItem: {
+      findUnique: jest.fn(),
     },
-  } as unknown as PrismaService;
+  };
+  const storageMock = {
+    read: jest.fn().mockResolvedValue(Buffer.from('book file')),
+  };
 
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [BooksService, { provide: PrismaService, useValue: prismaMock }],
-    }).compile();
+  const prisma = prismaMock as unknown as PrismaService;
 
-    service = module.get<BooksService>(BooksService);
-    prisma = module.get<PrismaService>(PrismaService);
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prismaMock.book.findUnique.mockImplementation(({ where: { id } }: { where: { id: string } }) => {
+      if (id === mockBook.id) return Promise.resolve(mockBook);
+      return Promise.resolve(null);
+    });
+    prismaMock.book.findMany.mockResolvedValue([mockBook]);
+    prismaMock.libraryItem.findUnique.mockReset();
+    storageMock.read.mockClear();
+    service = new BooksService(prisma, storageMock as unknown as BookStorageService);
   });
 
   it('should return a book when it exists', async () => {
     const result = await service.findOne(mockBook.id);
     expect(result).toEqual(mockBook);
-    expect(prisma.book.findUnique).toHaveBeenCalledWith({ where: { id: mockBook.id } });
+    expect(prisma.book.findUnique).toHaveBeenCalledWith({
+      where: { id: mockBook.id },
+      select: expect.objectContaining({
+        files: { select: { id: true, format: true, sizeBytes: true } },
+      }),
+    });
   });
 
   it('should throw NotFoundException when book does not exist', async () => {
     await expect(service.findOne('non-existent')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('lists public catalog metadata without exposing storage keys', async () => {
+    await service.findAll(0, 100);
+
+    expect(prisma.book.findMany).toHaveBeenCalledWith({
+      skip: 0,
+      take: 100,
+      orderBy: { createdAt: 'desc' },
+      select: expect.objectContaining({
+        priceCents: true,
+        audiobookPriceCents: true,
+        files: { select: { id: true, format: true, sizeBytes: true } },
+      }),
+    });
+  });
+
+  it('only serves a book file to a user with a library entitlement', async () => {
+    prismaMock.libraryItem.findUnique.mockResolvedValue(null);
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1'))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(storageMock.read).not.toHaveBeenCalled();
+
+    prismaMock.libraryItem.findUnique.mockResolvedValue({
+      book: {
+        title: 'Test Book',
+        files: [{ format: 'PDF', storageKey: 'private/book.pdf' }],
+      },
+    });
+    const file = await service.getPurchasedFile(mockBook.id, 'user-1');
+    expect(file.content).toEqual(Buffer.from('book file'));
+    expect(storageMock.read).toHaveBeenCalledWith('private/book.pdf');
   });
 });

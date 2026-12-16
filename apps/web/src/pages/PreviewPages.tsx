@@ -63,7 +63,7 @@ function safeMarkdownUrl(url: string) {
 }
 
 function renderInlineMarkdown(text: string): ReactNode[] {
-  const pattern = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|`([^`]+)`|==(.+?)==|__([^_]+)__|\{\{color:(#[\da-f]{3,8})\|([^}]+)}}/gi;
+  const pattern = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|`([^`]+)`|==(.+?)==|__([^_]+)__|\{\{color:(#[\da-f]{3,8})\|([^}]+)}}|\[\^([\da-z-]+)\]/gi;
   const result: ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -75,6 +75,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     } else if (match[3] !== undefined && safeMarkdownUrl(match[4])) {
       if (match[3].startsWith('Audio: ') && match[4].startsWith('data:audio/')) result.push(<audio key={key} src={match[4]} controls aria-label={match[3]} />);
       else if (match[3].startsWith('Video: ') && match[4].startsWith('data:video/')) result.push(<video key={key} src={match[4]} controls aria-label={match[3]} />);
+      else if (match[3].startsWith('Button: ')) result.push(<a className="markdown-button" key={key} href={match[4]}>{match[3].slice(8)}</a>);
       else result.push(<a key={key} href={match[4]} download={match[3].startsWith('Attachment: ') ? match[3].slice(12) : undefined}>{match[3]}</a>);
     } else if (match[5] !== undefined) result.push(<strong key={key}>{match[5]}</strong>);
     else if (match[6] !== undefined) result.push(<del key={key}>{match[6]}</del>);
@@ -83,6 +84,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     else if (match[9] !== undefined) result.push(<mark key={key}>{match[9]}</mark>);
     else if (match[10] !== undefined) result.push(<u key={key}>{match[10]}</u>);
     else if (match[11] !== undefined) result.push(<span key={key} style={{ color: match[11] }}>{match[12]}</span>);
+    else if (match[13] !== undefined) result.push(<sup key={key}>{match[13]}</sup>);
     else result.push(match[0]);
     lastIndex = pattern.lastIndex;
   }
@@ -91,27 +93,72 @@ function renderInlineMarkdown(text: string): ReactNode[] {
 }
 
 function MarkdownBody({ body }: { body: string }) {
+  const [pollVotes, setPollVotes] = useState<Record<string, string>>({});
   const lines = body.split('\n');
   const blocks: ReactNode[] = [];
   let index = 0;
   while (index < lines.length) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
+    const widget = /^:::(poll|prediction|freewall|math|align)\s*(.*)$/.exec(line);
+    if (widget) {
+      const content: string[] = [];
+      index += 1;
+      while (index < lines.length && lines[index] !== ':::') content.push(lines[index++]);
+      index += 1;
+      if (widget[1] === 'poll' || widget[1] === 'prediction') {
+        const prompt = widget[2] || (widget[1] === 'poll' ? 'Poll' : 'Prediction');
+        const options = content.filter((item) => item.trim()).map((item) => item.replace(/^[-*]\s+/, ''));
+        const selected = pollVotes[prompt];
+        blocks.push(<section className="markdown-vote" key={`${widget[1]}-${index}`}><h3>{prompt}</h3>{options.map((option) => <button type="button" className={selected === option ? 'selected' : ''} aria-pressed={selected === option} key={option} onClick={() => setPollVotes({ ...pollVotes, [prompt]: option })}>{option}<span>{selected === option ? 'Your vote' : 'Vote'}</span></button>)}</section>);
+      } else if (widget[1] === 'freewall') {
+        blocks.push(<aside className="markdown-freewall" key={`freewall-${index}`}><strong>▢ Members-only content</strong><p>{content.join('\n')}</p><small>Access controls become available when memberships are connected.</small></aside>);
+      } else if (widget[1] === 'align') {
+        blocks.push(<div className={`markdown-aligned markdown-${widget[2] || 'left'}`} key={`align-${index}`}><MarkdownBody body={content.join('\n')} /></div>);
+      } else {
+        blocks.push(<div className="markdown-equation" key={`math-${index}`}>{content.join('\n')}</div>);
+      }
+      continue;
+    }
     const collapsible = /^:::(details|audience)\s*(.*)$/.exec(line);
     if (collapsible) {
       const content: string[] = [];
       index += 1;
       while (index < lines.length && lines[index] !== ':::') content.push(lines[index++]);
       index += 1;
-      blocks.push(<details key={`details-${index}`}><summary>{collapsible[2] || (collapsible[1] === 'audience' ? 'Audience-specific content' : 'More')}</summary><MarkdownBody body={content.join('\n')} /></details>);
+      if (collapsible[1] === 'audience') {
+        blocks.push(<section className="markdown-audience" key={`audience-${index}`}><span>◫ {collapsible[2] || 'Audience-specific content'}</span><MarkdownBody body={content.join('\n')} /></section>);
+      } else {
+        blocks.push(<details key={`details-${index}`}><summary>{collapsible[2] || 'More'}</summary><MarkdownBody body={content.join('\n')} /></details>);
+      }
+      continue;
+    }
+    if (/^\[\^[\da-z-]+\]:/.test(line)) {
+      blocks.push(<small className="markdown-footnote" key={`footnote-${index}`}>{line.replace(/^\[\^[\da-z-]+\]:\s*/, '')}</small>);
+      index += 1;
       continue;
     }
     if (line.startsWith('```')) {
+      const language = line.slice(3).trim().toLowerCase();
       const code: string[] = [];
       index += 1;
       while (index < lines.length && !lines[index].startsWith('```')) code.push(lines[index++]);
       index += 1;
-      blocks.push(<pre key={`code-${index}`}><code>{code.join('\n')}</code></pre>);
+      if (language === 'chart') {
+        const rows = code.slice(1).map((row) => row.split(',')).filter((row) => row.length >= 2 && Number.isFinite(Number(row[1])));
+        const max = Math.max(1, ...rows.map((row) => Number(row[1])));
+        blocks.push(<div className="markdown-chart" key={`chart-${index}`}>{rows.map(([label, value]) => <div key={label}><span>{label}</span><i><b style={{ width: `${Math.max(0, Number(value) / max * 100)}%` }} /></i><strong>{value}</strong></div>)}</div>);
+      } else {
+        blocks.push(<pre key={`code-${index}`}><code>{code.join('\n')}</code></pre>);
+      }
+      continue;
+    }
+    if (line.trim() === '$$') {
+      const formula: string[] = [];
+      index += 1;
+      while (index < lines.length && lines[index].trim() !== '$$') formula.push(lines[index++]);
+      index += 1;
+      blocks.push(<div className="markdown-equation" key={`equation-${index}`}>{formula.join('\n')}</div>);
       continue;
     }
     const heading = /^(#{1,3})\s+(.+)$/.exec(line);
@@ -138,7 +185,8 @@ function MarkdownBody({ body }: { body: string }) {
       const items: ReactNode[] = [];
       while (index < lines.length && (unordered ? /^[-*]\s+/.test(lines[index]) : /^\d+\.\s+/.test(lines[index]))) {
         const text = lines[index].replace(unordered ? /^[-*]\s+/ : /^\d+\.\s+/, '');
-        items.push(<li key={`list-${index}`}>{renderInlineMarkdown(text)}</li>);
+        const task = /^\[([ xX])\]\s*(.*)$/.exec(text);
+        items.push(<li key={`list-${index}`}>{task ? <label className="markdown-task"><input type="checkbox" defaultChecked={task[1].toLowerCase() === 'x'} />{renderInlineMarkdown(task[2])}</label> : renderInlineMarkdown(text)}</li>);
         index += 1;
       }
       const List = unordered ? 'ul' : 'ol';
@@ -152,6 +200,23 @@ function MarkdownBody({ body }: { body: string }) {
     blocks.push(<p key={`paragraph-${index}`}>{paragraph.map((text, lineIndex) => <span key={lineIndex}>{lineIndex > 0 && <br />}{renderInlineMarkdown(text)}</span>)}</p>);
   }
   return <>{blocks}</>;
+}
+
+type ToolbarIconName = 'undo' | 'redo' | 'link' | 'image' | 'audio' | 'video' | 'comment' | 'bullets' | 'align';
+
+function ToolbarIcon({ name }: { name: ToolbarIconName }) {
+  const paths: Record<ToolbarIconName, ReactNode> = {
+    undo: <><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-2" /></>,
+    redo: <><path d="m15 4 5 5-5 5" /><path d="M20 9H10a6 6 0 0 0 0 12h2" /></>,
+    link: <><path d="m10 13.5 4-4" /><path d="M8.5 15 6 17.5a4 4 0 0 1-5.5-5.8l5-5a4 4 0 0 1 5.7 0" transform="translate(2 1)" /><path d="m15.5 9 2.5-2.5a4 4 0 0 1 5.5 5.8l-5 5a4 4 0 0 1-5.7 0" transform="translate(-2 -1)" /></>,
+    image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></>,
+    audio: <><path d="M3 13v-2a9 9 0 0 1 18 0v2" /><path d="M3 13h4v7H5a2 2 0 0 1-2-2zm18 0h-4v7h2a2 2 0 0 0 2-2z" /></>,
+    video: <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></>,
+    comment: <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.5 8.5 0 0 1-3.5-.8L4 20l1.2-3.5A7.1 7.1 0 0 1 4 12c0-4.1 3.6-7.5 8-7.5s8 3.1 8 7z" /><path d="M8 11h8m-8 3h5" /></>,
+    bullets: <><path d="M9 6h12M9 12h12M9 18h12" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></>,
+    align: <><path d="M4 6h16M4 12h10M4 18h16" /></>,
+  };
+  return <svg className="toolbar-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
 function RichEditor({
@@ -184,9 +249,11 @@ function RichEditor({
   const [previewing, setPreviewing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
+  const [alignmentOpen, setAlignmentOpen] = useState(false);
+  const [audienceOpen, setAudienceOpen] = useState(false);
   const [authorInputOpen, setAuthorInputOpen] = useState(false);
   const [authorInput, setAuthorInput] = useState('');
+  const [textStyle, setTextStyle] = useState('Style');
   const [editorPanel, setEditorPanel] = useState<'info' | 'settings' | 'history' | null>(null);
   const [fontSize, setFontSize] = useState(20);
   const [editorError, setEditorError] = useState('');
@@ -311,6 +378,24 @@ function RichEditor({
     setMoreOpen(false);
   };
 
+  const applyAlignment = (alignment: 'left' | 'center' | 'right') => {
+    insertMarkdown(`\n\n:::align ${alignment}\n`, '\n:::', 'Aligned text');
+    setAlignmentOpen(false);
+  };
+
+  const addLink = (isButton = false) => {
+    const label = window.prompt(isButton ? 'Button label' : 'Link text', isButton ? 'Read more' : 'Link text');
+    if (!label) return;
+    const url = window.prompt('Link URL');
+    if (!url) return;
+    if (!safeMarkdownUrl(url)) {
+      setEditorError('Enter a valid http(s) or mailto link.');
+      return;
+    }
+    insertMarkdown(`[${isButton ? `Button: ${label}` : label}](`, ')', url);
+    setEditorError('');
+  };
+
   return (
     <form className="rich-editor-shell" onSubmit={onContinue}>
       <header className="rich-editor-header">
@@ -326,12 +411,12 @@ function RichEditor({
 
       <div className="rich-editor-toolbar" role="toolbar" aria-label="Markdown formatting">
         <div className="toolbar-cluster toolbar-history">
-          <button type="button" className="toolbar-icon" aria-label="Undo" title="Undo" disabled={!undoStack.current.length} onClick={undo}>↶</button>
-          <button type="button" className="toolbar-icon" aria-label="Redo" title="Redo" disabled={!redoStack.current.length} onClick={redo}>↷</button>
+          <button type="button" className="toolbar-icon" aria-label="Undo" title="Undo" disabled={!undoStack.current.length} onClick={undo}><ToolbarIcon name="undo" /></button>
+          <button type="button" className="toolbar-icon" aria-label="Redo" title="Redo" disabled={!redoStack.current.length} onClick={redo}><ToolbarIcon name="redo" /></button>
           <span className="toolbar-divider" />
         </div>
 
-        <select className="toolbar-select toolbar-style" aria-label="Text style" defaultValue="Style" onChange={(event) => applyStyle(event.target.value)}>
+        <select className="toolbar-select toolbar-style" aria-label="Text style" value={textStyle} onChange={(event) => { setTextStyle(event.target.value); applyStyle(event.target.value); window.setTimeout(() => setTextStyle('Style'), 0); }}>
           <option disabled>Style</option>
           <option>Paragraph</option>
           <option>Heading 1</option>
@@ -340,49 +425,56 @@ function RichEditor({
         </select>
         <span className="toolbar-divider" />
         <div className="toolbar-cluster toolbar-format">
-          <button type="button" onClick={() => insertMarkdown('**', '**', 'bold text')} aria-label="Bold"><strong>B</strong></button>
-          <button type="button" onClick={() => insertMarkdown('*', '*', 'italic text')} aria-label="Italic"><em>I</em></button>
+          <button type="button" onClick={() => insertMarkdown('**', '**', 'bold text')} aria-label="Bold" title="Bold"><strong>B</strong></button>
+          <button type="button" onClick={() => insertMarkdown('*', '*', 'italic text')} aria-label="Italic" title="Italic"><em>I</em></button>
           <button type="button" onClick={() => insertMarkdown('~~', '~~', 'strikethrough')} aria-label="Strikethrough" title="Strikethrough"><s>S</s></button>
           <button type="button" onClick={() => insertMarkdown('`', '`', 'code')} aria-label="Code" title="Code">&lt;/&gt;</button>
-          <button type="button" onClick={() => insertMarkdown('__', '__', 'underlined')} aria-label="Underline" title="Underline"><u>T</u></button>
+          <button type="button" onClick={() => insertMarkdown('{{color:#ed3d4e|', '}}', 'colored text')} aria-label="Red text" title="Red text"><span className="color-letter">T</span></button>
           <button type="button" onClick={() => insertMarkdown('==', '==', 'highlight')} aria-label="Highlight" title="Highlight"><span className="highlight-letter">A</span></button>
-          <button type="button" onClick={() => { const color = window.prompt('Text color (hex)', '#315caa'); if (!color) return; if (/^#[\da-f]{3}([\da-f]{3})?$/i.test(color)) insertMarkdown(`{{color:${color}|`, '}}', 'colored text'); else setEditorError('Enter a valid 3- or 6-digit hex color, such as #315caa.'); }} aria-label="Text color" title="Text color"><span className="color-letter">A</span></button>
+          <button type="button" onClick={() => { const color = window.prompt('Text color (hex)', '#315caa'); if (!color) return; if (/^#[\da-f]{3}([\da-f]{3})?$/i.test(color)) insertMarkdown(`{{color:${color}|`, '}}', 'colored text'); else setEditorError('Enter a valid 3- or 6-digit hex color, such as #315caa.'); }} aria-label="Choose text color" title="Choose text color"><span className="text-color-letter">A</span><span className="toolbar-caret">⌄</span></button>
         </div>
         <span className="toolbar-divider" />
         <div className="toolbar-cluster toolbar-media">
-          <button type="button" onClick={() => { const url = window.prompt('Paste a link URL'); if (url) insertMarkdown('[', `](${url})`, 'link text'); }} aria-label="Link" title="Add link">↗</button>
-          <button type="button" onClick={() => pickMedia('image')} aria-label="Image" title="Insert image">▧</button>
-          <button type="button" onClick={() => pickMedia('audio')} aria-label="Audio" title="Insert audio">⌁</button>
-          <button type="button" onClick={() => pickMedia('video')} aria-label="Video" title="Insert video">▢</button>
-          <button type="button" onClick={() => insertMarkdown('<!-- ', ' -->', 'Comment')} aria-label="Comment" title="Add editorial comment">▣</button>
+          <button type="button" onClick={() => addLink()} aria-label="Link" title="Add link"><ToolbarIcon name="link" /></button>
+          <button type="button" onClick={() => pickMedia('image')} aria-label="Image" title="Insert image"><ToolbarIcon name="image" /></button>
+          <button type="button" onClick={() => pickMedia('audio')} aria-label="Audio" title="Insert audio"><ToolbarIcon name="audio" /></button>
+          <button type="button" onClick={() => pickMedia('video')} aria-label="Video" title="Insert video"><ToolbarIcon name="video" /></button>
+          <button type="button" onClick={() => insertMarkdown('> **Comment:** ', '', 'Add editorial comment')} aria-label="Comment" title="Add editorial comment"><ToolbarIcon name="comment" /></button>
         </div>
         <span className="toolbar-divider" />
         <div className="toolbar-cluster toolbar-lists">
-          <button type="button" onClick={() => insertMarkdown('- ', '', 'List item')} aria-label="Bulleted list">≡</button>
-          <button type="button" onClick={() => insertMarkdown('1. ', '', 'List item')} aria-label="Numbered list">☷</button>
-          <button type="button" onClick={() => insertMarkdown('- [ ] ', '', 'Task')} aria-label="Checklist" title="Checklist">☑</button>
-          <div className="toolbar-more-wrap"><button type="button" aria-label="More list options" aria-expanded={listOpen} onClick={() => setListOpen((open) => !open)}>⌄</button>{listOpen && <div className="toolbar-more-menu toolbar-list-menu"><button type="button" onClick={() => { insertMarkdown('> ', '', 'Quote'); setListOpen(false); }}>Block quote</button><button type="button" onClick={() => { insertMarkdown('  ', '', 'Nested item'); setListOpen(false); }}>Indent item</button></div>}</div>
+          <button type="button" onClick={() => insertMarkdown('- ', '', 'List item')} aria-label="Bulleted list" title="Bulleted list"><ToolbarIcon name="bullets" /></button>
+          <button type="button" onClick={() => insertMarkdown('1. ', '', 'List item')} aria-label="Numbered list" title="Numbered list">1.</button>
+          <div className="toolbar-more-wrap"><button type="button" className="toolbar-alignment" aria-label="Alignment options" title="Alignment" aria-expanded={alignmentOpen} onClick={() => setAlignmentOpen((open) => !open)}><ToolbarIcon name="align" /><span className="toolbar-caret">⌄</span></button>{alignmentOpen && <div className="toolbar-more-menu toolbar-list-menu"><button type="button" onClick={() => applyAlignment('left')}>Align left</button><button type="button" onClick={() => applyAlignment('center')}>Align center</button><button type="button" onClick={() => applyAlignment('right')}>Align right</button><button type="button" onClick={() => { insertMarkdown('- [ ] ', '', 'Task'); setAlignmentOpen(false); }}>Checklist</button></div>}</div>
         </div>
         <span className="toolbar-divider" />
-        <button type="button" className="toolbar-select toolbar-button" onClick={() => { const label = window.prompt('Button label', 'Read more'); if (!label) return; const url = window.prompt('Button link URL'); if (url) insertMarkdown(`[${label}](`, `)`, url); }}>Button <span>⌄</span></button>
+        <button type="button" className="toolbar-select toolbar-button" onClick={() => addLink(true)}>Button <span>⌄</span></button>
         <div className="toolbar-more-wrap"><button type="button" className="toolbar-select toolbar-template" aria-expanded={templateOpen} onClick={() => setTemplateOpen((open) => !open)}>Template <span>⌄</span></button>{templateOpen && <div className="toolbar-more-menu toolbar-template-menu"><button type="button" onClick={() => { addSnippet('## Introduction\n\n## Main idea\n\n## Conclusion'); setTemplateOpen(false); }}>Essay outline</button><button type="button" onClick={() => { addSnippet('## Chapter title\n\nBegin the scene...\n\n## Next chapter'); setTemplateOpen(false); }}>Book chapter</button><button type="button" onClick={() => { addSnippet('## What happened\n\n## What I noticed\n\n## What I will remember'); setTemplateOpen(false); }}>Reading journal</button></div>}</div>
         <div className="toolbar-more-wrap">
           <button type="button" className="toolbar-select toolbar-more" aria-expanded={moreOpen} onClick={() => setMoreOpen((current) => !current)}>More <span>⌄</span></button>
           {moreOpen && <div className="toolbar-more-menu toolbar-more-content">
-            <button type="button" onClick={() => addSnippet('---')}>—　Divider</button>
-            <button type="button" onClick={() => addSnippet('Text[^1]\n\n[^1]: Add footnote text')}>＊　Footnote</button>
-            <button type="button" onClick={() => addSnippet(':::audience Specify audience\nWrite audience-specific content here.\n:::')}>◫　Audience-specific content</button>
-            <button type="button" onClick={() => addSnippet('<!-- freewall -->\nMembers-only content')}>▢　Freewall</button>
-            <button type="button" onClick={() => addSnippet('```text\nWrite code here\n```')}>{'{}'}　Code block</button>
-            <button type="button" onClick={() => addSnippet('```chart\nCategory,Value\nFirst,10\nSecond,20\n```')}>▥　Financial chart</button>
-            <button type="button" onClick={() => addSnippet('$$\n\\text{Write equation here}\n$$')}>Σ　LaTeX</button>
-            <button type="button" onClick={() => addSnippet(':::details More\nAdd collapsed content here.\n:::')}>▾　Collapsed content</button>
-            <button type="button" onClick={() => addSnippet('Write each line of your poem here.\n\nAnd leave a space between stanzas.')}>✎　Poetry</button>
-            <button type="button" onClick={() => addSnippet('## Poll\n- [ ] Option one\n- [ ] Option two')}>▤　Poll</button>
-            <button type="button" onClick={() => addSnippet('## Prediction market\nQuestion: \n- [ ] Yes\n- [ ] No')}>◉　Prediction market</button>
-            <button type="button" onClick={() => addSnippet('## Recipe\n\n### Ingredients\n- \n\n### Method\n1. ')}>♨　Recipe</button>
+            <div className="toolbar-menu-group">
+              <button type="button" onClick={() => addSnippet('---')}>—　Divider</button>
+              <button type="button" onClick={() => addSnippet('Text[^1]\n\n[^1]: Add footnote text')}>＊　Footnote</button>
+            </div>
+            <div className="toolbar-menu-group">
+              <div className="toolbar-submenu-wrap"><button type="button" aria-expanded={audienceOpen} onClick={() => setAudienceOpen((open) => !open)}>◫　Audience-specific content <span>›</span></button>{audienceOpen && <div className="toolbar-audience-submenu"><button type="button" onClick={() => { addSnippet(':::audience Everyone\nWrite content for all readers here.\n:::'); setAudienceOpen(false); }}>Everyone</button><button type="button" onClick={() => { addSnippet(':::audience Subscribers\nWrite subscriber-only content here.\n:::'); setAudienceOpen(false); }}>Subscribers</button><button type="button" onClick={() => { addSnippet(':::audience Supporters\nWrite supporter-only content here.\n:::'); setAudienceOpen(false); }}>Supporters</button></div>}</div>
+              <button type="button" onClick={() => addSnippet(':::freewall\nMembers-only content\n:::')}>♙　Freewall</button>
+            </div>
+            <div className="toolbar-menu-group">
+              <button type="button" onClick={() => addSnippet('```text\nWrite code here\n```')}>{'{}'}　Code block</button>
+              <button type="button" onClick={() => addSnippet('```chart\nCategory,Value\nFirst,10\nSecond,20\n```')}>▥　Financial chart</button>
+              <button type="button" onClick={() => addSnippet(':::math\n\\text{Write equation here}\n:::')}>Σ　LaTeX</button>
+              <button type="button" onClick={() => addSnippet(':::details More\nAdd collapsed content here.\n:::')}>▾　Collapsed content</button>
+              <button type="button" onClick={() => addSnippet('Write each line of your poem here.\n\nAnd leave a space between stanzas.')}>✎　Poetry</button>
+              <button type="button" onClick={() => addSnippet(':::poll What is your favorite option?\nOption one\nOption two\n:::')}>▤　Poll</button>
+              <button type="button" onClick={() => addSnippet(':::prediction Which outcome do you expect?\nYes\nNo\n:::')}>◉　Prediction market</button>
+              <button type="button" onClick={() => addSnippet('## Recipe\n\n### Ingredients\n- \n\n### Method\n1. ')}>♨　Recipe</button>
+            </div>
+            <div className="toolbar-menu-group">
             <button type="button" onClick={() => { setMoreOpen(false); pickMedia('attachment'); }}>＋　Attachment…</button>
             {onExport && <button type="button" onClick={() => { onExport(); setMoreOpen(false); }}>↓　Export .md</button>}
+            </div>
           </div>}
         </div>
       </div>

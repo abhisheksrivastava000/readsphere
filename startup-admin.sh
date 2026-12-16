@@ -34,6 +34,19 @@ if [ "${#ADMIN_PASSWORD}" -lt 12 ]; then
   exit 1
 fi
 
+# Do not start a second API or admin dev server. The existing process may have
+# been launched with a storage endpoint that is only resolvable inside Compose.
+api_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 1 http://127.0.0.1:3000/ || true)"
+if [ "$api_status" != "000" ]; then
+  echo "An API is already responding on port 3000. Stop the other startup script with Ctrl+C, then rerun ./startup-admin.sh." >&2
+  exit 1
+fi
+admin_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 1 http://127.0.0.1:5174/ || true)"
+if [ "$admin_status" != "000" ]; then
+  echo "An admin app is already responding on port 5174. Stop the other admin process with Ctrl+C, then rerun ./startup-admin.sh." >&2
+  exit 1
+fi
+
 # Host-run services need hostnames that resolve outside the Compose network.
 DATABASE_URL="${DATABASE_URL/@postgres:5432/@localhost:5432}"
 REDIS_URL="${REDIS_URL:-redis://localhost:6379}"

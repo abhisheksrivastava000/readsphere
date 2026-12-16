@@ -105,7 +105,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .book-form { display: grid; gap: 9px; margin-top: 20px; }
 .book-form label, .login-form label { margin-top: 3px; color: #61675c; font-size: 10px; font-weight: 600; }
 .book-form label span { color: #b76d57; }
-.book-form input:not([type="file"]), .book-form textarea, .login-form input { width: 100%; min-height: 39px; padding: 9px 10px; border: 1px solid #e5e8e1; border-radius: 5px; background: #fdfdfb; color: #32372e; font-size: 11px; }
+.book-form input:not([type="file"]), .book-form textarea, .book-form select, .login-form input { width: 100%; min-height: 39px; padding: 9px 10px; border: 1px solid #e5e8e1; border-radius: 5px; background: #fdfdfb; color: #32372e; font-size: 11px; }
 .book-form textarea { min-height: 80px; resize: vertical; }
 .book-form input::placeholder, .book-form textarea::placeholder, .login-form input::placeholder { color: #afb3aa; }
 .book-form input[type="file"] { width: 100%; padding: 9px 7px; border: 1px dashed #d9ded5; border-radius: 5px; background: #fafbf8; color: #81877a; font-size: 10px; }

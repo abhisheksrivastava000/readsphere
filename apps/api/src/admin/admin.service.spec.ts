@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
-import { BookStorageService } from './book-storage.service';
+import { BookStorageService } from '../storage/book-storage.service';
 
 describe('AdminService', () => {
   const prismaMock = {
@@ -10,9 +10,15 @@ describe('AdminService', () => {
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    book: {
+      create: jest.fn(),
+    },
   };
-  const storageMock = {} as BookStorageService;
-  const service = new AdminService(prismaMock as unknown as PrismaService, storageMock);
+  const storageMock = {
+    store: jest.fn(),
+    remove: jest.fn(),
+  };
+  const service = new AdminService(prismaMock as unknown as PrismaService, storageMock as unknown as BookStorageService);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -51,5 +57,42 @@ describe('AdminService', () => {
       data: { isBlocked: true },
       select: { id: true, email: true, role: true, isBlocked: true },
     });
+  });
+
+  it('saves catalog details and prices as integer cents', async () => {
+    storageMock.store.mockResolvedValue({
+      storageKey: 'books/book.epub',
+      format: 'EPUB',
+      checksum: 'checksum',
+    });
+    prismaMock.book.create.mockResolvedValue({ id: 'book-id', priceCents: 1299 });
+
+    await service.createBook(
+      {
+        title: '  A Story  ',
+        author: '  An Author ',
+        genre: ' Fantasy ',
+        price: '12.99',
+        audiobookPrice: '18.50',
+        currency: 'INR',
+      },
+      {
+        originalname: 'story.epub',
+        size: 12,
+      } as Express.Multer.File,
+    );
+
+    expect(prismaMock.book.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          title: 'A Story',
+          author: 'An Author',
+          genre: 'Fantasy',
+          priceCents: 1299,
+          audiobookPriceCents: 1850,
+          currency: 'INR',
+        }),
+      }),
+    );
   });
 });

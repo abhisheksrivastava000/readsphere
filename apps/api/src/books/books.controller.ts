@@ -1,18 +1,35 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { BooksService } from './books.service';
+import { Controller, Get, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { BooksService } from './books.service';
 
 @Controller('books')
 export class BooksController {
   constructor(private readonly booksService: BooksService) {}
 
   @UseGuards(JwtAuthGuard)
+  @Get(':id/download')
+  async download(
+    @Param('id') id: string,
+    @Req() req: Request & { user: { id: string } },
+    @Res() res: Response,
+  ) {
+    const file = await this.booksService.getPurchasedFile(id, req.user.id);
+    const filename = `${file.title.replace(/[^\w.-]+/g, '_')}.${file.format.toLowerCase()}`;
+    res.setHeader(
+      'Content-Type',
+      file.format === 'PDF' ? 'application/pdf' : 'application/epub+zip',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(file.content);
+  }
+
   @Get(':id')
   async getBook(@Param('id') id: string) {
     return this.booksService.findOne(id);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get()
   async getAll(@Query('skip') skip?: string, @Query('take') take?: string) {
     const skipNum = skip ? parseInt(skip, 10) : undefined;

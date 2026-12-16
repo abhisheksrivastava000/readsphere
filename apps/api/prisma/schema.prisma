@@ -29,6 +29,7 @@ model User {
   sessions         Session[]
   devices          Device[]
   libraryItems     LibraryItem[]
+  paymentOrders    PaymentOrder[]
   refreshTokens    RefreshToken[]
   posts            Post[]
   comments         Comment[]
@@ -75,16 +76,23 @@ model Device {
 }
 
 model Book {
-  id          String   @id @default(uuid())
-  title       String
-  subtitle    String?
-  description String?
-  isbn        String?  @unique
-  publishedAt DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  files       BookFile[]
-  libraryItems LibraryItem[]
+  id                    String   @id @default(uuid())
+  title                 String
+  author                String   @default("Unknown author")
+  genre                 String   @default("Uncategorized")
+  subtitle              String?
+  description           String?
+  tagline               String?
+  isbn                  String?  @unique
+  publishedAt           DateTime?
+  priceCents            Int      @default(0)
+  audiobookPriceCents   Int?
+  currency              String   @default("USD")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  files                 BookFile[]
+  libraryItems          LibraryItem[]
+  paymentOrders         PaymentOrder[]
 }
 
 model BookFile {
@@ -106,6 +114,26 @@ model LibraryItem {
   purchasedAt DateTime @default(now())
   user        User     @relation(fields: [userId], references: [id])
   book        Book     @relation(fields: [bookId], references: [id])
+
+  @@unique([userId, bookId])
+}
+
+model PaymentOrder {
+  id                String        @id @default(uuid())
+  userId            String
+  bookId            String
+  provider          String
+  providerOrderId   String?       @unique
+  providerPaymentId String?       @unique
+  amountCents       Int
+  currency          String
+  status            String        @default("PENDING")
+  createdAt         DateTime      @default(now())
+  paidAt            DateTime?
+  user              User          @relation(fields: [userId], references: [id])
+  book              Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
 }
 
 model Post {

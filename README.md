@@ -76,7 +76,8 @@ Run this from the repository root:
 The script uses `infra/.env` and:
 
 1. Checks Docker and verifies the admin email and password are configured.
-2. Starts PostgreSQL, Redis, and MinIO containers, then waits for PostgreSQL and MinIO.
+2. Starts PostgreSQL, Redis, and Silo (MinIO-compatible S3 storage) containers, then
+   waits for PostgreSQL and the object store.
 3. Applies pending Prisma migrations and generates the Prisma client.
 4. Seeds or updates the super-admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 5. Starts the API and admin UI on your computer. It does not start the customer web app.
@@ -84,7 +85,7 @@ The script uses `infra/.env` and:
 Open **http://localhost:5174** and sign in using the email and password from
 `infra/.env`. The API runs at **http://localhost:3000**. Keep the terminal open while
 using the panel; press **Ctrl+C** to stop the API and admin processes. The script stops
-only database, Redis, or MinIO containers it started itself; containers that were
+only database, Redis, or object-storage containers it started itself; containers that were
 already running are left alone.
 
 Use `./startup-admin.sh` instead of `./startup.sh` when you want the admin panel.
@@ -98,8 +99,9 @@ After configuring `infra/.env`, run:
 ./startup.sh
 ```
 
-This starts PostgreSQL and Redis in Docker, applies migrations, seeds the database,
-and starts the API and customer web app on the host. The web app is normally at
+This starts PostgreSQL, Redis, and Silo (MinIO-compatible object storage) in Docker,
+applies migrations, seeds the database, and starts the API and customer web app on the
+host. The web app is normally at
 **http://localhost:5173**. Press Ctrl+C to stop the processes and containers.
 
 Set `ELEVENLABS_API_KEY` in `infra/.env` to enable the authenticated audiobook-generation API.
@@ -113,11 +115,53 @@ The preview includes:
 - **Space:** Read, Listen, Chat, and My writing sections; open full articles with local image/audio/video attachments, browser-voice narration, Markdown article composition, and local demo conversations.
 - **Responsive navigation:** desktop sidebar and mobile tabs with the requested overflow menu.
 
+Books added through the admin catalog are published to the public `/books` API and
+appear in the storefront's **New in the library** section and search after the web app
+loads. Admins can set the ebook price and an optional audiobook price in USD or INR.
+Uploaded ebooks can be purchased with Razorpay or Stripe after the payment credentials
+and provider webhooks below are configured. Audiobook prices are displayed as upcoming;
+audio files and audiobook checkout are not implemented yet.
+
+### Configure card and UPI checkout
+
+Add these values to the local `infra/.env`; never commit provider credentials:
+
+```dotenv
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+RAZORPAY_WEBHOOK_SECRET=
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+WEB_BASE_URL=http://localhost:5173
+```
+
+In Razorpay, enable card and UPI methods and configure a webhook pointing to
+`https://<your-api-host>/payments/razorpay/webhook` with the `payment.captured`
+event. Put that webhook's secret in `RAZORPAY_WEBHOOK_SECRET`.
+
+In Stripe, enable cards and (for INR books) UPI in the Dashboard's payment-method
+settings. Stripe UPI requires an eligible Stripe account and is only offered for INR
+checkout. Configure webhooks for `checkout.session.completed` and
+`checkout.session.async_payment_succeeded` at
+`https://<your-api-host>/payments/stripe/webhook`, then set the signing secret as
+`STRIPE_WEBHOOK_SECRET`. For local Stripe testing, Stripe CLI can forward events:
+
+```bash
+stripe listen --forward-to localhost:3000/payments/stripe/webhook
+```
+
+Set `WEB_BASE_URL` to the browser-facing customer app URL so hosted Stripe checkout
+returns to the right site. Restart the API after changing `infra/.env`. The checkout
+requires a customer account; readers can sign in or register from a book's checkout
+dialog. Prices are read from the database, payment confirmation is verified
+server-side, and purchased ebook files are available to that account from **My shelf**.
+The API does not store card or UPI details.
+
 ### Preview vs. production
 
 This is a product-design prototype, not a production reading/publishing service. Local sample content, comments, ratings, goals, notes, article drafts, and conversations are saved in this browser only. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; the web preview does not call the audiobook-generation API. The dictionary contains a few demo terms. Story search uses local text matching, not an AI model.
 
-Authentication (Google/email), TOTP/backup-code verification, EPUB rendering, cloud sync, AI chat, publisher catalog, moderation, subscriptions, purchases, and payment processing require backend and third-party integrations that are not connected. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Purchase and rent controls show preview information only; **no payments are taken**. Comments accept text only; article media attachments are separate from comments.
+Google authentication, TOTP/backup-code verification, EPUB rendering, cloud sync, AI chat, publisher catalog, subscriptions, and rental checkout remain unconnected. Email/password accounts are available in the checkout flow. Ebook payments require configured provider credentials and webhooks; no payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
 
 ## Checks
 
@@ -134,4 +178,4 @@ pnpm -C apps/web build
 - `apps/web/ios` and `apps/web/android`: Capacitor native projects for distributing the customer app.
 - `packages/`: reserved workspace directories; shared packages are not implemented yet.
 
-The detailed product requirements are reflected in the web experience, while backend catalog and entitlement APIs, production EPUB reading, authentication, payments, and AI services remain future work.
+The detailed product requirements are reflected in the web experience, with backend catalog, ebook payment, and entitlement APIs. Production EPUB reading and several social, AI, and account features remain future work.

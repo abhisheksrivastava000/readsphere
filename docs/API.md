@@ -14,16 +14,18 @@
 |--------|----------|-------------|
 | `GET` | `/me/profile` | Returns the authenticated user's profile (`id`, `email`, `role`). Requires `Authorization: Bearer <accessToken>`.
 
-## Books (Protected)
+## Books
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/books/:id` | Retrieve a single book by its UUID. Returns the Prisma `Book` record. Requires JWT auth.
-| `GET` | `/books` | List all books. Returns an array of `Book` objects. Supports optional pagination query params `skip` and `take`. Requires JWT auth.
+| `GET` | `/books/:id` | Publicly retrieve a book by UUID, including public file format metadata and prices. Storage keys are not returned. |
+| `GET` | `/books` | Publicly list catalog books with author, genre, formats, and prices. Supports optional pagination query params `skip` and `take` (maximum 100). |
+| `GET` | `/books/:id/download` | Download the purchased PDF or EPUB. Requires an authenticated account with a matching library entitlement. |
+| `GET` | `/me/library` | List the authenticated user's purchased books. Requires a bearer access token. |
 
 ### Example Request (single book)
 ```bash
-curl -H "Authorization: Bearer $ACCESS_TOKEN" http://localhost:3000/books/123e4567-e89b-12d3-a456-426614174000
+curl http://localhost:3000/books/123e4567-e89b-12d3-a456-426614174000
 ```
 
 ### Example Response (single book)
@@ -43,7 +45,7 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" http://localhost:3000/books/123e45
 
 ### Example Request (list)
 ```bash
-curl -H "Authorization: Bearer $ACCESS_TOKEN" "http://localhost:3000/books?skip=0&take=10"
+curl "http://localhost:3000/books?skip=0&take=10"
 ```
 
 ### Example Response (list)
@@ -81,7 +83,7 @@ curl -X POST http://localhost:3000/audiobooks/generate \
 
 All `/admin` endpoints require a bearer access token and an `ADMIN` or `SUPER_ADMIN` role.
 Book uploads accept one PDF or EPUB file, up to 50 MB. Files are stored in the configured
-MinIO/S3 bucket; the upload must have the matching file extension and file signature.
+S3-compatible bucket; the upload must have the matching file extension and file signature.
 Set a unique `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `infra/.env` before running the seed
 script to create or rotate the super-admin account.
 
@@ -89,7 +91,7 @@ script to create or rotate the super-admin account.
 |--------|----------|-------------|
 | `GET` | `/admin/stats` | Counts books, users, posts, and comments. |
 | `GET` | `/admin/books` | List catalog books and file formats. |
-| `POST` | `/admin/books` | Create a book with multipart fields `title`, optional `subtitle`, `description`, `isbn`, `publishedAt`, and required `file`. |
+| `POST` | `/admin/books` | Create a book with multipart fields `title`, `author`, `genre`, `price`, optional `currency` (`USD` or `INR`), optional `audiobookPrice`, optional `subtitle`, `tagline`, `description`, `isbn`, `publishedAt`, and required `file`. Prices are decimal major-unit amounts (for example `9.99`). |
 | `DELETE` | `/admin/books/:id` | Remove a book, its file metadata, stored files, and library entries. |
 | `GET` | `/admin/users` | List users without password or token data. |
 | `PATCH` | `/admin/users/:id/block` | Block an account. Blocked users cannot sign in or use protected API routes. |
@@ -103,7 +105,37 @@ Post and comment records are persisted in the API database. The current web prev
 community content is stored locally in the browser and is not included in API moderation.
 
 Configure `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and `MINIO_BUCKET`
-for file uploads.
+for file uploads. Local development uses Silo, a MinIO-compatible S3 object store.
+The web storefront loads the public book catalog from `/books`.
+
+## Payments
+
+Payment endpoints require a customer access token, except for provider configuration
+and signed webhook endpoints. Order amounts and currency are loaded from the database;
+clients cannot set the purchase price.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/payments/options?currency=INR` | Publicly reports which configured providers can be offered for the currency. |
+| `POST` | `/payments/razorpay/orders` | Create or resume a Razorpay order. Body: `{ "bookId": "<UUID>" }`. |
+| `POST` | `/payments/razorpay/verify` | Verify a captured payment signature and provider-side payment details. Body: `{ "orderId", "paymentId", "signature" }`. |
+| `POST` | `/payments/razorpay/webhook` | Verify Razorpay `payment.captured` webhooks using `RAZORPAY_WEBHOOK_SECRET`. |
+| `POST` | `/payments/stripe/sessions` | Create or resume a Stripe Checkout session. Body: `{ "bookId": "<UUID>" }`. Returns a hosted checkout URL. |
+| `GET` | `/payments/stripe/sessions/:sessionId` | Verify an authenticated user's Checkout session and grant the library entitlement only after payment. |
+| `POST` | `/payments/stripe/webhook` | Verify Stripe `checkout.session.completed` and `checkout.session.async_payment_succeeded` webhooks. |
+
+Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` to enable
+Razorpay. Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` to enable Stripe. Both
+webhook secrets are required so payments can be confirmed even when a buyer leaves
+hosted checkout before returning. Stripe UPI is only available for INR and only when
+enabled for the Stripe account; card and UPI availability is controlled in each
+provider dashboard. Set `WEB_BASE_URL` to the browser-facing customer app URL for
+Stripe return/cancel URLs. See the [checkout setup guide](../README.md#configure-card-and-upi-checkout)
+for webhook setup instructions.
+
+Only uploaded PDF/EPUB books with a positive USD or INR price are purchasable.
+Audiobook pricing can be stored in the catalog, but audiobook files and purchase
+delivery are not implemented.
 
 Apply database changes before starting the API:
 
@@ -128,4 +160,3 @@ All error responses follow the RFC 7807 *problem+json* format, e.g.:
 ## Future endpoints (TODO)
 - `POST /books` – upload a new book (admin only).
 - `PUT /books/:id`, `DELETE /books/:id` – manage books.
-- Order, cart, checkout, etc.
