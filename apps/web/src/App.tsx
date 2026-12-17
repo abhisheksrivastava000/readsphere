@@ -758,16 +758,29 @@ function UploadedBookReader({ book }: { book: Book }) {
         const context = canvas.getContext('2d');
         if (!context) throw new Error('The PDF page could not be rendered.');
         const initialViewport = page.getViewport({ scale: 1 });
-        const availableWidth = Math.max(320, (canvas.parentElement?.clientWidth ?? 700) - 32);
-        const scale = Math.min(availableWidth / initialViewport.width, 1.5);
+        const availableWidth = Math.max(280, (canvas.parentElement?.clientWidth ?? 700) - 32);
+        const availableHeight = Math.max(320, window.innerHeight - 170);
+        const a4Width = Math.min(availableWidth, 794, availableHeight * 210 / 297);
+        const a4Height = a4Width * 297 / 210;
+        const scale = Math.min(a4Width / initialViewport.width, a4Height / initialViewport.height);
         const viewport = page.getViewport({ scale });
+        const offsetX = (a4Width - viewport.width) / 2;
+        const offsetY = (a4Height - viewport.height) / 2;
         const outputScale = window.devicePixelRatio || 1;
-        canvas.width = Math.floor(viewport.width * outputScale);
-        canvas.height = Math.floor(viewport.height * outputScale);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
-        context.setTransform(outputScale, 0, 0, outputScale, 0, 0);
-        const task = page.render({ canvasContext: context, viewport });
+        canvas.width = Math.ceil(a4Width * outputScale);
+        canvas.height = Math.ceil(a4Height * outputScale);
+        canvas.style.width = `${Math.floor(a4Width)}px`;
+        canvas.style.height = `${Math.floor(a4Height)}px`;
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        const task = page.render({
+          canvasContext: context,
+          viewport,
+          transform: [
+            outputScale, 0, 0, outputScale,
+            offsetX * outputScale, offsetY * outputScale,
+          ],
+        });
         cancelRender = () => task.cancel();
         await task.promise;
         if (active) setPageLoading(false);
