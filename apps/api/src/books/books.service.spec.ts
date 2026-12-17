@@ -100,7 +100,11 @@ describe('BooksService', () => {
       },
     });
     const file = await service.getPurchasedFile(mockBook.id, 'user-1');
-    expect(file.content).toEqual(Buffer.from('book file'));
+    expect(file).toMatchObject({
+      title: 'Test Book',
+      format: 'PDF',
+      content: Buffer.from('book file'),
+    });
     expect(storageMock.read).toHaveBeenCalledWith('private/book.pdf');
   });
 });

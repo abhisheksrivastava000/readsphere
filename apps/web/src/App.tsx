@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { Book as EpubBook, Rendition } from 'epubjs';
 import {
   BrowserRouter,
   Link,
@@ -186,21 +187,23 @@ function AppContent() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${import.meta.env.VITE_API_URL || ''}/books?take=100`)
-      .then(async (response) => {
+    const loadCatalog = async () => {
+      try {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/books?take=100`);
         if (!response.ok) throw new Error('The live book catalog is unavailable.');
-        return response.json() as Promise<CatalogBook[]>;
-      })
-      .then((data) => {
+        const data = await response.json() as CatalogBook[];
         if (!active) return;
         setUploadedBooks(data.map(toCatalogBook));
         setCatalogError('');
-      })
-      .catch(() => {
+      } catch {
         if (active) setCatalogError('Live catalog unavailable. Showing sample titles only.');
-      });
+      }
+    };
+    void loadCatalog();
+    window.addEventListener('focus', loadCatalog);
     return () => {
       active = false;
+      window.removeEventListener('focus', loadCatalog);
     };
   }, []);
 
@@ -258,8 +261,13 @@ function AppContent() {
     URL.revokeObjectURL(url);
   };
   const openSample = (id: string) => {
-    if (catalogBooks.find((book) => book.id === id)?.uploaded) {
-      notify('A reading preview is not available for this uploaded title yet.');
+    const book = catalogBooks.find((item) => item.id === id);
+    if (book?.uploaded) {
+      if (shelfIds.includes(id)) {
+        navigate(`/reader/${id}`);
+      } else {
+        notify('Purchase this ebook to read it in your library.');
+      }
       return;
     }
     addSampleToShelf(id);
@@ -537,16 +545,19 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
           <p className="detail-description">{book.description}</p>
           <div className="detail-facts"><span><Icon name="clock" size={16} /> {book.readTime}</span>{book.wordCount > 0 && <span><Icon name="book" size={16} /> ~{book.wordCount.toLocaleString()} words</span>}{book.formats?.length ? <span><Icon name="book" size={16} /> {book.formats.join(' · ')}</span> : <span><Icon name="headphones" size={16} /> Audio planned</span>}</div>
           <div className="detail-actions">
-            {!book.uploaded && <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{isOnShelf ? 'Continue sample' : 'Read free sample'} <span>↗</span></button>}
+            {book.uploaded
+              ? isOnShelf && <button className="button button-dark" onClick={() => onOpenSample(book.id)}>Read ebook <span>↗</span></button>
+              : <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{isOnShelf ? 'Continue sample' : 'Read free sample'} <span>↗</span></button>}
             <button className={`button button-outline ${wishlistIds.includes(book.id) ? 'wishlisted' : ''}`} onClick={() => onToggleWishlist(book.id)}><Icon name="heart" size={17} /> {wishlistIds.includes(book.id) ? 'Saved' : 'Add to read-list'}</button>
           </div>
-          {book.uploaded && <p className="catalog-preview-note">A reading preview is not available for this uploaded title yet.</p>}
+          {book.uploaded && !isOnShelf && <p className="catalog-preview-note">Purchase this ebook to read it in your library.</p>}
           <div className="purchase-options">
-            {book.uploaded ? <button onClick={() => isOnShelf ? onDownload(book.id) : onPurchase(book)}><Icon name="book" size={16} /><span><strong>{isOnShelf ? 'Download ebook' : 'Buy ebook'}</strong><small>{isOnShelf ? 'Purchased · PDF / EPUB' : formatBookPrice(book)}</small></span></button> : <button disabled><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>Checkout unavailable for preview titles</small></span></button>}
+            {book.uploaded ? <button onClick={() => isOnShelf ? onOpenSample(book.id) : onPurchase(book)}><Icon name="book" size={16} /><span><strong>{isOnShelf ? 'Read ebook' : 'Buy ebook'}</strong><small>{isOnShelf ? 'Purchased · PDF / EPUB' : formatBookPrice(book)}</small></span></button> : <button disabled><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>Checkout unavailable for preview titles</small></span></button>}
             {!book.uploaded && <button onClick={() => { setRentalType('ebook'); setRentalOpen((open) => !open); }}><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>Price based on length</small></span></button>}
             {book.audiobookPrice != null && <button disabled><Icon name="headphones" size={16} /><span><strong>Audiobook</strong><small>{formatBookPrice(book, book.audiobookPrice)} · coming soon</small></span></button>}
             {!book.uploaded && <button onClick={() => { setRentalType('audio'); setRentalOpen((open) => !open); }}><Icon name="headphones" size={16} /><span><strong>Rent audiobook</strong><small>Temporary access</small></span></button>}
           </div>
+          {book.uploaded && isOnShelf && <button className="quiet-text-button" onClick={() => onDownload(book.id)}>Download a copy</button>}
           {rentalOpen && <div className="rental-quote"><div><span className="eyebrow">{rentalType === 'ebook' ? 'EBOOK RENTAL' : 'AUDIOBOOK RENTAL'} · ESTIMATE</span><strong>{book.wordCount.toLocaleString()} words</strong></div><label>Access<select value={rentalDays} onChange={(event) => setRentalDays(Number(event.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label><div className="rental-price"><small>Example price</small><strong>{formatBookPrice(book, rentalPrice)}</strong></div><button className="button button-dark" onClick={() => onNotify('Rental checkout is not connected. This is an example quote only; no payment was taken.')}>Continue <span>↗</span></button><small className="rental-disclaimer">Illustrative length-based estimate, capped at 60% of the ebook price. Final pricing requires publisher and payment integrations.</small></div>}
           <div className="commerce-note"><span className="commerce-lock">i</span><span>{book.uploaded ? 'Secure checkout supports card payments and UPI where available. Confirmed ebook purchases are added to your library.' : 'This is a preview title; checkout is unavailable and no payment will be taken.'}</span></div>
           {!book.uploaded && !isOnShelf && <button className="quiet-text-button" onClick={() => onAddSample(book.id)}>Add sample to my demo shelf</button>}
@@ -576,7 +587,7 @@ function ShelfPage({ catalog, ids, wishlistIds, onToggleWishlist, onOpenSample, 
         <button role="tab" aria-selected={activeTab === 'wishlist'} className={activeTab === 'wishlist' ? 'active' : ''} onClick={() => setActiveTab('wishlist')}>Read-list <span>{wantedBooks.length}</span></button>
       </div>
       <div className="shelf-context"><span className="context-dot" /> Purchased ebooks are linked to your account; samples remain on this device.</div>
-      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions"><button className="shelf-read-button" onClick={() => book.uploaded ? onDownload(book.id) : onOpenSample(book.id)}>{book.uploaded ? 'Download ebook' : 'Read sample'} <span>→</span></button>{!book.uploaded && <button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button>}</div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample or buy an ebook to add it here.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
+      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions"><button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>{book.uploaded ? 'Read ebook' : 'Read sample'} <span>→</span></button>{book.uploaded && <button className="shelf-remove-button" onClick={() => onDownload(book.id)}>Download a copy</button>}{!book.uploaded && <button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button>}</div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample or buy an ebook to add it here.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
     </div>
   );
 }
@@ -634,6 +645,109 @@ const sampleParagraphs: Record<string, string[]> = {
   ],
 };
 
+function UploadedBookReader({ book }: { book: Book }) {
+  const epubContainer = useRef<HTMLDivElement>(null);
+  const epubBook = useRef<EpubBook | null>(null);
+  const rendition = useRef<Rendition | null>(null);
+  const [pdfUrl, setPdfUrl] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const format = book.formats?.find((item) => item === 'PDF' || item === 'EPUB');
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    setLoading(true);
+    setError('');
+    setPdfUrl('');
+
+    const loadBook = async () => {
+      try {
+        if (!format) throw new Error('This book does not have a supported PDF or EPUB file.');
+        const response = await authenticatedFetch(`/books/${encodeURIComponent(book.id)}/read`);
+        if (!response.ok) throw new Error(await responseError(response));
+        const file = await response.blob();
+        if (!active) return;
+
+        if (format === 'PDF') {
+          objectUrl = URL.createObjectURL(file);
+          setPdfUrl(objectUrl);
+          setLoading(false);
+          return;
+        }
+
+        const epubData = await file.arrayBuffer();
+        if (!active) return;
+        const { default: createEpub } = await import('epubjs');
+        if (!active) return;
+        const publication = createEpub(epubData);
+        const target = epubContainer.current;
+        if (!target) {
+          publication.destroy();
+          throw new Error('The reading view could not be initialized.');
+        }
+        epubBook.current = publication;
+        const bookRendition = publication.renderTo(target, {
+          width: '100%',
+          height: '100%',
+          flow: 'paginated',
+          spread: 'none',
+        });
+        rendition.current = bookRendition;
+        await bookRendition.display();
+        if (active) setLoading(false);
+      } catch (cause) {
+        if (active) {
+          setError(cause instanceof Error ? cause.message : 'The book could not be opened.');
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadBook();
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      rendition.current?.destroy();
+      epubBook.current?.destroy();
+      rendition.current = null;
+      epubBook.current = null;
+    };
+  }, [book.id, format]);
+
+  const turnPage = async (direction: 'previous' | 'next') => {
+    try {
+      if (direction === 'previous') await rendition.current?.prev();
+      else await rendition.current?.next();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not change the page.');
+    }
+  };
+
+  return (
+    <div className="reader-page uploaded-reader">
+      <div className="reader-toolbar">
+        <Link to={`/book/${book.id}`} className="reader-back"><Icon name="arrow" size={18} /><span>Book details</span></Link>
+        <div className="reader-toolbar-actions">
+          <span className="reader-sample-label">FULL BOOK</span>
+          {format === 'EPUB' && <>
+            <button className="reader-icon-button" aria-label="Previous page" disabled={loading} onClick={() => void turnPage('previous')}>←</button>
+            <button className="reader-icon-button" aria-label="Next page" disabled={loading} onClick={() => void turnPage('next')}>→</button>
+          </>}
+        </div>
+      </div>
+      <section className="uploaded-reader-heading">
+        <h1>{book.title}</h1>
+        <p>by {book.author}</p>
+      </section>
+      {loading && <p className="uploaded-reader-status" role="status">Opening your book…</p>}
+      {error && <div className="uploaded-reader-error" role="alert">{error}</div>}
+      {format === 'PDF' && pdfUrl && <iframe className="uploaded-pdf-viewer" title={`Read ${book.title}`} src={pdfUrl} />}
+      {format === 'EPUB' && <div ref={epubContainer} className="uploaded-epub-viewer" aria-label={`Read ${book.title}`} />}
+    </div>
+  );
+}
+
 function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: string) => void }) {
   const { id } = useParams();
   const book = catalog.find((item) => item.id === id);
@@ -651,6 +765,7 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
     setBookmarked(window.localStorage.getItem(`readsphere-bookmark-${id}`) === 'saved');
   }, [id]);
   if (!book) return <NotFoundPage />;
+  if (book.uploaded) return <UploadedBookReader book={book} />;
   const captureSelection = () => {
     window.setTimeout(() => {
       const text = window.getSelection()?.toString().trim() ?? '';

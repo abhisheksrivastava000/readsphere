@@ -22,11 +22,12 @@ This document compares the requested product features with the code currently in
 ### Store, discovery, and book details
 
 - **Implemented (prototype):** Storefront with an original sample catalog, book cards, book descriptions, author/genre information, ratings displayed from fixed sample data, and responsive navigation.
+- **Partial:** Admin-uploaded PDF/EPUB catalog entries are fetched into the Store and can be refreshed when the app regains focus. The complete catalog-management, availability, and search workflow is not finished.
 - **Implemented (prototype):** Search modes for title, author, genre, and story-description text; genre filters, sorting, and local recommendations based on genre/ratings.
 - **Partial:** “AI story search” is a local text match over the sample catalog, not an AI-backed or catalog-wide search.
 - **Partial:** Book detail pages show ebook/audio purchase and rental choices and an illustrative length-based rental quote. No payment is taken and no access is granted.
 - **Partial:** Book requests can be submitted and viewed in the current browser only; they are not sent to a catalog team.
-- **Partial:** “Read a free sample” opens a few hard-coded sample paragraphs. Full books, publisher catalog ingestion, and protected content delivery are absent.
+- **Partial:** “Read a free sample” opens hard-coded sample paragraphs. Purchased admin-uploaded PDFs and EPUBs now open in the reader through an authenticated, library-entitlement-checked API route; PDFs use the browser viewer and EPUBs use EPUB.js. Publisher ingestion, reading progress sync, DRM/content-protection policy, and public sample previews for uploaded books remain unfinished.
 
 ### Reader and personal reading features
 
@@ -95,7 +96,7 @@ This document compares the requested product features with the code currently in
 
 ### Production reader and reading data
 
-- [ ] Integrate licensed full-book files and a production EPUB reader; implement secure content delivery and the agreed content-protection policy.
+- [ ] Complete licensed full-book ingestion and the agreed content-protection policy; add reader progress sync and decide whether uploaded books should offer public sample previews.
 - [ ] Save and restore reading position, chapter, bookmarks, display settings, and reading-session history per user and device.
 - [ ] Implement touch long-press and mouse/keyboard selection for words, lines, paragraphs, and passages; provide accessible selection actions.
 - [ ] Connect word lookup to a licensed dictionary/provider and support lookup from both the reader selection toolbar and Dictionary page.

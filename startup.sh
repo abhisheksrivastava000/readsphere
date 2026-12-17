@@ -10,7 +10,7 @@ cd "$SCRIPT_DIR"
 #   1. Bring up PostgreSQL, Redis, and S3-compatible storage with Docker Compose
 #   2. Run Prisma migrations and generate the client
 #   3. Seed the database with initial data
-#   4. Start the NestJS API in watch mode
+#   4. Start the customer NestJS API in watch mode
 #   5. Start the Vite/React web UI in watch mode
 #
 # Prerequisites:
@@ -47,11 +47,13 @@ if [ -f "$DockerComposeFile" ]; then
   MINIO_ENDPOINT="${MINIO_ENDPOINT/minio:9000/localhost:9000}"
   export DATABASE_URL REDIS_URL MINIO_ENDPOINT
 
-  api_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 1 http://127.0.0.1:3000/ || true)"
-  if [ "$api_status" != "000" ]; then
-    echo "An API is already responding on port 3000. Stop the other startup script with Ctrl+C before starting this one." >&2
-    exit 1
-  fi
+  for port in 3000 5173; do
+    port_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 1 "http://127.0.0.1:$port/" || true)"
+    if [ "$port_status" != "000" ]; then
+      echo "A service is already responding on port $port. Stop that service before starting ./startup.sh." >&2
+      exit 1
+    fi
+  done
 
   docker compose -f "$DockerComposeFile" up -d postgres redis minio
 else
@@ -92,7 +94,7 @@ fi
 
 # 2. Run Prisma migrations & generate client
 echo "🔧 Running Prisma migrations..."
-pnpm -C apps/api run prisma:migrate
+pnpm -C apps/api exec prisma migrate deploy
 
 echo "🔧 Generating Prisma client..."
 pnpm -C apps/api run prisma:generate
@@ -103,6 +105,7 @@ pnpm -C apps/api run seed
 
 # 4. Start API and Web in parallel (using & for background)
 echo "🚀 Starting NestJS API..."
+export PORT=3000
 pnpm -C apps/api run dev &
 API_PID=$!
 
@@ -112,13 +115,15 @@ WEB_PID=$!
 
 # 5. Cleanup handler
 function cleanup() {
-  echo "\n🛑 Stopping background processes..."
-  kill $API_PID $WEB_PID 2>/dev/null || true
-  echo "🧹 Bringing down Docker compose stack..."
-  docker compose -f "$DockerComposeFile" down
+  trap - SIGINT SIGTERM EXIT
+  echo
+  echo "🛑 Stopping customer API and web processes..."
+  kill "$API_PID" "$WEB_PID" 2>/dev/null || true
+  wait "$API_PID" "$WEB_PID" 2>/dev/null || true
+  echo "Database, Redis, and object-storage containers remain running so the admin panel can continue using them."
   exit 0
 }
-trap cleanup SIGINT SIGTERM EXIT
+trap cleanup SIGINT SIGTERM
 
 # Keep script running until interrupted
 while true; do sleep 60; done

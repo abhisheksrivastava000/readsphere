@@ -8,6 +8,23 @@ export class BooksController {
   constructor(private readonly booksService: BooksService) {}
 
   @UseGuards(JwtAuthGuard)
+  @Get(':id/read')
+  async read(
+    @Param('id') id: string,
+    @Req() req: Request & { user: { id: string } },
+    @Res() res: Response,
+  ) {
+    const file = await this.booksService.getPurchasedFile(id, req.user.id);
+    res.setHeader(
+      'Content-Type',
+      file.format === 'PDF' ? 'application/pdf' : 'application/epub+zip',
+    );
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(file.content);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get(':id/download')
   async download(
     @Param('id') id: string,

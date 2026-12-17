@@ -80,16 +80,17 @@ The script uses `infra/.env` and:
    waits for PostgreSQL and the object store.
 3. Applies pending Prisma migrations and generates the Prisma client.
 4. Seeds or updates the super-admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
-5. Starts the API and admin UI on your computer. It does not start the customer web app.
+5. Starts the admin API on port **3001** and the admin UI on port **5174**.
 
 Open **http://localhost:5174** and sign in using the email and password from
-`infra/.env`. The API runs at **http://localhost:3000**. Keep the terminal open while
-using the panel; press **Ctrl+C** to stop the API and admin processes. The script stops
-only database, Redis, or object-storage containers it started itself; containers that were
-already running are left alone.
+`infra/.env`. Keep the terminal open while using the panel; press **Ctrl+C** to stop
+the admin UI and admin API. The database, Redis, and object-storage containers remain
+running for the customer app.
 
-Use `./startup-admin.sh` instead of `./startup.sh` when you want the admin panel.
-Do not run both scripts at the same time because they each start an API on port 3000.
+The admin and customer apps can run at the same time. The admin API uses port **3001**
+and the customer API uses port **3000**, with each UI proxying to its matching API.
+Both scripts share PostgreSQL, Redis, and object storage; stopping one script does not
+stop those shared containers or the other app.
 
 ## Run the local API and customer web app
 
@@ -100,9 +101,9 @@ After configuring `infra/.env`, run:
 ```
 
 This starts PostgreSQL, Redis, and Silo (MinIO-compatible object storage) in Docker,
-applies migrations, seeds the database, and starts the API and customer web app on the
-host. The web app is normally at
-**http://localhost:5173**. Press Ctrl+C to stop the processes and containers.
+applies migrations, seeds the database, and starts the customer API on port **3000**
+and web app on **http://localhost:5173**. Press Ctrl+C to stop those processes. Shared
+Docker services stay running so the admin app can use them concurrently.
 
 Set `ELEVENLABS_API_KEY` in `infra/.env` to enable the authenticated audiobook-generation API.
 
