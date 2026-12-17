@@ -1,6 +1,6 @@
 import { BooksService } from './books.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { BookStorageService } from '../storage/book-storage.service';
 
 describe('BooksService', () => {
@@ -106,5 +106,36 @@ describe('BooksService', () => {
       content: Buffer.from('book file'),
     });
     expect(storageMock.read).toHaveBeenCalledWith('private/book.pdf');
+  });
+
+  it('allows reading an entitled PDF but rejects downloading it', async () => {
+    prismaMock.libraryItem.findUnique.mockResolvedValue({
+      book: {
+        title: 'PDF Book',
+        files: [{ format: 'PDF', storageKey: 'private/book.pdf' }],
+      },
+    });
+
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1'))
+      .resolves.toMatchObject({ format: 'PDF' });
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1', { forDownload: true }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(storageMock.read).toHaveBeenCalledTimes(1);
+  });
+
+  it('downloads the EPUB edition when a book has both EPUB and PDF files', async () => {
+    prismaMock.libraryItem.findUnique.mockResolvedValue({
+      book: {
+        title: 'Multiple Formats',
+        files: [
+          { format: 'PDF', storageKey: 'private/book.pdf' },
+          { format: 'EPUB', storageKey: 'private/book.epub' },
+        ],
+      },
+    });
+
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1', { forDownload: true }))
+      .resolves.toMatchObject({ format: 'EPUB' });
+    expect(storageMock.read).toHaveBeenCalledWith('private/book.epub');
   });
 });

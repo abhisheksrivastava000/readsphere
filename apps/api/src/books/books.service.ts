@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
 
@@ -59,13 +59,22 @@ export class BooksService {
     });
   }
 
-  async getPurchasedFile(bookId: string, userId: string) {
+  async getPurchasedFile(
+    bookId: string,
+    userId: string,
+    options: { forDownload?: boolean } = {},
+  ) {
     const item = await this.prisma.libraryItem.findUnique({
       where: { userId_bookId: { userId, bookId } },
       include: { book: { include: { files: true } } },
     });
     if (!item) throw new NotFoundException('Purchase not found in your library.');
-    const file = item.book.files.find((candidate) => ['PDF', 'EPUB'].includes(candidate.format));
+    const file = item.book.files.find((candidate) => options.forDownload
+      ? candidate.format === 'EPUB'
+      : ['PDF', 'EPUB'].includes(candidate.format));
+    if (!file && options.forDownload && item.book.files.some((candidate) => candidate.format === 'PDF')) {
+      throw new ForbiddenException('PDF downloads are disabled. Open this book in the reader instead.');
+    }
     if (!file) throw new NotFoundException('The ebook file is unavailable.');
     const content = await this.bookStorage.read(file.storageKey);
     return {

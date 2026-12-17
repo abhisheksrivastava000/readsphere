@@ -27,7 +27,7 @@ This document compares the requested product features with the code currently in
 - **Partial:** “AI story search” is a local text match over the sample catalog, not an AI-backed or catalog-wide search.
 - **Partial:** Book detail pages show ebook/audio purchase and rental choices and an illustrative length-based rental quote. No payment is taken and no access is granted.
 - **Partial:** Book requests can be submitted and viewed in the current browser only; they are not sent to a catalog team.
-- **Partial:** “Read a free sample” opens hard-coded sample paragraphs. Purchased admin-uploaded PDFs and EPUBs now open in the reader through an authenticated, library-entitlement-checked API route; PDFs use the browser viewer and EPUBs use EPUB.js. Publisher ingestion, reading progress sync, DRM/content-protection policy, and public sample previews for uploaded books remain unfinished.
+- **Partial:** “Read a free sample” opens hard-coded sample paragraphs. Purchased admin-uploaded PDFs and EPUBs open through an authenticated, library-entitlement-checked API route; PDFs render page-by-page with PDF.js and have no app download action, while the download endpoint only serves EPUBs. Publisher ingestion, reading progress sync, robust DRM/content-protection policy, and public sample previews for uploaded books remain unfinished. Client-side rendering cannot prevent screenshots or all technical extraction.
 
 ### Reader and personal reading features
 
@@ -96,7 +96,7 @@ This document compares the requested product features with the code currently in
 
 ### Production reader and reading data
 
-- [ ] Complete licensed full-book ingestion and the agreed content-protection policy; add reader progress sync and decide whether uploaded books should offer public sample previews.
+- [ ] Complete licensed full-book ingestion and the agreed content-protection policy beyond the current reader-only PDF flow; add reader progress sync and decide whether uploaded books should offer public sample previews.
 - [ ] Save and restore reading position, chapter, bookmarks, display settings, and reading-session history per user and device.
 - [ ] Implement touch long-press and mouse/keyboard selection for words, lines, paragraphs, and passages; provide accessible selection actions.
 - [ ] Connect word lookup to a licensed dictionary/provider and support lookup from both the reader selection toolbar and Dictionary page.

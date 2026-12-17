@@ -39,4 +39,27 @@ describe('BooksController', () => {
     expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
     expect(response.send).toHaveBeenCalledWith(content);
   });
+
+  it('only serves EPUB files from the download route', async () => {
+    const content = Buffer.from('epub file');
+    (booksService.getPurchasedFile as jest.Mock).mockResolvedValue({
+      title: 'Test Book',
+      format: 'EPUB',
+      content,
+    });
+
+    await controller.download(
+      'book-id',
+      { user: { id: 'reader-id' } } as Request & { user: { id: string } },
+      response,
+    );
+
+    expect(booksService.getPurchasedFile).toHaveBeenCalledWith('book-id', 'reader-id', { forDownload: true });
+    expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'application/epub+zip');
+    expect(response.setHeader).toHaveBeenCalledWith(
+      'Content-Disposition',
+      "attachment; filename*=UTF-8''Test_Book.epub",
+    );
+    expect(response.send).toHaveBeenCalledWith(content);
+  });
 });

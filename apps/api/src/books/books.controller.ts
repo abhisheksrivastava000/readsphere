@@ -31,11 +31,11 @@ export class BooksController {
     @Req() req: Request & { user: { id: string } },
     @Res() res: Response,
   ) {
-    const file = await this.booksService.getPurchasedFile(id, req.user.id);
+    const file = await this.booksService.getPurchasedFile(id, req.user.id, { forDownload: true });
     const filename = `${file.title.replace(/[^\w.-]+/g, '_')}.${file.format.toLowerCase()}`;
     res.setHeader(
       'Content-Type',
-      file.format === 'PDF' ? 'application/pdf' : 'application/epub+zip',
+      'application/epub+zip',
     );
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.setHeader('Cache-Control', 'private, no-store');

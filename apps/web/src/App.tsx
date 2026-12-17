@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Book as EpubBook, Rendition } from 'epubjs';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   BrowserRouter,
   Link,
@@ -557,7 +559,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
             {book.audiobookPrice != null && <button disabled><Icon name="headphones" size={16} /><span><strong>Audiobook</strong><small>{formatBookPrice(book, book.audiobookPrice)} · coming soon</small></span></button>}
             {!book.uploaded && <button onClick={() => { setRentalType('audio'); setRentalOpen((open) => !open); }}><Icon name="headphones" size={16} /><span><strong>Rent audiobook</strong><small>Temporary access</small></span></button>}
           </div>
-          {book.uploaded && isOnShelf && <button className="quiet-text-button" onClick={() => onDownload(book.id)}>Download a copy</button>}
+          {book.uploaded && book.formats?.includes('EPUB') && isOnShelf && <button className="quiet-text-button" onClick={() => onDownload(book.id)}>Download EPUB</button>}
           {rentalOpen && <div className="rental-quote"><div><span className="eyebrow">{rentalType === 'ebook' ? 'EBOOK RENTAL' : 'AUDIOBOOK RENTAL'} · ESTIMATE</span><strong>{book.wordCount.toLocaleString()} words</strong></div><label>Access<select value={rentalDays} onChange={(event) => setRentalDays(Number(event.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label><div className="rental-price"><small>Example price</small><strong>{formatBookPrice(book, rentalPrice)}</strong></div><button className="button button-dark" onClick={() => onNotify('Rental checkout is not connected. This is an example quote only; no payment was taken.')}>Continue <span>↗</span></button><small className="rental-disclaimer">Illustrative length-based estimate, capped at 60% of the ebook price. Final pricing requires publisher and payment integrations.</small></div>}
           <div className="commerce-note"><span className="commerce-lock">i</span><span>{book.uploaded ? 'Secure checkout supports card payments and UPI where available. Confirmed ebook purchases are added to your library.' : 'This is a preview title; checkout is unavailable and no payment will be taken.'}</span></div>
           {!book.uploaded && !isOnShelf && <button className="quiet-text-button" onClick={() => onAddSample(book.id)}>Add sample to my demo shelf</button>}
@@ -587,7 +589,7 @@ function ShelfPage({ catalog, ids, wishlistIds, onToggleWishlist, onOpenSample, 
         <button role="tab" aria-selected={activeTab === 'wishlist'} className={activeTab === 'wishlist' ? 'active' : ''} onClick={() => setActiveTab('wishlist')}>Read-list <span>{wantedBooks.length}</span></button>
       </div>
       <div className="shelf-context"><span className="context-dot" /> Purchased ebooks are linked to your account; samples remain on this device.</div>
-      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions"><button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>{book.uploaded ? 'Read ebook' : 'Read sample'} <span>→</span></button>{book.uploaded && <button className="shelf-remove-button" onClick={() => onDownload(book.id)}>Download a copy</button>}{!book.uploaded && <button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button>}</div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample or buy an ebook to add it here.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
+      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions"><button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>{book.uploaded ? 'Read ebook' : 'Read sample'} <span>→</span></button>{book.uploaded && book.formats?.includes('EPUB') && <button className="shelf-remove-button" onClick={() => onDownload(book.id)}>Download EPUB</button>}{!book.uploaded && <button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button>}</div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample or buy an ebook to add it here.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
     </div>
   );
 }
@@ -649,17 +651,28 @@ function UploadedBookReader({ book }: { book: Book }) {
   const epubContainer = useRef<HTMLDivElement>(null);
   const epubBook = useRef<EpubBook | null>(null);
   const rendition = useRef<Rendition | null>(null);
-  const [pdfUrl, setPdfUrl] = useState('');
+  const pdfCanvas = useRef<HTMLCanvasElement>(null);
+  const pdfDocument = useRef<PDFDocumentProxy | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pageLoading, setPageLoading] = useState(false);
   const [error, setError] = useState('');
-  const format = book.formats?.find((item) => item === 'PDF' || item === 'EPUB');
+  const [pdfReady, setPdfReady] = useState(false);
+  const [pdfPageNumber, setPdfPageNumber] = useState(1);
+  const [pdfPageCount, setPdfPageCount] = useState(0);
+  const [pdfLayoutVersion, setPdfLayoutVersion] = useState(0);
+  const format = book.formats?.includes('EPUB')
+    ? 'EPUB'
+    : book.formats?.includes('PDF') ? 'PDF' : undefined;
 
   useEffect(() => {
     let active = true;
-    let objectUrl = '';
     setLoading(true);
+    setPageLoading(false);
     setError('');
-    setPdfUrl('');
+    setPdfReady(false);
+    setPdfPageNumber(1);
+    setPdfPageCount(0);
+    pdfDocument.current = null;
 
     const loadBook = async () => {
       try {
@@ -670,8 +683,16 @@ function UploadedBookReader({ book }: { book: Book }) {
         if (!active) return;
 
         if (format === 'PDF') {
-          objectUrl = URL.createObjectURL(file);
-          setPdfUrl(objectUrl);
+          const pdfjs = await import('pdfjs-dist');
+          pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+          const document = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+          if (!active) {
+            await document.destroy();
+            return;
+          }
+          pdfDocument.current = document;
+          setPdfPageCount(document.numPages);
+          setPdfReady(true);
           setLoading(false);
           return;
         }
@@ -707,18 +728,76 @@ function UploadedBookReader({ book }: { book: Book }) {
     void loadBook();
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
       rendition.current?.destroy();
       epubBook.current?.destroy();
+      void pdfDocument.current?.destroy();
       rendition.current = null;
       epubBook.current = null;
+      pdfDocument.current = null;
     };
   }, [book.id, format]);
 
+  useEffect(() => {
+    const handleResize = () => setPdfLayoutVersion((version) => version + 1);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    const document = pdfDocument.current;
+    const canvas = pdfCanvas.current;
+    if (format !== 'PDF' || !pdfReady || !document || !canvas) return;
+    let active = true;
+    let cancelRender: (() => void) | undefined;
+
+    const renderPage = async () => {
+      setPageLoading(true);
+      setError('');
+      try {
+        const page = await document.getPage(pdfPageNumber);
+        if (!active) return;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('The PDF page could not be rendered.');
+        const initialViewport = page.getViewport({ scale: 1 });
+        const availableWidth = Math.max(320, (canvas.parentElement?.clientWidth ?? 700) - 32);
+        const scale = Math.min(availableWidth / initialViewport.width, 1.5);
+        const viewport = page.getViewport({ scale });
+        const outputScale = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        context.setTransform(outputScale, 0, 0, outputScale, 0, 0);
+        const task = page.render({ canvasContext: context, viewport });
+        cancelRender = () => task.cancel();
+        await task.promise;
+        if (active) setPageLoading(false);
+      } catch (cause) {
+        if (active) {
+          setError(cause instanceof Error ? cause.message : 'This PDF page could not be rendered.');
+          setPageLoading(false);
+        }
+      }
+    };
+
+    void renderPage();
+    return () => {
+      active = false;
+      cancelRender?.();
+    };
+  }, [format, pdfLayoutVersion, pdfPageNumber, pdfReady]);
+
   const turnPage = async (direction: 'previous' | 'next') => {
     try {
-      if (direction === 'previous') await rendition.current?.prev();
-      else await rendition.current?.next();
+      if (format === 'PDF') {
+        setPdfPageNumber((page) => direction === 'previous'
+          ? Math.max(1, page - 1)
+          : Math.min(pdfPageCount, page + 1));
+      } else if (direction === 'previous') {
+        await rendition.current?.prev();
+      } else {
+        await rendition.current?.next();
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not change the page.');
     }
@@ -730,9 +809,10 @@ function UploadedBookReader({ book }: { book: Book }) {
         <Link to={`/book/${book.id}`} className="reader-back"><Icon name="arrow" size={18} /><span>Book details</span></Link>
         <div className="reader-toolbar-actions">
           <span className="reader-sample-label">FULL BOOK</span>
-          {format === 'EPUB' && <>
-            <button className="reader-icon-button" aria-label="Previous page" disabled={loading} onClick={() => void turnPage('previous')}>←</button>
-            <button className="reader-icon-button" aria-label="Next page" disabled={loading} onClick={() => void turnPage('next')}>→</button>
+          {(format === 'PDF' || format === 'EPUB') && <>
+            <button className="reader-icon-button" aria-label="Previous page" disabled={loading || (format === 'PDF' && pdfPageNumber <= 1)} onClick={() => void turnPage('previous')}>←</button>
+            {format === 'PDF' && <span className="uploaded-pdf-page-label" aria-live="polite">{pdfPageNumber} / {pdfPageCount}</span>}
+            <button className="reader-icon-button" aria-label="Next page" disabled={loading || (format === 'PDF' && pdfPageNumber >= pdfPageCount)} onClick={() => void turnPage('next')}>→</button>
           </>}
         </div>
       </div>
@@ -741,8 +821,9 @@ function UploadedBookReader({ book }: { book: Book }) {
         <p>by {book.author}</p>
       </section>
       {loading && <p className="uploaded-reader-status" role="status">Opening your book…</p>}
+      {pageLoading && <p className="uploaded-reader-status" role="status">Rendering page…</p>}
       {error && <div className="uploaded-reader-error" role="alert">{error}</div>}
-      {format === 'PDF' && pdfUrl && <iframe className="uploaded-pdf-viewer" title={`Read ${book.title}`} src={pdfUrl} />}
+      {format === 'PDF' && <div className="uploaded-pdf-page"><canvas ref={pdfCanvas} aria-label={`Page ${pdfPageNumber} of ${book.title}`} /></div>}
       {format === 'EPUB' && <div ref={epubContainer} className="uploaded-epub-viewer" aria-label={`Read ${book.title}`} />}
     </div>
   );

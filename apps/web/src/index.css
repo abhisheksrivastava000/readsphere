@@ -257,8 +257,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .uploaded-reader-heading p { margin: 0; color: #8d9287; font-size: 11px; }
 .uploaded-reader-status, .uploaded-reader-error { max-width: 700px; margin: 18px auto; color: #7d8378; font-size: 11px; }
 .uploaded-reader-error { padding: 14px; border: 1px solid #ecd7d0; border-radius: 7px; background: #fcf4f1; color: #9c5145; }
-.uploaded-pdf-viewer, .uploaded-epub-viewer { display: block; width: 100%; height: min(74vh, 960px); min-height: 480px; border: 1px solid #e6e8df; border-radius: 8px; background: #fff; }
+.uploaded-epub-viewer { display: block; width: 100%; height: min(74vh, 960px); min-height: 480px; border: 1px solid #e6e8df; border-radius: 8px; background: #fff; }
 .uploaded-epub-viewer { overflow: hidden; }
+.uploaded-pdf-page { display: flex; justify-content: center; max-height: 74vh; min-height: 480px; overflow: auto; padding: 16px; border: 1px solid #e6e8df; border-radius: 8px; background: #eef0eb; }
+.uploaded-pdf-page canvas { display: block; max-width: 100%; height: auto !important; background: #fff; box-shadow: 0 3px 14px rgba(35, 40, 31, .12); }
+.uploaded-pdf-page-label { min-width: 44px; color: #777e71; font-size: 10px; text-align: center; }
 .reader-back { display: inline-flex; align-items: center; gap: 8px; color: #7d8378; font-size: 10px; }
 .reader-toolbar-actions { display: flex; align-items: center; gap: 7px; }
 .reader-sample-label { margin-right: 8px; padding: 5px 7px; border-radius: 3px; background: #edf0e7; color: #78866e; font-size: 8px; font-weight: 700; letter-spacing: .8px; }
