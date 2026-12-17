@@ -10,7 +10,13 @@ describe('PaymentsService', () => {
     get: (name: string) => configValues[name],
   } as ConfigService;
   const prisma = {
-    paymentOrder: { findFirst: jest.fn() },
+    book: { findUnique: jest.fn() },
+    libraryItem: { findUnique: jest.fn() },
+    paymentOrder: {
+      findFirst: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
   } as unknown as PrismaService;
   let service: PaymentsService;
 
@@ -23,7 +29,6 @@ describe('PaymentsService', () => {
   it('enables only configured providers and indicates Stripe UPI only for INR', () => {
     configValues.RAZORPAY_KEY_ID = 'rzp_test_public';
     configValues.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
-    configValues.RAZORPAY_WEBHOOK_SECRET = 'rzp_webhook_secret';
     configValues.STRIPE_SECRET_KEY = 'sk_test_secret';
     configValues.STRIPE_WEBHOOK_SECRET = 'whsec_test_secret';
 
@@ -34,6 +39,39 @@ describe('PaymentsService', () => {
       razorpayKeyId: 'rzp_test_public',
     });
     expect(service.getOptions('USD').stripeUpi).toBe(false);
+  });
+
+  it('creates a Razorpay order when API credentials are set without a webhook secret', async () => {
+    configValues.RAZORPAY_KEY_ID = 'rzp_test_public';
+    configValues.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+    (prisma.book.findUnique as jest.Mock).mockResolvedValue({
+      id: 'book-1',
+      title: 'Test Book',
+      priceCents: 9900,
+      currency: 'INR',
+      files: [{ format: 'EPUB' }],
+    });
+    (prisma.libraryItem.findUnique as jest.Mock).mockResolvedValue(null);
+    (prisma.paymentOrder.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.paymentOrder.create as jest.Mock).mockResolvedValue({ id: 'local-order' });
+    (prisma.paymentOrder.update as jest.Mock).mockResolvedValue({});
+    const fetch = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'razorpay-order' }),
+    } as Response);
+
+    await expect(
+      service.createRazorpayOrder({ id: 'user-1', email: 'reader@example.com' }, 'book-1'),
+    ).resolves.toMatchObject({
+      id: 'razorpay-order',
+      paymentOrderId: 'local-order',
+      amount: 9900,
+      currency: 'INR',
+      keyId: 'rzp_test_public',
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockRestore();
   });
 
   it('rejects invalid Razorpay signatures before contacting the payment provider', async () => {

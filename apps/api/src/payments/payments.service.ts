@@ -37,8 +37,7 @@ export class PaymentsService {
     return {
       razorpay: Boolean(
         this.config.get<string>('RAZORPAY_KEY_ID') &&
-          this.config.get<string>('RAZORPAY_KEY_SECRET') &&
-          this.config.get<string>('RAZORPAY_WEBHOOK_SECRET'),
+          this.config.get<string>('RAZORPAY_KEY_SECRET'),
       ),
       stripe,
       stripeUpi: stripe && normalizedCurrency === 'INR',
@@ -53,9 +52,6 @@ export class PaymentsService {
       throw new ServiceUnavailableException('Razorpay is not configured.');
     }
 
-    if (!this.config.get<string>('RAZORPAY_WEBHOOK_SECRET')) {
-      throw new ServiceUnavailableException('Razorpay webhook is not configured.');
-    }
     const book = await this.getPurchasableBook(bookId);
     const pending = await this.assertNotPurchased(buyer.id, bookId);
     if (pending) {

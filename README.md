@@ -12,6 +12,9 @@ pnpm -C apps/web dev
 ```
 
 Open the local URL printed by Vite (normally `http://localhost:5173`).
+This starts only the web app. Its API-backed requests are proxied to
+`http://localhost:3000`; start the local API as well (for example with
+`./startup.sh`) to avoid Vite `ECONNREFUSED` proxy errors.
 
 ## Build the iOS and Android apps
 
@@ -120,7 +123,9 @@ Books added through the admin catalog are published to the public `/books` API a
 appear in the storefront's **New in the library** section and search after the web app
 loads. Admins can set the ebook price and an optional audiobook price in USD or INR.
 Uploaded ebooks can be purchased with Razorpay or Stripe after the payment credentials
-and provider webhooks below are configured. Audiobook prices are displayed as upcoming;
+below are configured. Razorpay webhook configuration is recommended for payment-event
+reconciliation but is not required for checkout: the API verifies the signed checkout
+callback against Razorpay before granting the ebook. Audiobook prices are displayed as upcoming;
 audio files and audiobook checkout are not implemented yet.
 
 ### Configure card and UPI checkout
@@ -136,9 +141,11 @@ STRIPE_WEBHOOK_SECRET=
 WEB_BASE_URL=http://localhost:5173
 ```
 
-In Razorpay, enable card and UPI methods and configure a webhook pointing to
+The Razorpay key ID and key secret are required to enable checkout. In Razorpay, enable
+card and UPI methods and configure a webhook pointing to
 `https://<your-api-host>/payments/razorpay/webhook` with the `payment.captured`
-event. Put that webhook's secret in `RAZORPAY_WEBHOOK_SECRET`.
+event. Put that webhook's secret in `RAZORPAY_WEBHOOK_SECRET`; it enables webhook-based
+reconciliation but is not required to start checkout.
 
 In Stripe, enable cards and (for INR books) UPI in the Dashboard's payment-method
 settings. Stripe UPI requires an eligible Stripe account and is only offered for INR
@@ -152,7 +159,8 @@ stripe listen --forward-to localhost:3000/payments/stripe/webhook
 ```
 
 Set `WEB_BASE_URL` to the browser-facing customer app URL so hosted Stripe checkout
-returns to the right site. Restart the API after changing `infra/.env`. The checkout
+returns to the right site. Restart the API after changing `infra/.env` so the running
+process loads the new provider credentials. The checkout
 requires a customer account; readers can sign in or register from a book's checkout
 dialog. Prices are read from the database, payment confirmation is verified
 server-side, and purchased ebook files are available to that account from **My shelf**.
@@ -162,7 +170,7 @@ The API does not store card or UPI details.
 
 This is a product-design prototype, not a production reading/publishing service. Local sample content, comments, ratings, goals, notes, article drafts, and conversations are saved in this browser only. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; the web preview does not call the audiobook-generation API. The dictionary contains a few demo terms. Story search uses local text matching, not an AI model.
 
-Google authentication, TOTP/backup-code verification, EPUB rendering, cloud sync, AI chat, publisher catalog, subscriptions, and rental checkout remain unconnected. Email/password accounts are available in the checkout flow. Ebook payments require configured provider credentials and webhooks; no payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
+Google authentication, TOTP/backup-code verification, EPUB rendering, cloud sync, AI chat, publisher catalog, subscriptions, and rental checkout remain unconnected. Email/password accounts are available in the checkout flow. Ebook payments require configured provider credentials; Razorpay checkout additionally verifies each payment server-side, while its webhook is recommended for reconciliation. Stripe requires its webhook signing secret. No payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
 
 ## Checks
 

@@ -216,3 +216,4 @@ Each phase depends on the earlier shared foundation. A phase is complete only wh
 - The existing `specs.md`, `ebook_platform_master_prompt.md`, and `docs/ASSUMPTIONS.md` contain additional platform, admin, DRM, and deployment requirements. Reconcile them with the current product brief before treating them as committed launch scope.
 - Current UI previews are useful for validating navigation and visual direction, but local state, sample content, browser narration, and preview prices must not be presented as real accounts, payments, generated audiobooks, or published community content.
 - The documented `/auth/refresh` API capability should be verified against implementation: a refresh-token DTO/client flow is present, but no refresh controller route was found during this audit.
+// convert .md to epub then publish it to store
