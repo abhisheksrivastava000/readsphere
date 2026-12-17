@@ -121,6 +121,7 @@ function formatPrice(cents: number, currency: string) {
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('accessToken') || '');
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('readsphere-admin-theme') === 'dark');
   const [adminEmail, setAdminEmail] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -134,6 +135,10 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    localStorage.setItem('readsphere-admin-theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
 
   useEffect(() => {
     const endSession = () => setToken('');
@@ -229,7 +234,8 @@ export default function App() {
 
   if (!token) {
     return (
-      <main className="login-shell">
+      <main className={`login-shell ${darkMode ? 'theme-dark' : ''}`}>
+        <button className="theme-toggle login-theme-toggle" type="button" aria-pressed={darkMode} onClick={() => setDarkMode((enabled) => !enabled)}>{darkMode ? 'Light mode' : 'Dark mode'}</button>
         <section className="login-card">
           <div className="brand-lockup"><span className="brand-mark">R</span><span>readsphere<span className="brand-dot">.</span></span></div>
           <p className="eyebrow">ADMINISTRATION</p>
@@ -263,7 +269,7 @@ export default function App() {
   const pageTitle = navItems.find((item) => item.id === view)?.label || 'Overview';
 
   return (
-    <div className="admin-layout">
+    <div className={`admin-layout ${darkMode ? 'theme-dark' : ''}`}>
       <aside className="sidebar">
         <a className="brand-lockup" href="/" aria-label="ReadSphere admin home"><span className="brand-mark">R</span><span>readsphere<span className="brand-dot">.</span></span></a>
         <div className="sidebar-label">WORKSPACE</div>
@@ -284,7 +290,7 @@ export default function App() {
       <main className="main-panel">
         <header className="topbar">
           <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{pageTitle}</strong></div>
-          <div className="topbar-right"><span className="status-dot" /> Admin session <span className="top-avatar">{adminEmail.charAt(0).toUpperCase()}</span></div>
+          <div className="topbar-right"><button className="theme-toggle" type="button" aria-pressed={darkMode} onClick={() => setDarkMode((enabled) => !enabled)}>{darkMode ? 'Light mode' : 'Dark mode'}</button><span className="status-dot" /> Admin session <span className="top-avatar">{adminEmail.charAt(0).toUpperCase()}</span></div>
         </header>
         <div className="page-content">
           <div className="page-heading">

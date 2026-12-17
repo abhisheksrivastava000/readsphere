@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { books } from '../data/books';
 import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
@@ -728,13 +728,13 @@ export function ProfilePage() {
   </div>;
 }
 
-export function SettingsPage() {
+export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean; onDarkModeChange: (enabled: boolean) => void }) {
   const [enabled, setEnabled] = useState(() => stored('readsphere-settings', { reminders: true, analytics: false, largeText: false }));
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
   const toggle = (key: keyof typeof enabled) => { const next = { ...enabled, [key]: !enabled[key] }; setEnabled(next); save('readsphere-settings', next); };
   return <div className="listing-page feature-page"><PageIntro label="MAKE IT YOURS" title="Settings" description="Reading preferences and account security." /><DemoLabel />
-    <div className="settings-list"><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><div className="security-card"><span className="eyebrow">ACCOUNT SECURITY</span><h3>Two-factor authentication</h3><p>Use an authenticator app as a second step at sign-in. Real TOTP enrollment and backup codes require the authentication service.</p><button className="button button-outline" onClick={() => setTwoFactorOpen(!twoFactorOpen)}>{twoFactorOpen ? 'Close setup preview' : 'Set up 2FA'}</button>{twoFactorOpen && <div className="two-factor-preview"><div className="qr-placeholder"><Icon name="settings" size={27} /><span>QR setup unavailable</span></div><div><strong>Connect an authenticator app</strong><p>A production flow will generate a unique secret, verify a time-based code, and offer single-use backup codes. No secret or code is generated in this preview.</p><label>6-digit verification code<input inputMode="numeric" maxLength={6} value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, ''))} placeholder="000000" /></label><button className="button button-dark" disabled={verificationCode.length !== 6}>Verification requires authentication service</button></div></div>}</div></div>
+    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} /><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><div className="security-card"><span className="eyebrow">ACCOUNT SECURITY</span><h3>Two-factor authentication</h3><p>Use an authenticator app as a second step at sign-in. Real TOTP enrollment and backup codes require the authentication service.</p><button className="button button-outline" onClick={() => setTwoFactorOpen(!twoFactorOpen)}>{twoFactorOpen ? 'Close setup preview' : 'Set up 2FA'}</button>{twoFactorOpen && <div className="two-factor-preview"><div className="qr-placeholder"><Icon name="settings" size={27} /><span>QR setup unavailable</span></div><div><strong>Connect an authenticator app</strong><p>A production flow will generate a unique secret, verify a time-based code, and offer single-use backup codes. No secret or code is generated in this preview.</p><label>6-digit verification code<input inputMode="numeric" maxLength={6} value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, ''))} placeholder="000000" /></label><button className="button button-dark" disabled={verificationCode.length !== 6}>Verification requires authentication service</button></div></div>}</div></div>
   </div>;
 }
 
@@ -742,18 +742,68 @@ function SettingToggle({ title, description, enabled, onToggle }: { title: strin
   return <div className="setting-row"><div><strong>{title}</strong><span>{description}</span></div><button className={`toggle ${enabled ? 'on' : ''}`} role="switch" aria-checked={enabled} aria-label={title} onClick={onToggle}><i /></button></div>;
 }
 
-export function LoginPage({ onNotify }: { onNotify: (message: string) => void }) {
+export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () => void; onNotify: (message: string) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const submit = (event: FormEvent) => {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const returnLocation = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+  const returnTo = returnLocation?.pathname?.startsWith('/') && !returnLocation.pathname.startsWith('//')
+    ? `${returnLocation.pathname}${returnLocation.search ?? ''}${returnLocation.hash ?? ''}`
+    : '/';
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    onNotify('Email authentication is not connected. No account was created and no credentials were sent.');
-    setPassword('');
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/auth/${mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { message?: string | string[] } | null;
+        const message = body?.message;
+        throw new Error(Array.isArray(message) ? message.join(', ') : message || 'Authentication failed.');
+      }
+      const tokens = await response.json() as { accessToken?: string; refreshToken?: string };
+      if (!tokens.accessToken || !tokens.refreshToken) throw new Error('The server returned an invalid sign-in response.');
+      window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
+      window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
+      onAuthenticated();
+      navigate(returnTo, { replace: true });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not sign in.');
+      onNotify(cause instanceof Error ? cause.message : 'Could not sign in.');
+    } finally {
+      setBusy(false);
+    }
   };
-  return <div className="listing-page feature-page"><PageIntro label="YOUR READING LIFE" title={mode === 'login' ? 'Welcome back.' : 'Make room for stories.'} description="Sign in to keep your shelf, notes, and reading progress together." />
-    <div className="auth-preview"><div className="auth-methods"><button className="google-login" onClick={() => onNotify('Google sign-in is not connected in this preview.')}>G <span>Continue with Google</span></button><div className="auth-divider"><span>OR WITH EMAIL</span></div><form onSubmit={submit}><label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label><label>Password<input required type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" minLength={10} /></label><button className="button button-dark" type="submit">{mode === 'login' ? 'Sign in' : 'Create account'} <span>↗</span></button></form><button className="auth-switch" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>{mode === 'login' ? 'New to ReadSphere? Create an account' : 'Already have an account? Sign in'}</button></div><div className="auth-note"><span className="studio-decoration"><Icon name="book" size={27} /></span><span className="eyebrow">YOUR SPACE, YOUR PACE</span><p>Your reading notes and private writing belong to you.</p><small>Sign-in and account creation are displayed for product design. Authentication is not connected, and credentials are not transmitted.</small></div></div>
-  </div>;
+  return <main className="login-screen">
+    <Link className="brand login-brand" to="/" aria-label="ReadSphere">
+      <span className="brand-mark"><Icon name="book" size={22} /></span>
+      <span className="brand-name">readsphere<span>.</span></span>
+    </Link>
+    <div className="login-content">
+      <div className="login-copy"><span className="eyebrow">YOUR READING LIFE</span><h1>{mode === 'login' ? 'Welcome back.' : 'Make room for stories.'}</h1><p>Sign in to keep your shelf, notes, and reading progress together.</p></div>
+      <div className="auth-preview">
+        <div className="auth-methods">
+          <div className="auth-divider"><span>{mode === 'login' ? 'SIGN IN WITH EMAIL' : 'CREATE AN ACCOUNT'}</span></div>
+          <form onSubmit={(event) => void submit(event)}>
+            <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
+            <label>Password<input required type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" minLength={10} /></label>
+            {error && <p className="login-error" role="alert">{error}</p>}
+            <button className="button button-dark" type="submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'} <span>↗</span></button>
+          </form>
+          <button className="auth-switch" type="button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login'); }}>{mode === 'login' ? 'New to ReadSphere? Create an account' : 'Already have an account? Sign in'}</button>
+        </div>
+        <div className="auth-note"><span className="studio-decoration"><Icon name="book" size={27} /></span><span className="eyebrow">YOUR SPACE, YOUR PACE</span><p>Your reading notes and private writing belong to you.</p><small>Sign in or create an account to enter ReadSphere.</small></div>
+      </div>
+    </div>
+  </main>;
 }
 
 export function DictionaryPage() {

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Book as EpubBook, Rendition } from 'epubjs';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   BrowserRouter,
   Link,
+  Navigate,
   NavLink,
   Route,
   Routes,
@@ -143,15 +144,17 @@ function AppContent() {
   const catalogBooks = useMemo(() => [...books, ...uploadedBooks], [uploadedBooks]);
   const [shelfIds, setShelfIds] = useState<string[]>(() => readIds('readsphere-shelf'));
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => readIds('readsphere-wishlist'));
+  const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('readsphere-theme') === 'dark');
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState('');
   const [checkoutBook, setCheckoutBook] = useState<Book | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [authenticated, setAuthenticated] = useState(Boolean(window.sessionStorage.getItem('readsphere-access-token')));
   const searchInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const overflowItems: { label: string; path: string; icon: IconName }[] = [
-    { label: 'Sign in / create account', path: '/login', icon: 'user' },
+  const accountItems: { label: string; path: string; icon: IconName }[] = [
     { label: 'Profile', path: '/profile', icon: 'user' },
     { label: 'Dictionary', path: '/dictionary', icon: 'search' },
     { label: 'Highlights', path: '/highlights', icon: 'bookmark' },
@@ -171,6 +174,10 @@ function AppContent() {
   useEffect(() => {
     window.localStorage.setItem('readsphere-wishlist', wishlistIds.join(','));
   }, [wishlistIds]);
+
+  useEffect(() => {
+    window.localStorage.setItem('readsphere-theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
 
   useEffect(() => {
     if (!window.sessionStorage.getItem('readsphere-access-token')) return;
@@ -227,6 +234,28 @@ function AppContent() {
   }, []);
 
   const notify = (message: string) => setToast(message);
+  const signOut = async () => {
+    const refreshToken = window.sessionStorage.getItem('readsphere-refresh-token');
+    window.sessionStorage.removeItem('readsphere-access-token');
+    window.sessionStorage.removeItem('readsphere-refresh-token');
+    setAuthenticated(false);
+    setMoreOpen(false);
+    setAccountMenuOpen(false);
+    setCheckoutBook(null);
+    navigate('/login', { replace: true });
+
+    if (!refreshToken) return;
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!response.ok) notify('You are signed out, but the server could not revoke this session.');
+    } catch {
+      notify('You are signed out, but the server could not revoke this session.');
+    }
+  };
   const toggleWishlist = (id: string) => {
     const saved = wishlistIds.includes(id);
     setWishlistIds((current) => saved ? current.filter((item) => item !== id) : [...current, id]);
@@ -280,8 +309,20 @@ function AppContent() {
     navigate(`/search?q=${encodeURIComponent(search.trim())}`);
   };
 
+  if (!authenticated) {
+    return (
+      <div className="login-shell">
+        <Routes>
+          <Route path="/login" element={<LoginPage onAuthenticated={() => setAuthenticated(true)} onNotify={notify} />} />
+          <Route path="*" element={<Navigate to="/login" replace state={{ from: location }} />} />
+        </Routes>
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </div>
+    );
+  }
+
   return (
-    <div className="app-frame">
+    <div className={`app-frame ${darkMode ? 'theme-dark' : ''}`}>
       <aside className="sidebar">
         <Link className="brand" to="/" aria-label="ReadSphere home">
           <span className="brand-mark"><Icon name="book" size={22} /></span>
@@ -301,8 +342,14 @@ function AppContent() {
         </div>
         <div className="sidebar-profile">
           <div className="avatar">R</div>
-          <div><strong>Reader</strong><span>Free account</span></div>
-          <button className="icon-button profile-menu" aria-label="More account options" onClick={() => notify('Account settings will be available when sign-in is connected.')}>···</button>
+          <div><strong>Reader</strong><span>Signed in</span></div>
+          <div className="overflow-wrap sidebar-account-menu">
+            <button className={`icon-button profile-menu ${accountMenuOpen ? 'active' : ''}`} aria-label="More account options" aria-expanded={accountMenuOpen} onClick={() => { setAccountMenuOpen((open) => !open); setMoreOpen(false); }}>···</button>
+            {accountMenuOpen && <div className="overflow-menu profile-overflow-menu" aria-label="Account options">
+              {accountItems.map((item) => <Link key={item.path} to={item.path} onClick={() => setAccountMenuOpen(false)}><Icon name={item.icon} size={16} />{item.label}</Link>)}
+              <button type="button" onClick={() => void signOut()}><Icon name="user" size={16} />Sign out</button>
+            </div>}
+          </div>
         </div>
       </aside>
 
@@ -315,8 +362,11 @@ function AppContent() {
           </form>
           <div className="topbar-actions">
             <div className="overflow-wrap">
-              <button className={`more-button ${moreOpen ? 'active' : ''}`} aria-label="More features" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}><Icon name="menu" size={18} /><span>More</span></button>
-              {moreOpen && <div className="overflow-menu" aria-label="More features menu">{overflowItems.map((item) => <Link key={item.path} to={item.path} onClick={() => setMoreOpen(false)}><Icon name={item.icon} size={16} />{item.label}</Link>)}</div>}
+              <button className={`more-button ${moreOpen ? 'active' : ''}`} aria-label="More features" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setAccountMenuOpen(false); }}><Icon name="menu" size={18} /><span>More</span></button>
+              {moreOpen && <div className="overflow-menu" aria-label="More features menu">
+                {accountItems.map((item) => <Link key={item.path} to={item.path} onClick={() => setMoreOpen(false)}><Icon name={item.icon} size={16} />{item.label}</Link>)}
+                <button type="button" onClick={() => void signOut()}><Icon name="user" size={16} />Sign out</button>
+              </div>}
             </div>
             <Link to="/profile" className="avatar top-avatar" aria-label="Profile">R</Link>
           </div>
@@ -337,10 +387,10 @@ function AppContent() {
             <Route path="/studio" element={<BookStudioPage />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/membership" element={<SubscriptionPage />} />
-            <Route path="/login" element={<LoginPage onNotify={notify} />} />
+            <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/profile" element={<ProfilePage />} />
-            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
             <Route path="/space" element={<SpacePage onNotify={notify} />} />
             <Route path="/checkout/success" element={<CheckoutSuccessPage onPurchased={addPurchasedBook} />} />
             <Route path="*" element={<NotFoundPage />} />
@@ -646,27 +696,124 @@ const sampleParagraphs: Record<string, string[]> = {
   ],
 };
 
+function PdfPageCanvas({
+  document,
+  pageNumber,
+  width,
+  height,
+  thumbnail = false,
+  onError,
+}: {
+  document: PDFDocumentProxy;
+  pageNumber: number;
+  width: number;
+  height: number;
+  thumbnail?: boolean;
+  onError?: (message: string) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    let cancelRender: (() => void) | undefined;
+    const renderPage = async () => {
+      try {
+        const page = await document.getPage(pageNumber);
+        if (!active) return;
+        const canvas = canvasRef.current;
+        const context = canvas?.getContext('2d');
+        if (!canvas || !context) throw new Error('The PDF page could not be rendered.');
+        const pageViewport = page.getViewport({ scale: 1 });
+        const scale = Math.min(width / pageViewport.width, height / pageViewport.height);
+        const viewport = page.getViewport({ scale });
+        const offsetX = (width - viewport.width) / 2;
+        const offsetY = (height - viewport.height) / 2;
+        const outputScale = thumbnail ? 1 : window.devicePixelRatio || 1;
+        canvas.width = Math.ceil(width * outputScale);
+        canvas.height = Math.ceil(height * outputScale);
+        const renderTask = page.render({
+          canvasContext: context,
+          viewport,
+          transform: [
+            outputScale, 0, 0, outputScale,
+            offsetX * outputScale, offsetY * outputScale,
+          ],
+        });
+        cancelRender = () => renderTask.cancel();
+        await renderTask.promise;
+      } catch (cause) {
+        if (active) onError?.(cause instanceof Error ? cause.message : 'This PDF page could not be rendered.');
+      }
+    };
+
+    void renderPage();
+    return () => {
+      active = false;
+      cancelRender?.();
+    };
+  }, [document, height, onError, pageNumber, thumbnail, width]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className={thumbnail ? 'pdf-thumbnail-canvas' : 'pdf-page-canvas'}
+      style={{ width, height }}
+      aria-label={`Page ${pageNumber}`}
+    />
+  );
+}
+
 function UploadedBookReader({ book }: { book: Book }) {
   const epubContainer = useRef<HTMLDivElement>(null);
   const epubBook = useRef<EpubBook | null>(null);
   const rendition = useRef<Rendition | null>(null);
-  const pdfCanvas = useRef<HTMLCanvasElement>(null);
+  const pdfStage = useRef<HTMLDivElement>(null);
+  const speechRun = useRef(0);
+  const speechCompletion = useRef<(() => void) | null>(null);
   const pdfDocument = useRef<PDFDocumentProxy | null>(null);
   const [loading, setLoading] = useState(true);
-  const [pageLoading, setPageLoading] = useState(false);
   const [error, setError] = useState('');
   const [pdfReady, setPdfReady] = useState(false);
   const [pdfPageNumber, setPdfPageNumber] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(0);
   const [pdfLayoutVersion, setPdfLayoutVersion] = useState(0);
+  const [pageMode, setPageMode] = useState<'single' | 'double'>('single');
+  const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const format = book.formats?.includes('EPUB')
     ? 'EPUB'
     : book.formats?.includes('PDF') ? 'PDF' : undefined;
+  const visiblePages = pageMode === 'double' && pdfPageNumber < pdfPageCount
+    ? [pdfPageNumber, pdfPageNumber + 1]
+    : [pdfPageNumber];
+  const thumbnailStart = Math.max(1, Math.min(pdfPageNumber - 4, pdfPageCount - 8));
+  const thumbnailPages = Array.from(
+    { length: Math.min(9, Math.max(0, pdfPageCount - thumbnailStart + 1)) },
+    (_, index) => thumbnailStart + index,
+  );
+  const handlePdfError = useCallback((message: string) => setError(message), []);
+  const pageWidth = useMemo(() => {
+    const stageWidth = Math.max(280, (pdfStage.current?.clientWidth ?? 700) - 24);
+    const availableHeight = Math.max(320, window.innerHeight - 210);
+    const widthForMode = pageMode === 'double' ? (stageWidth - 16) / 2 : stageWidth;
+    const fitWidth = Math.min(widthForMode, availableHeight * 210 / 297, 794);
+    return Math.max(120, fitWidth * zoom);
+  }, [pageMode, pdfLayoutVersion, pdfReady, thumbnailsOpen, zoom]);
+  const pageHeight = pageWidth * 297 / 210;
+
+  const stopReadAloud = () => {
+    speechRun.current += 1;
+    speechCompletion.current?.();
+    speechCompletion.current = null;
+    window.speechSynthesis?.cancel();
+    setIsSpeaking(false);
+  };
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setPageLoading(false);
     setError('');
     setPdfReady(false);
     setPdfPageNumber(1);
@@ -727,6 +874,9 @@ function UploadedBookReader({ book }: { book: Book }) {
     void loadBook();
     return () => {
       active = false;
+      speechRun.current += 1;
+      speechCompletion.current?.();
+      window.speechSynthesis?.cancel();
       rendition.current?.destroy();
       epubBook.current?.destroy();
       void pdfDocument.current?.destroy();
@@ -738,73 +888,22 @@ function UploadedBookReader({ book }: { book: Book }) {
 
   useEffect(() => {
     const handleResize = () => setPdfLayoutVersion((version) => version + 1);
+    const handleFullscreenChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  useEffect(() => {
-    const document = pdfDocument.current;
-    const canvas = pdfCanvas.current;
-    if (format !== 'PDF' || !pdfReady || !document || !canvas) return;
-    let active = true;
-    let cancelRender: (() => void) | undefined;
-
-    const renderPage = async () => {
-      setPageLoading(true);
-      setError('');
-      try {
-        const page = await document.getPage(pdfPageNumber);
-        if (!active) return;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('The PDF page could not be rendered.');
-        const initialViewport = page.getViewport({ scale: 1 });
-        const availableWidth = Math.max(280, (canvas.parentElement?.clientWidth ?? 700) - 32);
-        const availableHeight = Math.max(320, window.innerHeight - 170);
-        const a4Width = Math.min(availableWidth, 794, availableHeight * 210 / 297);
-        const a4Height = a4Width * 297 / 210;
-        const scale = Math.min(a4Width / initialViewport.width, a4Height / initialViewport.height);
-        const viewport = page.getViewport({ scale });
-        const offsetX = (a4Width - viewport.width) / 2;
-        const offsetY = (a4Height - viewport.height) / 2;
-        const outputScale = window.devicePixelRatio || 1;
-        canvas.width = Math.ceil(a4Width * outputScale);
-        canvas.height = Math.ceil(a4Height * outputScale);
-        canvas.style.width = `${Math.floor(a4Width)}px`;
-        canvas.style.height = `${Math.floor(a4Height)}px`;
-        context.fillStyle = '#fff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        const task = page.render({
-          canvasContext: context,
-          viewport,
-          transform: [
-            outputScale, 0, 0, outputScale,
-            offsetX * outputScale, offsetY * outputScale,
-          ],
-        });
-        cancelRender = () => task.cancel();
-        await task.promise;
-        if (active) setPageLoading(false);
-      } catch (cause) {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : 'This PDF page could not be rendered.');
-          setPageLoading(false);
-        }
-      }
-    };
-
-    void renderPage();
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => {
-      active = false;
-      cancelRender?.();
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, [format, pdfLayoutVersion, pdfPageNumber, pdfReady]);
+  }, []);
 
   const turnPage = async (direction: 'previous' | 'next') => {
     try {
       if (format === 'PDF') {
+        const step = pageMode === 'double' ? 2 : 1;
         setPdfPageNumber((page) => direction === 'previous'
-          ? Math.max(1, page - 1)
-          : Math.min(pdfPageCount, page + 1));
+          ? Math.max(1, page - step)
+          : Math.min(pdfPageCount, page + step));
       } else if (direction === 'previous') {
         await rendition.current?.prev();
       } else {
@@ -814,6 +913,68 @@ function UploadedBookReader({ book }: { book: Book }) {
       setError(cause instanceof Error ? cause.message : 'Could not change the page.');
     }
   };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await pdfStage.current?.closest('.uploaded-reader')?.requestFullscreen();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Fullscreen mode could not be enabled.');
+    }
+  };
+
+  const readAloud = async () => {
+    if (isSpeaking) {
+      stopReadAloud();
+      return;
+    }
+    if (!pdfDocument.current || !('speechSynthesis' in window)) {
+      setError('Read aloud is not supported by this browser.');
+      return;
+    }
+    const run = ++speechRun.current;
+    setIsSpeaking(true);
+    setError('');
+    try {
+      let foundReadableText = false;
+      for (let pageNumber = pdfPageNumber; pageNumber <= pdfPageCount; pageNumber += 1) {
+        if (run !== speechRun.current) return;
+        const page = await pdfDocument.current.getPage(pageNumber);
+        const textContent = await page.getTextContent();
+        const text = textContent.items
+          .filter((item): item is typeof item & { str: string } => 'str' in item)
+          .map((item) => item.str)
+          .join(' ')
+          .trim();
+        if (!text) continue;
+
+        foundReadableText = true;
+        setPdfPageNumber(pageNumber);
+        await new Promise<void>((resolve) => {
+          const utterance = new SpeechSynthesisUtterance(text);
+          const finish = () => {
+            if (speechCompletion.current === finish) speechCompletion.current = null;
+            resolve();
+          };
+          speechCompletion.current = finish;
+          utterance.onend = finish;
+          utterance.onerror = finish;
+          window.speechSynthesis.speak(utterance);
+        });
+      }
+      if (run === speechRun.current) {
+        setIsSpeaking(false);
+        if (!foundReadableText) setError('This PDF has no extractable text to read aloud.');
+      }
+    } catch (cause) {
+      if (run === speechRun.current) {
+        setIsSpeaking(false);
+        setError(cause instanceof Error ? cause.message : 'The PDF could not be read aloud.');
+      }
+    }
+  };
+
+  const changeZoom = (amount: number) => setZoom((value) => Math.min(2, Math.max(0.5, Math.round((value + amount) * 10) / 10)));
 
   return (
     <div className="reader-page uploaded-reader">
@@ -828,14 +989,35 @@ function UploadedBookReader({ book }: { book: Book }) {
           </>}
         </div>
       </div>
+      {format === 'PDF' && <div className="pdf-reader-toolbar" role="toolbar" aria-label="PDF reading tools">
+        <button className={pageMode === 'single' ? 'active' : ''} aria-pressed={pageMode === 'single'} onClick={() => setPageMode('single')}>1 page</button>
+        <button className={pageMode === 'double' ? 'active' : ''} aria-pressed={pageMode === 'double'} onClick={() => setPageMode('double')}>2 pages</button>
+        <button className={thumbnailsOpen ? 'active' : ''} aria-pressed={thumbnailsOpen} onClick={() => setThumbnailsOpen((open) => !open)}><Icon name="list" size={16} /> Thumbnails</button>
+        <button className={isSpeaking ? 'active' : ''} aria-pressed={isSpeaking} onClick={() => void readAloud()}><Icon name="headphones" size={16} /> {isSpeaking ? 'Stop reading' : 'Read aloud'}</button>
+        <input className="pdf-page-slider" type="range" min={1} max={Math.max(1, pdfPageCount)} value={pdfPageNumber} aria-label="Go to page" disabled={!pdfReady} onChange={(event) => setPdfPageNumber(Number(event.target.value))} />
+        <span className="pdf-toolbar-spacer" />
+        <button aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => changeZoom(-0.1)}><Icon name="minus" size={16} /></button>
+        <span className="pdf-zoom-label">{Math.round(zoom * 100)}%</span>
+        <button aria-label="Zoom in" disabled={zoom >= 2} onClick={() => changeZoom(0.1)}><Icon name="plus" size={16} /></button>
+        <button aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={() => void toggleFullscreen()}>{isFullscreen ? '⤢' : '⛶'}</button>
+      </div>}
       <section className="uploaded-reader-heading">
         <h1>{book.title}</h1>
         <p>by {book.author}</p>
       </section>
       {loading && <p className="uploaded-reader-status" role="status">Opening your book…</p>}
-      {pageLoading && <p className="uploaded-reader-status" role="status">Rendering page…</p>}
       {error && <div className="uploaded-reader-error" role="alert">{error}</div>}
-      {format === 'PDF' && <div className="uploaded-pdf-page"><canvas ref={pdfCanvas} aria-label={`Page ${pdfPageNumber} of ${book.title}`} /></div>}
+      {format === 'PDF' && <div className={`pdf-reader-workspace ${thumbnailsOpen ? 'with-thumbnails' : ''}`}>
+        {thumbnailsOpen && <aside className="pdf-thumbnail-panel" aria-label="Page thumbnails">
+          {thumbnailPages.map((pageNumber) => <button key={pageNumber} className={pageNumber === pdfPageNumber ? 'active' : ''} aria-label={`Go to page ${pageNumber}`} aria-current={pageNumber === pdfPageNumber ? 'page' : undefined} onClick={() => setPdfPageNumber(pageNumber)}>
+            {pdfDocument.current && <PdfPageCanvas document={pdfDocument.current} pageNumber={pageNumber} width={84} height={119} thumbnail onError={handlePdfError} />}
+            <span>{pageNumber}</span>
+          </button>)}
+        </aside>}
+        <div className={`uploaded-pdf-page ${pageMode === 'double' ? 'double-page' : ''}`} ref={pdfStage}>
+          {pdfReady && pdfDocument.current && visiblePages.map((pageNumber) => <PdfPageCanvas key={pageNumber} document={pdfDocument.current!} pageNumber={pageNumber} width={pageWidth} height={pageHeight} onError={handlePdfError} />)}
+        </div>
+      </div>}
       {format === 'EPUB' && <div ref={epubContainer} className="uploaded-epub-viewer" aria-label={`Read ${book.title}`} />}
     </div>
   );
