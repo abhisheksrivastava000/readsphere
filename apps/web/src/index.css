@@ -286,6 +286,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .pdf-thumbnail-panel button.active, .pdf-thumbnail-panel button:hover { border-color: #adbba4; background: #fff; color: #4f6848; }
 .pdf-thumbnail-canvas { display: block; background: #fff; box-shadow: 0 1px 5px rgba(35, 40, 31, .12); }
 .pdf-page-canvas { background: #fff; }
+.uploaded-epub-viewer { min-width: 0; height: min(74vh, 960px); min-height: 480px; }
+.epub-thumbnail-panel button { width: 100%; flex: initial; }
+.epub-thumbnail-card { box-sizing: border-box; width: 100%; min-height: 112px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px 8px; background: #fff; box-shadow: 0 1px 5px rgba(35, 40, 31, .1); text-align: left; }
+.epub-thumbnail-card small { color: #9a9e92; font-size: 7px; letter-spacing: .5px; }
+.epub-thumbnail-card strong { display: -webkit-box; overflow: hidden; color: #50584b; font-family: var(--serif); font-size: 10px; font-weight: 400; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.epub-thumbnail-card i { width: 90%; height: 2px; background: #e7e9e2; }
+.epub-thumbnail-card i:last-child { width: 65%; }
+.epub-thumbnail-empty { margin: 0; color: #777e71; font-size: 9px; line-height: 1.5; }
 .uploaded-reader:fullscreen { box-sizing: border-box; width: 100%; max-width: none; height: 100vh; overflow: auto; padding: 0 max(16px, 3vw) 24px; background: #f8f8f4; }
 .uploaded-reader:fullscreen .reader-toolbar { top: 0; }
 .uploaded-reader:fullscreen .pdf-reader-toolbar { top: 59px; }

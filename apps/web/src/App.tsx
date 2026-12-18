@@ -760,6 +760,7 @@ function ReaderSelectionActions({
   isWord,
   onMeaning,
   onSelectParagraph,
+  canSelectParagraph,
   onSaveHighlight,
   onSaveQuote,
   onAsk,
@@ -769,6 +770,7 @@ function ReaderSelectionActions({
   isWord: boolean;
   onMeaning: () => void;
   onSelectParagraph: () => void;
+  canSelectParagraph: boolean;
   onSaveHighlight: () => void;
   onSaveQuote: () => void;
   onAsk: () => void;
@@ -787,10 +789,10 @@ function ReaderSelectionActions({
         {isWord
           ? <>
             <button type="button" onClick={onMeaning}><Icon name="message" size={15} /> View meaning</button>
-            <button type="button" onClick={onSelectParagraph}>Select paragraph</button>
+            {canSelectParagraph && <button type="button" onClick={onSelectParagraph}>Select paragraph</button>}
           </>
           : <>
-            <button type="button" onClick={onSelectParagraph}>Select paragraph</button>
+            {canSelectParagraph && <button type="button" onClick={onSelectParagraph}>Select paragraph</button>}
             <button type="button" onClick={onAsk}><Icon name="sparkle" size={15} /> Ask AI about this passage</button>
           </>}
       </div>
@@ -891,42 +893,106 @@ function getReaderSelection(selection: Selection | null, fallbackContext = '') {
   const paragraph = anchorElement?.closest('p')?.textContent?.trim();
   return {
     text,
-    context: (paragraph || fallbackContext || text).slice(0, 6_000),
+    context: paragraph || fallbackContext || text,
+    hasParagraphContext: Boolean(paragraph || fallbackContext),
     isWord: text.split(/\s+/).length === 1 && /^[\p{L}\p{N}'’-]+$/u.test(text),
   };
 }
 
+type PdfParagraphSelection = { text: string; startSpan: HTMLSpanElement; endSpan: HTMLSpanElement };
+type EpubTocItem = { label: string; href: string; subitems?: EpubTocItem[]; depth?: number };
+
+function flattenEpubToc(items: EpubTocItem[], depth = 0): EpubTocItem[] {
+  return items.flatMap((item) => {
+    const current = typeof item.label === 'string' && item.label.trim() &&
+      typeof item.href === 'string' && item.href.trim()
+      ? [{ label: item.label, href: item.href, depth }]
+      : [];
+    return [...current, ...flattenEpubToc(item.subitems ?? [], depth + 1)];
+  });
+}
+
+function isEpubCfi(value: unknown): value is string {
+  return typeof value === 'string' && /^epubcfi\(.+\)$/.test(value);
+}
+
 function getPdfParagraph(textLayer: Element, anchorElement: Element | null) {
   const spans = Array.from(textLayer.querySelectorAll('span'))
-    .map((span) => ({ span, rect: span.getBoundingClientRect(), text: span.textContent?.trim() ?? '' }))
-    .filter((item) => item.text && item.rect.height > 0)
+    .map((span) => ({ span, rect: span.getBoundingClientRect(), text: span.textContent ?? '' }))
+    .filter((item) => item.text.trim() && item.rect.height > 0)
     .sort((left, right) => left.rect.top - right.rect.top || left.rect.left - right.rect.left);
   const anchorSpan = anchorElement?.closest('span');
-  if (!anchorSpan || !spans.length) return '';
+  if (!anchorSpan || !spans.length) return null;
 
-  const lineGroups: { top: number; height: number; items: typeof spans }[] = [];
+  const heights = spans.map((item) => item.rect.height).sort((a, b) => a - b);
+  const textHeight = heights[Math.floor(heights.length / 2)] ?? 12;
+  const lineTolerance = Math.max(2, textHeight * 0.35);
+  const lineGroups: { top: number; bottom: number; left: number; right: number; items: typeof spans }[] = [];
   for (const item of spans) {
-    let line = lineGroups.find((candidate) => Math.abs(candidate.top - item.rect.top) <= 3);
+    const centerY = item.rect.top + item.rect.height / 2;
+    let line = lineGroups.find((candidate) => Math.abs((candidate.top + candidate.bottom) / 2 - centerY) <= lineTolerance);
     if (!line) {
-      line = { top: item.rect.top, height: item.rect.height, items: [] };
+      line = { top: item.rect.top, bottom: item.rect.bottom, left: item.rect.left, right: item.rect.right, items: [] };
       lineGroups.push(line);
     }
     line.items.push(item);
-    line.height = Math.max(line.height, item.rect.height);
+    line.top = Math.min(line.top, item.rect.top);
+    line.bottom = Math.max(line.bottom, item.rect.bottom);
+    line.left = Math.min(line.left, item.rect.left);
+    line.right = Math.max(line.right, item.rect.right);
   }
 
-  const lineHeights = lineGroups.map((line) => line.height).sort((a, b) => a - b);
-  const typicalLineHeight = lineHeights[Math.floor(lineHeights.length / 2)] ?? 12;
+  lineGroups.sort((left, right) => left.top - right.top || left.left - right.left);
+  const lineSpacings = lineGroups.slice(1)
+    .map((line, index) => line.top - lineGroups[index].top)
+    .filter((spacing) => spacing > textHeight * 0.6 && spacing < textHeight * 2)
+    .sort((a, b) => a - b);
+  const typicalLineSpacing = lineSpacings[Math.floor(lineSpacings.length / 2)] ?? textHeight * 1.2;
+  const commonLeft = [...lineGroups].map((line) => line.left).sort((a, b) => a - b)[Math.floor(lineGroups.length / 2)];
+  const averageCharacterWidth = spans.reduce((total, item) => total + item.rect.width / Math.max(1, item.text.trim().length), 0) / spans.length;
+  const indentThreshold = Math.max(6, averageCharacterWidth * 1.5);
   const paragraphs: typeof lineGroups[] = [];
   for (const line of lineGroups) {
     const paragraph = paragraphs[paragraphs.length - 1];
     const previousLine = paragraph?.[paragraph.length - 1];
-    if (!previousLine || line.top - previousLine.top > typicalLineHeight * 1.6) paragraphs.push([line]);
+    const hasParagraphGap = previousLine !== undefined &&
+      line.top - previousLine.bottom > Math.max(textHeight * 0.55, typicalLineSpacing * 0.45);
+    const hasFirstLineIndent = previousLine !== undefined &&
+      line.left - commonLeft > indentThreshold &&
+      previousLine.left - commonLeft <= indentThreshold;
+    if (!previousLine || hasParagraphGap || hasFirstLineIndent) paragraphs.push([line]);
     else paragraph.push(line);
   }
+
   const selectedLineIndex = lineGroups.findIndex((line) => line.items.some((item) => item.span === anchorSpan));
   const paragraph = paragraphs.find((group) => group.some((line) => lineGroups.indexOf(line) === selectedLineIndex));
-  return paragraph?.map((line) => line.items.map((item) => item.text).join(' ')).join(' ').trim() ?? '';
+  if (!paragraph) return null;
+
+  const lines = paragraph.map((line) => {
+    const words = line.items.sort((left, right) => left.rect.left - right.rect.left);
+    const text = words.reduce((value, item, index) => {
+      const current = item.text.trim();
+      if (!current) return value;
+      if (index === 0 || !value) return current;
+      const previous = words[index - 1];
+      const gap = item.rect.left - previous.rect.right;
+      const separator = gap > Math.max(1, averageCharacterWidth * 0.2) && !/\s$/.test(value) ? ' ' : '';
+      return `${value}${separator}${current}`;
+    }, '');
+    return { text, firstSpan: words[0]?.span, lastSpan: words.at(-1)?.span };
+  });
+  const text = lines.reduce((value, line, index) => {
+    if (!line) return value;
+    if (!value) return line.text;
+    const previousLine = lines[index - 1];
+    const startsNextLineWithLowercase = /^\p{Ll}/u.test(line.text);
+    const lastItemText = previousLine?.lastSpan?.textContent?.trimEnd() ?? '';
+    const wrappedHyphen = lastItemText.endsWith('-') && startsNextLineWithLowercase;
+    return `${wrappedHyphen ? value.slice(0, -1) : value} ${line.text}`;
+  }, '').trim();
+  const startSpan = lines[0]?.firstSpan;
+  const endSpan = lines.at(-1)?.lastSpan;
+  return text && startSpan && endSpan ? { text, startSpan, endSpan } : null;
 }
 
 function PdfPageCanvas({
@@ -1024,6 +1090,7 @@ function PdfPageCanvas({
 }
 
 function UploadedBookReader({ book }: { book: Book }) {
+  const readerRoot = useRef<HTMLDivElement>(null);
   const epubContainer = useRef<HTMLDivElement>(null);
   const epubBook = useRef<EpubBook | null>(null);
   const rendition = useRef<Rendition | null>(null);
@@ -1035,6 +1102,8 @@ function UploadedBookReader({ book }: { book: Book }) {
   const [error, setError] = useState('');
   const [selectedText, setSelectedText] = useState('');
   const [selectedContext, setSelectedContext] = useState('');
+  const [canSelectParagraph, setCanSelectParagraph] = useState(false);
+  const [selectedPdfParagraph, setSelectedPdfParagraph] = useState<PdfParagraphSelection | null>(null);
   const [selectedWord, setSelectedWord] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantQuestion, setAssistantQuestion] = useState('');
@@ -1042,6 +1111,11 @@ function UploadedBookReader({ book }: { book: Book }) {
   const [pdfReady, setPdfReady] = useState(false);
   const [pdfPageNumber, setPdfPageNumber] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(0);
+  const [epubLocations, setEpubLocations] = useState(0);
+  const [epubLocationsLoading, setEpubLocationsLoading] = useState(false);
+  const [epubLocation, setEpubLocation] = useState(0);
+  const [epubToc, setEpubToc] = useState<EpubTocItem[]>([]);
+  const [epubCurrentHref, setEpubCurrentHref] = useState('');
   const [pdfLayoutVersion, setPdfLayoutVersion] = useState(0);
   const [pageMode, setPageMode] = useState<'single' | 'double'>('single');
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
@@ -1060,11 +1134,17 @@ function UploadedBookReader({ book }: { book: Book }) {
     (_, index) => thumbnailStart + index,
   );
   const handlePdfError = useCallback((message: string) => setError(message), []);
-  const captureSelection = useCallback((selection: Selection | null, fallbackContext = '') => {
+  const captureSelection = useCallback((
+    selection: Selection | null,
+    fallbackContext = '',
+    pdfParagraph: PdfParagraphSelection | null = null,
+  ) => {
     const details = getReaderSelection(selection, fallbackContext);
     if (!details) return;
     setSelectedText(details.text);
     setSelectedContext(details.context);
+    setCanSelectParagraph(details.hasParagraphContext);
+    setSelectedPdfParagraph(pdfParagraph);
     setSelectedWord(details.isWord);
     setSelectionMessage('');
     setAssistantOpen(false);
@@ -1078,12 +1158,15 @@ function UploadedBookReader({ book }: { book: Book }) {
         ? anchor as Element
         : anchor?.parentElement;
       const textLayer = anchorElement?.closest('.pdf-text-layer');
-      captureSelection(selection, textLayer ? getPdfParagraph(textLayer, anchorElement ?? null) : '');
+      const paragraph = textLayer ? getPdfParagraph(textLayer, anchorElement ?? null) : null;
+      captureSelection(selection, paragraph?.text ?? '', paragraph);
     }, 0);
   }, [captureSelection]);
   const clearSelection = () => {
     setSelectedText('');
     setSelectedContext('');
+    setCanSelectParagraph(false);
+    setSelectedPdfParagraph(null);
     setSelectedWord(false);
     setSelectionMessage('');
     setAssistantOpen(false);
@@ -1098,6 +1181,14 @@ function UploadedBookReader({ book }: { book: Book }) {
     setSelectedWord(false);
     setAssistantOpen(false);
     setAssistantQuestion('');
+    if (selectedPdfParagraph?.startSpan.isConnected && selectedPdfParagraph.endSpan.isConnected) {
+      const range = document.createRange();
+      range.selectNodeContents(selectedPdfParagraph.startSpan);
+      range.setEndAfter(selectedPdfParagraph.endSpan);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
   };
   const saveSelectedPassage = (kind: 'highlight' | 'quote') => {
     const key = kind === 'highlight' ? 'readsphere-highlights' : 'readsphere-quotes';
@@ -1138,11 +1229,17 @@ function UploadedBookReader({ book }: { book: Book }) {
 
   useEffect(() => {
     let active = true;
+    let epubLocationsReady = false;
     setLoading(true);
     setError('');
     setPdfReady(false);
     setPdfPageNumber(1);
     setPdfPageCount(0);
+    setEpubLocations(0);
+    setEpubLocationsLoading(false);
+    setEpubLocation(0);
+    setEpubToc([]);
+    setEpubCurrentHref('');
     pdfDocument.current = null;
 
     const loadBook = async () => {
@@ -1173,6 +1270,12 @@ function UploadedBookReader({ book }: { book: Book }) {
         const { default: createEpub } = await import('epubjs');
         if (!active) return;
         const publication = createEpub(epubData);
+        await publication.loaded.navigation;
+        if (!active) {
+          publication.destroy();
+          return;
+        }
+        setEpubToc(flattenEpubToc(publication.navigation.toc as EpubTocItem[]));
         const target = epubContainer.current;
         if (!target) {
           publication.destroy();
@@ -1185,11 +1288,46 @@ function UploadedBookReader({ book }: { book: Book }) {
           flow: 'paginated',
           spread: 'none',
         });
+        bookRendition.spread(pageMode === 'double' ? 'always' : 'none', 700);
+        bookRendition.themes.fontSize(`${Math.round(zoom * 100)}%`);
         rendition.current = bookRendition;
+        bookRendition.on('relocated', (location: { start?: { location?: number; href?: string } } | undefined) => {
+          if (typeof location?.start?.href === 'string') setEpubCurrentHref(location.start.href);
+          const currentIndex = location?.start?.location;
+          if (epubLocationsReady && typeof currentIndex === 'number' && Number.isInteger(currentIndex) && currentIndex >= 0) {
+            setEpubLocation(currentIndex);
+          }
+        });
         bookRendition.on('selected', (_range: string, contents: { window: Window }) => {
           captureSelection(contents.window.getSelection());
         });
         await bookRendition.display();
+        setEpubLocationsLoading(true);
+        void publication.locations.generate(1_000).then(async (generatedLocations) => {
+          if (!active) return;
+          const validLocations = generatedLocations.filter(isEpubCfi);
+          if (validLocations.length !== generatedLocations.length) {
+            publication.locations.load(JSON.stringify(validLocations));
+          }
+          if (!validLocations.length) {
+            setEpubLocationsLoading(false);
+            setError('This EPUB has no valid page locations for the navigation slider.');
+            return;
+          }
+          epubLocationsReady = true;
+          const locationCount = validLocations.length;
+          setEpubLocations(locationCount);
+          const currentLocation = await bookRendition.currentLocation();
+          if (typeof currentLocation?.location === 'number' && Number.isInteger(currentLocation.location) && currentLocation.location >= 0) {
+            setEpubLocation(Math.min(currentLocation.location, locationCount - 1));
+          }
+          setEpubLocationsLoading(false);
+        }).catch((cause: unknown) => {
+          if (active) {
+            setEpubLocationsLoading(false);
+            setError(cause instanceof Error ? cause.message : 'EPUB page navigation could not be prepared.');
+          }
+        });
         if (active) setLoading(false);
       } catch (cause) {
         if (active) {
@@ -1213,6 +1351,16 @@ function UploadedBookReader({ book }: { book: Book }) {
       pdfDocument.current = null;
     };
   }, [book.id, captureSelection, format]);
+
+  useEffect(() => {
+    if (format !== 'EPUB') return;
+    rendition.current?.spread(pageMode === 'double' ? 'always' : 'none', 700);
+  }, [format, pageMode]);
+
+  useEffect(() => {
+    if (format !== 'EPUB') return;
+    rendition.current?.themes.fontSize(`${Math.round(zoom * 100)}%`);
+  }, [format, zoom]);
 
   useEffect(() => {
     const handleResize = () => setPdfLayoutVersion((version) => version + 1);
@@ -1245,7 +1393,7 @@ function UploadedBookReader({ book }: { book: Book }) {
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else await pdfStage.current?.closest('.uploaded-reader')?.requestFullscreen();
+      else await readerRoot.current?.requestFullscreen();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Fullscreen mode could not be enabled.');
     }
@@ -1256,7 +1404,7 @@ function UploadedBookReader({ book }: { book: Book }) {
       stopReadAloud();
       return;
     }
-    if (!pdfDocument.current || !('speechSynthesis' in window)) {
+    if (!('speechSynthesis' in window)) {
       setError('Read aloud is not supported by this browser.');
       return;
     }
@@ -1264,6 +1412,38 @@ function UploadedBookReader({ book }: { book: Book }) {
     setIsSpeaking(true);
     setError('');
     try {
+      if (format === 'EPUB') {
+        const contents = rendition.current?.getContents() ?? [];
+        const text = contents
+          .map((content: { document: Document }) => content.document.body.innerText)
+          .join('\n')
+          .trim();
+        if (!text) {
+          setIsSpeaking(false);
+          setError('No readable text is available at the current EPUB location.');
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          const utterance = new SpeechSynthesisUtterance(text);
+          const finish = () => {
+            if (speechCompletion.current === finish) speechCompletion.current = null;
+            resolve();
+          };
+          speechCompletion.current = finish;
+          utterance.onend = finish;
+          utterance.onerror = finish;
+          window.speechSynthesis.speak(utterance);
+        });
+        if (run === speechRun.current) setIsSpeaking(false);
+        return;
+      }
+
+      if (!pdfDocument.current) {
+        setIsSpeaking(false);
+        setError('The PDF is not ready to read aloud.');
+        return;
+      }
+
       let foundReadableText = false;
       for (let pageNumber = pdfPageNumber; pageNumber <= pdfPageCount; pageNumber += 1) {
         if (run !== speechRun.current) return;
@@ -1303,26 +1483,52 @@ function UploadedBookReader({ book }: { book: Book }) {
   };
 
   const changeZoom = (amount: number) => setZoom((value) => Math.min(2, Math.max(0.5, Math.round((value + amount) * 10) / 10)));
+  const goToEpubLocation = (locationIndex: number) => {
+    try {
+      if (!Number.isInteger(locationIndex) || locationIndex < 0 || locationIndex >= epubLocations) return;
+      const target = epubBook.current?.locations.cfiFromLocation(locationIndex);
+      if (!isEpubCfi(target)) return;
+      void rendition.current?.display(target).catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : 'Could not open that EPUB location.');
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open that EPUB location.');
+    }
+  };
+  const goToEpubHref = (href: string) => {
+    try {
+      if (!href.trim()) return;
+      const request = rendition.current?.display(href);
+      void request?.catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : 'Could not open this chapter.');
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open this chapter.');
+    }
+  };
 
   return (
-    <div className="reader-page uploaded-reader">
+    <div className="reader-page uploaded-reader" ref={readerRoot}>
       <div className="reader-toolbar">
         <Link to={`/book/${book.id}`} className="reader-back"><Icon name="arrow" size={18} /><span>Book details</span></Link>
         <div className="reader-toolbar-actions">
           <span className="reader-sample-label">FULL BOOK</span>
           {(format === 'PDF' || format === 'EPUB') && <>
-            <button className="reader-icon-button" aria-label="Previous page" disabled={loading || (format === 'PDF' && pdfPageNumber <= 1)} onClick={() => void turnPage('previous')}>←</button>
+            <button className="reader-icon-button" aria-label="Previous page" disabled={loading || (format === 'PDF' && pdfPageNumber <= 1) || (format === 'EPUB' && epubLocationsLoading)} onClick={() => void turnPage('previous')}>←</button>
             {format === 'PDF' && <span className="uploaded-pdf-page-label" aria-live="polite">{pdfPageNumber} / {pdfPageCount}</span>}
-            <button className="reader-icon-button" aria-label="Next page" disabled={loading || (format === 'PDF' && pdfPageNumber >= pdfPageCount)} onClick={() => void turnPage('next')}>→</button>
+            {format === 'EPUB' && <span className="uploaded-pdf-page-label" aria-live="polite">{epubLocations ? `${epubLocation + 1} / ${epubLocations}` : 'EPUB'}</span>}
+            <button className="reader-icon-button" aria-label="Next page" disabled={loading || (format === 'PDF' && pdfPageNumber >= pdfPageCount) || (format === 'EPUB' && epubLocationsLoading)} onClick={() => void turnPage('next')}>→</button>
           </>}
         </div>
       </div>
-      {format === 'PDF' && <div className="pdf-reader-toolbar" role="toolbar" aria-label="PDF reading tools">
-        <button className={pageMode === 'single' ? 'active' : ''} aria-pressed={pageMode === 'single'} onClick={() => setPageMode('single')}>1 page</button>
-        <button className={pageMode === 'double' ? 'active' : ''} aria-pressed={pageMode === 'double'} onClick={() => setPageMode('double')}>2 pages</button>
+      {(format === 'PDF' || format === 'EPUB') && <div className="pdf-reader-toolbar" role="toolbar" aria-label={`${format} reading tools`}>
+        <button className={pageMode === 'single' ? 'active' : ''} aria-pressed={pageMode === 'single'} disabled={format === 'EPUB' && epubLocationsLoading} onClick={() => setPageMode('single')}>1 page</button>
+        <button className={pageMode === 'double' ? 'active' : ''} aria-pressed={pageMode === 'double'} disabled={format === 'EPUB' && epubLocationsLoading} onClick={() => setPageMode('double')}>2 pages</button>
         <button className={thumbnailsOpen ? 'active' : ''} aria-pressed={thumbnailsOpen} onClick={() => setThumbnailsOpen((open) => !open)}><Icon name="list" size={16} /> Thumbnails</button>
         <button className={isSpeaking ? 'active' : ''} aria-pressed={isSpeaking} onClick={() => void readAloud()}><Icon name="headphones" size={16} /> {isSpeaking ? 'Stop reading' : 'Read aloud'}</button>
-        <input className="pdf-page-slider" type="range" min={1} max={Math.max(1, pdfPageCount)} value={pdfPageNumber} aria-label="Go to page" disabled={!pdfReady} onChange={(event) => setPdfPageNumber(Number(event.target.value))} />
+        {format === 'PDF'
+          ? <input className="pdf-page-slider" type="range" min={1} max={Math.max(1, pdfPageCount)} value={pdfPageNumber} aria-label="Go to page" disabled={!pdfReady} onChange={(event) => setPdfPageNumber(Number(event.target.value))} />
+          : <input className="pdf-page-slider" type="range" min={0} max={Math.max(0, epubLocations - 1)} value={Math.min(epubLocation, Math.max(0, epubLocations - 1))} aria-label="Go to EPUB location" disabled={!epubLocations} onChange={(event) => goToEpubLocation(Number(event.target.value))} />}
         <span className="pdf-toolbar-spacer" />
         <button aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => changeZoom(-0.1)}><Icon name="minus" size={16} /></button>
         <span className="pdf-zoom-label">{Math.round(zoom * 100)}%</span>
@@ -1347,10 +1553,27 @@ function UploadedBookReader({ book }: { book: Book }) {
           {pdfReady && pdfDocument.current && visiblePages.map((pageNumber) => <PdfPageCanvas key={pageNumber} document={pdfDocument.current!} pageNumber={pageNumber} width={pageWidth} height={pageHeight} onError={handlePdfError} />)}
         </div>
       </div>}
-      {format === 'EPUB' && <div ref={epubContainer} className="uploaded-epub-viewer" aria-label={`Read ${book.title}`} />}
+      {format === 'EPUB' && <div className={`pdf-reader-workspace ${thumbnailsOpen ? 'with-thumbnails' : ''}`}>
+        {thumbnailsOpen && <aside className="pdf-thumbnail-panel epub-thumbnail-panel" aria-label="EPUB chapter thumbnails">
+          {epubToc.length
+            ? epubToc.map((item, index) => <button
+              key={`${item.href}-${index}`}
+              className={epubCurrentHref.split('#')[0] === item.href.split('#')[0] ? 'active' : ''}
+              aria-label={`Open ${item.label}`}
+              disabled={epubLocationsLoading}
+              style={{ marginInlineStart: `${Math.min(item.depth ?? 0, 3) * 8}px` }}
+              onClick={() => goToEpubHref(item.href)}
+            >
+              <span className="epub-thumbnail-card"><small>CHAPTER {index + 1}</small><strong>{item.label}</strong><i /><i /><i /></span>
+            </button>)
+            : <p className="epub-thumbnail-empty">This EPUB has no table of contents.</p>}
+        </aside>}
+        <div ref={epubContainer} className="uploaded-epub-viewer" aria-label={`Read ${book.title}`} />
+      </div>}
       {selectedText && <ReaderSelectionActions
         text={selectedText}
         isWord={selectedWord}
+        canSelectParagraph={canSelectParagraph}
         onMeaning={showWordMeaning}
         onSelectParagraph={selectParagraph}
         onSaveHighlight={() => saveSelectedPassage('highlight')}
@@ -1359,7 +1582,7 @@ function UploadedBookReader({ book }: { book: Book }) {
         onClear={clearSelection}
       />}
       {assistantOpen && <BookCompanion
-        context={selectedContext}
+        context={selectedContext.slice(0, 6_000)}
         initialQuestion={assistantQuestion}
         onClose={() => setAssistantOpen(false)}
       />}
@@ -1453,6 +1676,7 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
           ? <ReaderSelectionActions
             text={selection}
             isWord
+            canSelectParagraph
             onMeaning={showWordMeaning}
             onSelectParagraph={selectParagraph}
             onSaveHighlight={() => savePassage('highlight')}
