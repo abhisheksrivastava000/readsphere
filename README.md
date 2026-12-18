@@ -109,6 +109,7 @@ and web app on **http://localhost:5173**. Press Ctrl+C to stop those processes. 
 Docker services stay running so the admin app can use them concurrently.
 
 Set `ELEVENLABS_API_KEY` in `infra/.env` to enable the authenticated audiobook-generation API.
+Set `OPENROUTER_API_KEY` in `infra/.env` to enable book companion questions and contextual word meanings. The optional `OPENROUTER_MODEL` setting defaults to `openai/gpt-4o-mini`. Keep both settings server-side.
 
 The preview includes:
 

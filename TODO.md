@@ -32,8 +32,8 @@ This document compares the requested product features with the code currently in
 ### Reader and personal reading features
 
 - **Implemented (prototype):** Sample reader with adjustable text size, serif/sans/dyslexia-friendly type choices, light/sepia/dark themes, line spacing, and a local bookmark.
-- **Implemented (prototype):** Selected text can be saved locally as a highlight, quote, or notepad entry; Highlights and Saved quotes have separate views.
-- **Partial:** Text selection is available in the sample reader, with a small built-in dictionary for a few words and a demo passage-AI panel. A real long-press selection/lookup flow, full dictionary, AI answers, and citations are not implemented.
+- **Implemented (prototype):** Selected passages in the sample reader and uploaded PDF/EPUB reader can be saved locally as highlights or quotes; Highlights and Saved quotes have separate views. PDF selections can use the detected paragraph context.
+- **Partial:** Text selection is available in the sample and uploaded readers, with a small built-in dictionary for a few words and a demo passage-AI panel. A real long-press selection/lookup flow, full dictionary, AI answers, and citations are not implemented.
 - **Partial:** Reading goals can be edited and sessions manually logged, but progress is sample/local data and is not calculated from reading activity.
 - **Partial:** Shelf, read-list, highlights, quotes, notes, ratings, comments, and goals persist only in the current browser. Shelf entries are samples, not purchased or rented entitlements.
 - **Implemented (prototype):** A personal Markdown notepad/editor and Book Studio writing screens are available, with local drafts and Markdown export. They are not synced or backed up.
@@ -216,4 +216,3 @@ Each phase depends on the earlier shared foundation. A phase is complete only wh
 - The existing `specs.md`, `ebook_platform_master_prompt.md`, and `docs/ASSUMPTIONS.md` contain additional platform, admin, DRM, and deployment requirements. Reconcile them with the current product brief before treating them as committed launch scope.
 - Current UI previews are useful for validating navigation and visual direction, but local state, sample content, browser narration, and preview prices must not be presented as real accounts, payments, generated audiobooks, or published community content.
 - The documented `/auth/refresh` API capability should be verified against implementation: a refresh-token DTO/client flow is present, but no refresh controller route was found during this audit.
-// convert .md to epub then publish it to store

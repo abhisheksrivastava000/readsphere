@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Book as EpubBook, Rendition } from 'epubjs';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -150,8 +151,12 @@ function AppContent() {
   const [checkoutBook, setCheckoutBook] = useState<Book | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [accountMenuPosition, setAccountMenuPosition] = useState({ left: 0, bottom: 0 });
   const [authenticated, setAuthenticated] = useState(Boolean(window.sessionStorage.getItem('readsphere-access-token')));
   const searchInput = useRef<HTMLInputElement>(null);
+  const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const accountItems: { label: string; path: string; icon: IconName }[] = [
@@ -166,6 +171,44 @@ function AppContent() {
     { label: 'Rentals & membership', path: '/membership', icon: 'headphones' },
     { label: 'Settings & security', path: '/settings', icon: 'settings' },
   ];
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)
+        || accountMenuTriggerRef.current?.contains(target)
+        || accountMenuRef.current?.contains(target)) return;
+      setAccountMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [accountMenuOpen]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && moreMenuRef.current?.contains(target)) return;
+      setMoreOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [moreOpen]);
 
   useEffect(() => {
     window.localStorage.setItem('readsphere-shelf', shelfIds.join(','));
@@ -256,6 +299,22 @@ function AppContent() {
       notify('You are signed out, but the server could not revoke this session.');
     }
   };
+  const toggleAccountMenu = () => {
+    if (accountMenuOpen) {
+      setAccountMenuOpen(false);
+      return;
+    }
+    const trigger = accountMenuTriggerRef.current;
+    if (trigger) {
+      const bounds = trigger.getBoundingClientRect();
+      setAccountMenuPosition({
+        left: Math.max(12, Math.min(bounds.left, window.innerWidth - 230)),
+        bottom: Math.max(12, window.innerHeight - bounds.top + 8),
+      });
+    }
+    setAccountMenuOpen(true);
+    setMoreOpen(false);
+  };
   const toggleWishlist = (id: string) => {
     const saved = wishlistIds.includes(id);
     setWishlistIds((current) => saved ? current.filter((item) => item !== id) : [...current, id]);
@@ -344,11 +403,11 @@ function AppContent() {
           <div className="avatar">R</div>
           <div><strong>Reader</strong><span>Signed in</span></div>
           <div className="overflow-wrap sidebar-account-menu">
-            <button className={`icon-button profile-menu ${accountMenuOpen ? 'active' : ''}`} aria-label="More account options" aria-expanded={accountMenuOpen} onClick={() => { setAccountMenuOpen((open) => !open); setMoreOpen(false); }}>···</button>
-            {accountMenuOpen && <div className="overflow-menu profile-overflow-menu" aria-label="Account options">
+            <button ref={accountMenuTriggerRef} className={`icon-button profile-menu ${accountMenuOpen ? 'active' : ''}`} aria-label="More account options" aria-expanded={accountMenuOpen} onClick={toggleAccountMenu}>···</button>
+            {accountMenuOpen && createPortal(<div ref={accountMenuRef} className="overflow-menu profile-overflow-menu" aria-label="Account options" style={accountMenuPosition}>
               {accountItems.map((item) => <Link key={item.path} to={item.path} onClick={() => setAccountMenuOpen(false)}><Icon name={item.icon} size={16} />{item.label}</Link>)}
               <button type="button" onClick={() => void signOut()}><Icon name="user" size={16} />Sign out</button>
-            </div>}
+            </div>, document.body)}
           </div>
         </div>
       </aside>
@@ -361,7 +420,7 @@ function AppContent() {
             <kbd>⌘ K</kbd>
           </form>
           <div className="topbar-actions">
-            <div className="overflow-wrap">
+            <div className="overflow-wrap" ref={moreMenuRef}>
               <button className={`more-button ${moreOpen ? 'active' : ''}`} aria-label="More features" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setAccountMenuOpen(false); }}><Icon name="menu" size={18} /><span>More</span></button>
               {moreOpen && <div className="overflow-menu" aria-label="More features menu">
                 {accountItems.map((item) => <Link key={item.path} to={item.path} onClick={() => setMoreOpen(false)}><Icon name={item.icon} size={16} />{item.label}</Link>)}
@@ -696,6 +755,180 @@ const sampleParagraphs: Record<string, string[]> = {
   ],
 };
 
+function ReaderSelectionActions({
+  text,
+  isWord,
+  onMeaning,
+  onSelectParagraph,
+  onSaveHighlight,
+  onSaveQuote,
+  onAsk,
+  onClear,
+}: {
+  text: string;
+  isWord: boolean;
+  onMeaning: () => void;
+  onSelectParagraph: () => void;
+  onSaveHighlight: () => void;
+  onSaveQuote: () => void;
+  onAsk: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <aside className="selection-tools">
+      <div className="selection-tools-heading">
+        <span className="eyebrow">{isWord ? 'SELECTED WORD' : 'SELECTED PASSAGE'}</span>
+        <button type="button" aria-label="Clear selection" onClick={onClear}><Icon name="close" size={15} /></button>
+      </div>
+      <blockquote>{text}</blockquote>
+      <div>
+        <button type="button" onClick={onSaveHighlight}><Icon name="bookmark" size={15} /> Highlight</button>
+        <button type="button" onClick={onSaveQuote}><Icon name="quote" size={15} /> Save quote</button>
+        {isWord
+          ? <>
+            <button type="button" onClick={onMeaning}><Icon name="message" size={15} /> View meaning</button>
+            <button type="button" onClick={onSelectParagraph}>Select paragraph</button>
+          </>
+          : <>
+            <button type="button" onClick={onSelectParagraph}>Select paragraph</button>
+            <button type="button" onClick={onAsk}><Icon name="sparkle" size={15} /> Ask AI about this passage</button>
+          </>}
+      </div>
+    </aside>
+  );
+}
+
+function BookCompanion({
+  context,
+  initialQuestion = '',
+  onClose,
+}: {
+  context: string;
+  initialQuestion?: string;
+  onClose: () => void;
+}) {
+  const [question, setQuestion] = useState(initialQuestion);
+  const [answer, setAnswer] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const requestId = useRef(0);
+
+  const ask = useCallback(async (nextQuestion: string) => {
+    const request = ++requestId.current;
+    setBusy(true);
+    setError('');
+    setAnswer('');
+    try {
+      const response = await authenticatedFetch('/ai/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ context, question: nextQuestion }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as { answer: string };
+      if (request === requestId.current) setAnswer(result.answer);
+    } catch (cause) {
+      if (request === requestId.current) {
+        setError(cause instanceof Error ? cause.message : 'The book companion could not answer right now.');
+      }
+    } finally {
+      if (request === requestId.current) setBusy(false);
+    }
+  }, [context]);
+
+  useEffect(() => {
+    setQuestion(initialQuestion);
+    setAnswer('');
+    setError('');
+    if (initialQuestion.trim()) void ask(initialQuestion);
+  }, [ask, initialQuestion]);
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const prompt = question.trim();
+    if (prompt && !busy) void ask(prompt);
+  };
+
+  return (
+    <aside className="reader-ai-card" aria-live="polite">
+      <div>
+        <span className="eyebrow"><Icon name="sparkle" size={13} /> {initialQuestion.toLowerCase().includes(' mean ') ? 'WORD MEANING · AI' : 'BOOK COMPANION'}</span>
+        <button type="button" aria-label="Close AI companion" onClick={onClose}><Icon name="close" size={16} /></button>
+      </div>
+      <p>{context.length > 220 ? `${context.slice(0, 220)}…` : context}</p>
+      <div className="prompt-chips">
+        {['Explain simply', 'Summarise this', 'What does this mean here?'].map((prompt) => (
+          <button type="button" key={prompt} onClick={() => setQuestion(prompt)}>{prompt}</button>
+        ))}
+      </div>
+      <form onSubmit={submit}>
+        <input
+          value={question}
+          maxLength={1_000}
+          onChange={(event) => setQuestion(event.target.value)}
+          placeholder="Ask a question about this passage..."
+          aria-label="Ask the book companion"
+        />
+        <button className="button button-dark" type="submit" disabled={busy || !question.trim()}>
+          {busy ? 'Thinking…' : 'Ask'}
+        </button>
+      </form>
+      {busy && <p className="reader-ai-status" role="status">Thinking about this passage…</p>}
+      {answer && <p className="reader-ai-answer">{answer}</p>}
+      {error && <p className="reader-ai-error" role="alert">{error}</p>}
+      <small>The selected passage is sent to the AI service with your question.</small>
+    </aside>
+  );
+}
+
+function getReaderSelection(selection: Selection | null, fallbackContext = '') {
+  const text = selection?.toString().trim() ?? '';
+  if (!text) return null;
+  const anchor = selection?.anchorNode;
+  const anchorElement = anchor?.nodeType === Node.ELEMENT_NODE
+    ? anchor as Element
+    : anchor?.parentElement;
+  const paragraph = anchorElement?.closest('p')?.textContent?.trim();
+  return {
+    text,
+    context: (paragraph || fallbackContext || text).slice(0, 6_000),
+    isWord: text.split(/\s+/).length === 1 && /^[\p{L}\p{N}'’-]+$/u.test(text),
+  };
+}
+
+function getPdfParagraph(textLayer: Element, anchorElement: Element | null) {
+  const spans = Array.from(textLayer.querySelectorAll('span'))
+    .map((span) => ({ span, rect: span.getBoundingClientRect(), text: span.textContent?.trim() ?? '' }))
+    .filter((item) => item.text && item.rect.height > 0)
+    .sort((left, right) => left.rect.top - right.rect.top || left.rect.left - right.rect.left);
+  const anchorSpan = anchorElement?.closest('span');
+  if (!anchorSpan || !spans.length) return '';
+
+  const lineGroups: { top: number; height: number; items: typeof spans }[] = [];
+  for (const item of spans) {
+    let line = lineGroups.find((candidate) => Math.abs(candidate.top - item.rect.top) <= 3);
+    if (!line) {
+      line = { top: item.rect.top, height: item.rect.height, items: [] };
+      lineGroups.push(line);
+    }
+    line.items.push(item);
+    line.height = Math.max(line.height, item.rect.height);
+  }
+
+  const lineHeights = lineGroups.map((line) => line.height).sort((a, b) => a - b);
+  const typicalLineHeight = lineHeights[Math.floor(lineHeights.length / 2)] ?? 12;
+  const paragraphs: typeof lineGroups[] = [];
+  for (const line of lineGroups) {
+    const paragraph = paragraphs[paragraphs.length - 1];
+    const previousLine = paragraph?.[paragraph.length - 1];
+    if (!previousLine || line.top - previousLine.top > typicalLineHeight * 1.6) paragraphs.push([line]);
+    else paragraph.push(line);
+  }
+  const selectedLineIndex = lineGroups.findIndex((line) => line.items.some((item) => item.span === anchorSpan));
+  const paragraph = paragraphs.find((group) => group.some((line) => lineGroups.indexOf(line) === selectedLineIndex));
+  return paragraph?.map((line) => line.items.map((item) => item.text).join(' ')).join(' ').trim() ?? '';
+}
+
 function PdfPageCanvas({
   document,
   pageNumber,
@@ -712,6 +945,7 @@ function PdfPageCanvas({
   onError?: (message: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -720,7 +954,9 @@ function PdfPageCanvas({
       try {
         const page = await document.getPage(pageNumber);
         if (!active) return;
+        const pdfjs = thumbnail ? null : await import('pdfjs-dist');
         const canvas = canvasRef.current;
+        const textLayerContainer = textLayerRef.current;
         const context = canvas?.getContext('2d');
         if (!canvas || !context) throw new Error('The PDF page could not be rendered.');
         const pageViewport = page.getViewport({ scale: 1 });
@@ -739,8 +975,29 @@ function PdfPageCanvas({
             offsetX * outputScale, offsetY * outputScale,
           ],
         });
-        cancelRender = () => renderTask.cancel();
-        await renderTask.promise;
+        const textLayer = pdfjs && textLayerContainer
+          ? new pdfjs.TextLayer({
+            textContentSource: await page.getTextContent(),
+            container: textLayerContainer,
+            viewport,
+          })
+          : null;
+        if (textLayerContainer) {
+          textLayerContainer.replaceChildren();
+          if (textLayer) {
+            Object.assign(textLayerContainer.style, {
+              left: `${offsetX}px`,
+              top: `${offsetY}px`,
+              width: `${viewport.width}px`,
+              height: `${viewport.height}px`,
+            });
+          }
+        }
+        cancelRender = () => {
+          renderTask.cancel();
+          textLayer?.cancel();
+        };
+        await Promise.all([renderTask.promise, ...(textLayer ? [textLayer.render()] : [])]);
       } catch (cause) {
         if (active) onError?.(cause instanceof Error ? cause.message : 'This PDF page could not be rendered.');
       }
@@ -754,12 +1011,15 @@ function PdfPageCanvas({
   }, [document, height, onError, pageNumber, thumbnail, width]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      className={thumbnail ? 'pdf-thumbnail-canvas' : 'pdf-page-canvas'}
-      style={{ width, height }}
-      aria-label={`Page ${pageNumber}`}
-    />
+    <div className="pdf-page-view" style={{ width, height }}>
+      <canvas
+        ref={canvasRef}
+        className={thumbnail ? 'pdf-thumbnail-canvas' : 'pdf-page-canvas'}
+        style={{ width, height }}
+        aria-label={`Page ${pageNumber}`}
+      />
+      {!thumbnail && <div ref={textLayerRef} className="pdf-text-layer" aria-hidden="true" />}
+    </div>
   );
 }
 
@@ -773,6 +1033,12 @@ function UploadedBookReader({ book }: { book: Book }) {
   const pdfDocument = useRef<PDFDocumentProxy | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [selectedText, setSelectedText] = useState('');
+  const [selectedContext, setSelectedContext] = useState('');
+  const [selectedWord, setSelectedWord] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantQuestion, setAssistantQuestion] = useState('');
+  const [selectionMessage, setSelectionMessage] = useState('');
   const [pdfReady, setPdfReady] = useState(false);
   const [pdfPageNumber, setPdfPageNumber] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(0);
@@ -794,6 +1060,65 @@ function UploadedBookReader({ book }: { book: Book }) {
     (_, index) => thumbnailStart + index,
   );
   const handlePdfError = useCallback((message: string) => setError(message), []);
+  const captureSelection = useCallback((selection: Selection | null, fallbackContext = '') => {
+    const details = getReaderSelection(selection, fallbackContext);
+    if (!details) return;
+    setSelectedText(details.text);
+    setSelectedContext(details.context);
+    setSelectedWord(details.isWord);
+    setSelectionMessage('');
+    setAssistantOpen(false);
+    setAssistantQuestion('');
+  }, []);
+  const capturePdfSelection = useCallback(() => {
+    window.setTimeout(() => {
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode;
+      const anchorElement = anchor?.nodeType === Node.ELEMENT_NODE
+        ? anchor as Element
+        : anchor?.parentElement;
+      const textLayer = anchorElement?.closest('.pdf-text-layer');
+      captureSelection(selection, textLayer ? getPdfParagraph(textLayer, anchorElement ?? null) : '');
+    }, 0);
+  }, [captureSelection]);
+  const clearSelection = () => {
+    setSelectedText('');
+    setSelectedContext('');
+    setSelectedWord(false);
+    setSelectionMessage('');
+    setAssistantOpen(false);
+    setAssistantQuestion('');
+  };
+  const showWordMeaning = () => {
+    setAssistantQuestion(`What does “${selectedText}” mean in this passage?`);
+    setAssistantOpen(true);
+  };
+  const selectParagraph = () => {
+    setSelectedText(selectedContext);
+    setSelectedWord(false);
+    setAssistantOpen(false);
+    setAssistantQuestion('');
+  };
+  const saveSelectedPassage = (kind: 'highlight' | 'quote') => {
+    const key = kind === 'highlight' ? 'readsphere-highlights' : 'readsphere-quotes';
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]') as unknown;
+      if (!Array.isArray(saved)) throw new Error('Saved passages could not be read.');
+      const entry = {
+        text: selectedText,
+        bookId: book.id,
+        bookTitle: book.title,
+        author: book.author,
+        chapter: format === 'PDF' ? `Page ${pdfPageNumber}` : 'Current reading position',
+        color: 'sage',
+        createdAt: new Date().toISOString(),
+      };
+      window.localStorage.setItem(key, JSON.stringify([entry, ...saved]));
+      setSelectionMessage(kind === 'highlight' ? 'Passage added to Highlights.' : 'Quote saved.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The selected passage could not be saved.');
+    }
+  };
   const pageWidth = useMemo(() => {
     const stageWidth = Math.max(280, (pdfStage.current?.clientWidth ?? 700) - 24);
     const availableHeight = Math.max(320, window.innerHeight - 210);
@@ -861,6 +1186,9 @@ function UploadedBookReader({ book }: { book: Book }) {
           spread: 'none',
         });
         rendition.current = bookRendition;
+        bookRendition.on('selected', (_range: string, contents: { window: Window }) => {
+          captureSelection(contents.window.getSelection());
+        });
         await bookRendition.display();
         if (active) setLoading(false);
       } catch (cause) {
@@ -884,7 +1212,7 @@ function UploadedBookReader({ book }: { book: Book }) {
       epubBook.current = null;
       pdfDocument.current = null;
     };
-  }, [book.id, format]);
+  }, [book.id, captureSelection, format]);
 
   useEffect(() => {
     const handleResize = () => setPdfLayoutVersion((version) => version + 1);
@@ -1007,6 +1335,7 @@ function UploadedBookReader({ book }: { book: Book }) {
       </section>
       {loading && <p className="uploaded-reader-status" role="status">Opening your book…</p>}
       {error && <div className="uploaded-reader-error" role="alert">{error}</div>}
+      {selectionMessage && <p className="reader-selection-status" role="status">{selectionMessage}</p>}
       {format === 'PDF' && <div className={`pdf-reader-workspace ${thumbnailsOpen ? 'with-thumbnails' : ''}`}>
         {thumbnailsOpen && <aside className="pdf-thumbnail-panel" aria-label="Page thumbnails">
           {thumbnailPages.map((pageNumber) => <button key={pageNumber} className={pageNumber === pdfPageNumber ? 'active' : ''} aria-label={`Go to page ${pageNumber}`} aria-current={pageNumber === pdfPageNumber ? 'page' : undefined} onClick={() => setPdfPageNumber(pageNumber)}>
@@ -1014,11 +1343,26 @@ function UploadedBookReader({ book }: { book: Book }) {
             <span>{pageNumber}</span>
           </button>)}
         </aside>}
-        <div className={`uploaded-pdf-page ${pageMode === 'double' ? 'double-page' : ''}`} ref={pdfStage}>
+        <div className={`uploaded-pdf-page ${pageMode === 'double' ? 'double-page' : ''}`} ref={pdfStage} onMouseUp={capturePdfSelection} onTouchEnd={capturePdfSelection}>
           {pdfReady && pdfDocument.current && visiblePages.map((pageNumber) => <PdfPageCanvas key={pageNumber} document={pdfDocument.current!} pageNumber={pageNumber} width={pageWidth} height={pageHeight} onError={handlePdfError} />)}
         </div>
       </div>}
       {format === 'EPUB' && <div ref={epubContainer} className="uploaded-epub-viewer" aria-label={`Read ${book.title}`} />}
+      {selectedText && <ReaderSelectionActions
+        text={selectedText}
+        isWord={selectedWord}
+        onMeaning={showWordMeaning}
+        onSelectParagraph={selectParagraph}
+        onSaveHighlight={() => saveSelectedPassage('highlight')}
+        onSaveQuote={() => saveSelectedPassage('quote')}
+        onAsk={() => { setAssistantQuestion(''); setAssistantOpen(true); }}
+        onClear={clearSelection}
+      />}
+      {assistantOpen && <BookCompanion
+        context={selectedContext}
+        initialQuestion={assistantQuestion}
+        onClose={() => setAssistantOpen(false)}
+      />}
     </div>
   );
 }
@@ -1029,9 +1373,10 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
   const [fontSize, setFontSize] = useState(19);
   const [bookmarked, setBookmarked] = useState(false);
   const [selection, setSelection] = useState('');
+  const [selectionContext, setSelectionContext] = useState('');
   const [dictionary, setDictionary] = useState('');
   const [askOpen, setAskOpen] = useState(false);
-  const [question, setQuestion] = useState('');
+  const [assistantQuestion, setAssistantQuestion] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'sepia' | 'dark'>('light');
   const [font, setFont] = useState<'serif' | 'sans' | 'dyslexia'>('serif');
@@ -1043,10 +1388,13 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
   if (book.uploaded) return <UploadedBookReader book={book} />;
   const captureSelection = () => {
     window.setTimeout(() => {
-      const text = window.getSelection()?.toString().trim() ?? '';
-      if (!text) return;
-      setSelection(text);
-      setDictionary(text.split(/\s+/).length === 1 ? text.replace(/[.,!?;:]/g, '') : '');
+      const details = getReaderSelection(window.getSelection());
+      if (!details) return;
+      setSelection(details.text);
+      setSelectionContext(details.context);
+      setDictionary(details.isWord ? details.text.replace(/[.,!?;:]/g, '') : '');
+      setAskOpen(false);
+      setAssistantQuestion('');
     }, 0);
   };
   const savePassage = (kind: 'highlight' | 'quote' | 'note') => {
@@ -1057,10 +1405,28 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
     window.localStorage.setItem(key, JSON.stringify(next));
     onSave(kind === 'highlight' ? 'Passage added to Highlights' : kind === 'quote' ? 'Quote saved' : 'Passage saved to your Notepad');
     setSelection('');
+    setSelectionContext('');
+    setDictionary('');
     window.getSelection()?.removeAllRanges();
   };
-  const definitions: Record<string, string> = { quiet: 'Making little or no noise; calm or still.', island: 'A piece of land surrounded by water.', promise: 'A declaration that something will or will not be done.' };
-  const definition = dictionary ? definitions[dictionary.toLowerCase()] : '';
+  const clearSelection = () => {
+    setSelection('');
+    setSelectionContext('');
+    setDictionary('');
+    setAskOpen(false);
+    setAssistantQuestion('');
+    window.getSelection()?.removeAllRanges();
+  };
+  const selectParagraph = () => {
+    setSelection(selectionContext);
+    setDictionary('');
+    setAskOpen(false);
+    setAssistantQuestion('');
+  };
+  const showWordMeaning = () => {
+    setAssistantQuestion(`What does “${dictionary}” mean in this passage?`);
+    setAskOpen(true);
+  };
   return (
     <div className={`reader-page reader-theme-${theme}`}>
       <div className="reader-toolbar">
@@ -1083,9 +1449,32 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
           {sampleParagraphs[book.id]?.map((paragraph, index) => <p key={index} className={index === 2 && book.id === 'small-hours' ? 'dialogue' : ''}>{paragraph}</p>)}
           {book.uploaded && <p>This title has no free reading preview. Return to the book page to see edition and price details.</p>}
         </div>
-        {selection && <div className="selection-tools"><span className="eyebrow">SELECTED PASSAGE</span><blockquote>{selection}</blockquote><div><button onClick={() => savePassage('highlight')}><Icon name="bookmark" size={15} /> Highlight</button><button onClick={() => savePassage('note')}><Icon name="pen" size={15} /> Note</button><button onClick={() => savePassage('quote')}><Icon name="quote" size={15} /> Save quote</button><button onClick={() => { setAskOpen(true); setDictionary(''); }}><Icon name="sparkle" size={15} /> Ask AI</button></div></div>}
-        {dictionary && <aside className="dictionary-card"><span className="eyebrow">DICTIONARY · PREVIEW</span><strong>{dictionary}</strong><p>{definition || 'This demo dictionary has no definition for this word yet.'}</p><button onClick={() => { setAskOpen(true); setQuestion(`What does “${dictionary}” mean in this passage?`); }}>Ask about it in context</button></aside>}
-        {askOpen && <aside className="reader-ai-card"><div><span className="eyebrow"><Icon name="sparkle" size={13} /> BOOK COMPANION · DEMO</span><button aria-label="Close AI preview" onClick={() => setAskOpen(false)}><Icon name="close" size={16} /></button></div><p>{selection ? `You selected: “${selection.slice(0, 180)}${selection.length > 180 ? '…' : ''}”` : 'Ask a question about the passage.'}</p><div className="prompt-chips">{['Explain simply', 'Summarise this', 'What does this mean here?'].map((prompt) => <button key={prompt} onClick={() => setQuestion(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onSave('AI companion is not connected. Your question was not sent.'); setQuestion(''); }}><input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about this passage..." /><button className="button button-dark" type="submit">Ask</button></form><small>In the full app, answers will use book context, include citations, and respect your reading position.</small></aside>}
+        {selection && dictionary
+          ? <ReaderSelectionActions
+            text={selection}
+            isWord
+            onMeaning={showWordMeaning}
+            onSelectParagraph={selectParagraph}
+            onSaveHighlight={() => savePassage('highlight')}
+            onSaveQuote={() => savePassage('quote')}
+            onAsk={() => { setAssistantQuestion(''); setAskOpen(true); }}
+            onClear={clearSelection}
+          />
+          : selection && <div className="selection-tools">
+            <div className="selection-tools-heading"><span className="eyebrow">SELECTED PASSAGE</span><button aria-label="Clear selection" onClick={clearSelection}><Icon name="close" size={15} /></button></div>
+            <blockquote>{selection}</blockquote>
+            <div>
+              <button onClick={() => savePassage('highlight')}><Icon name="bookmark" size={15} /> Highlight</button>
+              <button onClick={() => savePassage('note')}><Icon name="pen" size={15} /> Note</button>
+              <button onClick={() => savePassage('quote')}><Icon name="quote" size={15} /> Save quote</button>
+              <button onClick={() => { setAssistantQuestion(''); setAskOpen(true); }}><Icon name="sparkle" size={15} /> Ask AI</button>
+            </div>
+          </div>}
+        {askOpen && <BookCompanion
+          context={selectionContext}
+          initialQuestion={assistantQuestion}
+          onClose={() => setAskOpen(false)}
+        />}
         <div className="sample-end"><span className="sample-end-icon"><Icon name="sparkle" size={18} /></span><span>End of this free sample</span><Link to={`/book/${book.id}`}>Explore the book <span>↗</span></Link></div>
         <div className="reader-progress"><span style={{ width: '18%' }} /></div>
         <div className="reader-page-count"><span>Sample · 18%</span><span>1 / 6</span></div>
