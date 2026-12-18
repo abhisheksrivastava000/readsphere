@@ -916,24 +916,27 @@ function isEpubCfi(value: unknown): value is string {
   return typeof value === 'string' && /^epubcfi\(.+\)$/.test(value);
 }
 
-function getPdfParagraph(textLayer: Element, anchorElement: Element | null) {
-  const spans = Array.from(textLayer.querySelectorAll('span'))
-    .map((span) => ({ span, rect: span.getBoundingClientRect(), text: span.textContent ?? '' }))
-    .filter((item) => item.text.trim() && item.rect.height > 0)
-    .sort((left, right) => left.rect.top - right.rect.top || left.rect.left - right.rect.left);
-  const anchorSpan = anchorElement?.closest('span');
-  if (!anchorSpan || !spans.length) return null;
+type PdfTextSpan = { span: HTMLSpanElement; rect: DOMRect; text: string };
+type PdfLine = { top: number; bottom: number; left: number; right: number; items: PdfTextSpan[] };
 
+function getPdfTextSpans(layer: Element): PdfTextSpan[] {
+  return Array.from(layer.querySelectorAll('span[role="presentation"]'))
+    .filter((span): span is HTMLSpanElement => span instanceof HTMLSpanElement)
+    .map((span) => ({ span, rect: span.getBoundingClientRect(), text: span.textContent ?? '' }))
+    .filter((item) => item.text.trim() && item.rect.height > 0);
+}
+
+function groupPdfLines(spans: PdfTextSpan[]): { lines: PdfLine[]; textHeight: number } {
   const heights = spans.map((item) => item.rect.height).sort((a, b) => a - b);
   const textHeight = heights[Math.floor(heights.length / 2)] ?? 12;
   const lineTolerance = Math.max(2, textHeight * 0.35);
-  const lineGroups: { top: number; bottom: number; left: number; right: number; items: typeof spans }[] = [];
+  const lines: PdfLine[] = [];
   for (const item of spans) {
     const centerY = item.rect.top + item.rect.height / 2;
-    let line = lineGroups.find((candidate) => Math.abs((candidate.top + candidate.bottom) / 2 - centerY) <= lineTolerance);
+    let line = lines.find((candidate) => Math.abs((candidate.top + candidate.bottom) / 2 - centerY) <= lineTolerance);
     if (!line) {
       line = { top: item.rect.top, bottom: item.rect.bottom, left: item.rect.left, right: item.rect.right, items: [] };
-      lineGroups.push(line);
+      lines.push(line);
     }
     line.items.push(item);
     line.top = Math.min(line.top, item.rect.top);
@@ -941,8 +944,60 @@ function getPdfParagraph(textLayer: Element, anchorElement: Element | null) {
     line.left = Math.min(line.left, item.rect.left);
     line.right = Math.max(line.right, item.rect.right);
   }
+  lines.sort((left, right) => left.top - right.top || left.left - right.left);
+  return { lines, textHeight };
+}
 
-  lineGroups.sort((left, right) => left.top - right.top || left.left - right.left);
+function getPdfSelectionText(range: Range, textLayers: Element[]) {
+  const selectedLines: string[] = [];
+  for (const layer of textLayers) {
+    if (!range.intersectsNode(layer)) continue;
+    const items = getPdfTextSpans(layer)
+      .filter((item) => range.intersectsNode(item.span))
+      .map((item) => {
+        const spanRange = document.createRange();
+        spanRange.selectNodeContents(item.span);
+        if (range.compareBoundaryPoints(Range.START_TO_START, spanRange) > 0) {
+          spanRange.setStart(range.startContainer, range.startOffset);
+        }
+        if (range.compareBoundaryPoints(Range.END_TO_END, spanRange) < 0) {
+          spanRange.setEnd(range.endContainer, range.endOffset);
+        }
+        return { ...item, text: spanRange.toString() };
+      })
+      .filter((item) => item.text.trim());
+    if (!items.length) continue;
+
+    const averageCharacterWidth = items.reduce(
+      (total, item) => total + item.rect.width / Math.max(1, (item.span.textContent ?? '').trim().length),
+      0,
+    ) / items.length;
+    for (const line of groupPdfLines(items).lines) {
+      const words = [...line.items].sort((left, right) => left.rect.left - right.rect.left);
+      const text = words.reduce((value, item, index) => {
+        if (index === 0 || !value) return item.text;
+        const previous = words[index - 1];
+        const gap = item.rect.left - previous.rect.right;
+        const needsSpace = gap > Math.max(1, averageCharacterWidth * 0.2) && !/\s$/.test(value) && !/^\s/.test(item.text);
+        return `${value}${needsSpace ? ' ' : ''}${item.text}`;
+      }, '').trim();
+      if (text) selectedLines.push(text);
+    }
+  }
+
+  return selectedLines.reduce((value, line, index) => {
+    if (!value) return line;
+    const wrappedHyphen = /-\s*$/.test(selectedLines[index - 1] ?? '') && /^\p{Ll}/u.test(line);
+    return `${wrappedHyphen ? value.replace(/-\s*$/, '') : value} ${line}`;
+  }, '').replace(/\s+/g, ' ').trim();
+}
+
+function getPdfParagraph(textLayer: Element, anchorElement: Element | null) {
+  const spans = getPdfTextSpans(textLayer);
+  const anchorSpan = anchorElement?.closest('span');
+  if (!anchorSpan || !spans.length) return null;
+
+  const { lines: lineGroups, textHeight } = groupPdfLines(spans);
   const lineSpacings = lineGroups.slice(1)
     .map((line, index) => line.top - lineGroups[index].top)
     .filter((spacing) => spacing > textHeight * 0.6 && spacing < textHeight * 2)
@@ -1138,14 +1193,16 @@ function UploadedBookReader({ book }: { book: Book }) {
     selection: Selection | null,
     fallbackContext = '',
     pdfParagraph: PdfParagraphSelection | null = null,
+    overrideText = '',
   ) => {
     const details = getReaderSelection(selection, fallbackContext);
-    if (!details) return;
-    setSelectedText(details.text);
-    setSelectedContext(details.context);
-    setCanSelectParagraph(details.hasParagraphContext);
+    const text = overrideText || details?.text || '';
+    if (!text) return;
+    setSelectedText(text);
+    setSelectedContext(fallbackContext || details?.context || text);
+    setCanSelectParagraph(Boolean(fallbackContext) || Boolean(details?.hasParagraphContext));
     setSelectedPdfParagraph(pdfParagraph);
-    setSelectedWord(details.isWord);
+    setSelectedWord(text.split(/\s+/).length === 1 && /^[\p{L}\p{N}'’-]+$/u.test(text));
     setSelectionMessage('');
     setAssistantOpen(false);
     setAssistantQuestion('');
@@ -1153,13 +1210,18 @@ function UploadedBookReader({ book }: { book: Book }) {
   const capturePdfSelection = useCallback(() => {
     window.setTimeout(() => {
       const selection = window.getSelection();
-      const anchor = selection?.anchorNode;
-      const anchorElement = anchor?.nodeType === Node.ELEMENT_NODE
-        ? anchor as Element
-        : anchor?.parentElement;
-      const textLayer = anchorElement?.closest('.pdf-text-layer');
-      const paragraph = textLayer ? getPdfParagraph(textLayer, anchorElement ?? null) : null;
-      captureSelection(selection, paragraph?.text ?? '', paragraph);
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+      const range = selection.getRangeAt(0);
+      const start = range.startContainer;
+      const startElement = start.nodeType === Node.ELEMENT_NODE
+        ? start as Element
+        : start.parentElement;
+      const textLayer = startElement?.closest('.pdf-text-layer');
+      if (!textLayer) return;
+      const paragraph = getPdfParagraph(textLayer, startElement);
+      const layers = Array.from(pdfStage.current?.querySelectorAll('.pdf-text-layer') ?? []);
+      const pdfText = getPdfSelectionText(range, layers.length ? layers : [textLayer]);
+      captureSelection(selection, paragraph?.text ?? '', paragraph, pdfText);
     }, 0);
   }, [captureSelection]);
   const clearSelection = () => {
