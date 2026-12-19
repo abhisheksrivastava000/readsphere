@@ -1,0 +1,261 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { PassageKind } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  CreateBookCommentDto,
+  CreateBookRequestDto,
+  CreatePassageDto,
+  LogSessionDto,
+  SaveNoteDto,
+  SaveProgressDto,
+  UpdateGoalDto,
+  UpdateProfileDto,
+  UpsertRatingDto,
+} from './dto/library.dto';
+
+const DEFAULT_GOAL = { target: 12, unit: 'books', period: 'year' };
+const MEDIA_PATTERN = /<(img|video|audio|iframe)\b|!\[[^\]]*\]\([^)]*\)|data:image\//i;
+
+@Injectable()
+export class LibraryService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async getProfile(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        profile: { select: { name: true, bio: true, avatarUrl: true } },
+      },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
+  }
+
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
+    const data = {
+      ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+      ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
+      ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl.trim() || null } : {}),
+    };
+    await this.prisma.userProfile.upsert({
+      where: { userId },
+      create: { userId, ...data },
+      update: data,
+    });
+    return this.getProfile(userId);
+  }
+
+  async listPassages(userId: string, kind?: string) {
+    const where: { userId: string; kind?: PassageKind } = { userId };
+    if (kind) {
+      if (kind !== 'HIGHLIGHT' && kind !== 'QUOTE') throw new BadRequestException('Unknown passage kind');
+      where.kind = kind;
+    }
+    return this.prisma.passage.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 });
+  }
+
+  async createPassage(userId: string, dto: CreatePassageDto) {
+    return this.prisma.passage.create({
+      data: {
+        userId,
+        kind: dto.kind,
+        bookId: dto.bookId,
+        bookTitle: dto.bookTitle,
+        author: dto.author ?? '',
+        chapter: dto.chapter ?? '',
+        color: dto.color ?? 'sage',
+        text: dto.text,
+      },
+    });
+  }
+
+  async deletePassage(userId: string, id: string) {
+    const result = await this.prisma.passage.deleteMany({ where: { id, userId } });
+    if (!result.count) throw new NotFoundException('Passage not found');
+    return { success: true };
+  }
+
+  async listNotes(userId: string) {
+    return this.prisma.note.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' }, take: 200 });
+  }
+
+  async saveNote(userId: string, dto: SaveNoteDto) {
+    const data = {
+      title: dto.title.trim(),
+      subtitle: dto.subtitle ?? '',
+      body: dto.body ?? '',
+      authors: dto.authors ?? [],
+      bookId: dto.bookId ?? null,
+      bookTitle: dto.bookTitle ?? null,
+    };
+    if (dto.id) {
+      const existing = await this.prisma.note.findFirst({ where: { id: dto.id, userId } });
+      if (!existing) throw new NotFoundException('Note not found');
+      return this.prisma.note.update({ where: { id: existing.id }, data });
+    }
+    return this.prisma.note.create({ data: { userId, ...data } });
+  }
+
+  async deleteNote(userId: string, id: string) {
+    const result = await this.prisma.note.deleteMany({ where: { id, userId } });
+    if (!result.count) throw new NotFoundException('Note not found');
+    return { success: true };
+  }
+
+  async getGoal(userId: string) {
+    const goal = await this.prisma.readingGoal.findUnique({ where: { userId } });
+    const current = goal
+      ? { target: goal.target, unit: goal.unit, period: goal.period }
+      : DEFAULT_GOAL;
+    const start = this.periodStart(current.period);
+    const total = await this.prisma.readingSession.aggregate({
+      where: { userId, unit: current.unit, createdAt: { gte: start } },
+      _sum: { amount: true },
+    });
+    return { ...current, completed: total._sum.amount ?? 0 };
+  }
+
+  async setGoal(userId: string, dto: UpdateGoalDto) {
+    await this.prisma.readingGoal.upsert({
+      where: { userId },
+      create: { userId, ...dto },
+      update: dto,
+    });
+    return this.getGoal(userId);
+  }
+
+  async logSession(userId: string, dto: LogSessionDto) {
+    const goal = await this.prisma.readingGoal.findUnique({ where: { userId } });
+    const unit = dto.unit ?? goal?.unit ?? DEFAULT_GOAL.unit;
+    await this.prisma.readingSession.create({
+      data: { userId, amount: dto.amount ?? 1, unit },
+    });
+    return this.getGoal(userId);
+  }
+
+  async listRequests(userId: string) {
+    return this.prisma.bookRequest.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 100 });
+  }
+
+  async createRequest(userId: string, dto: CreateBookRequestDto) {
+    return this.prisma.bookRequest.create({
+      data: { userId, title: dto.title.trim(), author: dto.author?.trim() ?? '' },
+    });
+  }
+
+  async listProgress(userId: string) {
+    return this.prisma.readingProgress.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' } });
+  }
+
+  async getProgress(userId: string, bookId: string) {
+    return this.prisma.readingProgress.findUnique({
+      where: { userId_bookId: { userId, bookId } },
+    });
+  }
+
+  async saveProgress(userId: string, bookId: string, dto: SaveProgressDto) {
+    return this.prisma.readingProgress.upsert({
+      where: { userId_bookId: { userId, bookId } },
+      create: { userId, bookId, position: dto.position, percent: dto.percent },
+      update: { position: dto.position, percent: dto.percent },
+    });
+  }
+
+  async getRatings(userId: string, bookId: string) {
+    const [summary, mine] = await Promise.all([
+      this.prisma.bookRating.aggregate({
+        where: { bookId },
+        _avg: { rating: true },
+        _count: { rating: true },
+      }),
+      this.prisma.bookRating.findUnique({
+        where: { userId_bookId: { userId, bookId } },
+      }),
+    ]);
+    return {
+      average: summary._avg.rating ?? 0,
+      count: summary._count.rating,
+      mine: mine?.rating ?? null,
+    };
+  }
+
+  async upsertRating(userId: string, bookId: string, dto: UpsertRatingDto) {
+    await this.prisma.bookRating.upsert({
+      where: { userId_bookId: { userId, bookId } },
+      create: { userId, bookId, rating: dto.rating },
+      update: { rating: dto.rating },
+    });
+    return this.getRatings(userId, bookId);
+  }
+
+  async listBookComments(userId: string, bookId: string) {
+    const comments = await this.prisma.bookComment.findMany({
+      where: { bookId },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: { user: { select: { id: true, email: true, profile: { select: { name: true } } } } },
+    });
+    return comments.map((comment) => this.toCommentView(comment, userId));
+  }
+
+  async createBookComment(userId: string, bookId: string, dto: CreateBookCommentDto) {
+    const body = dto.body.trim();
+    if (!body) throw new BadRequestException('Comment text is required');
+    if (MEDIA_PATTERN.test(body)) {
+      throw new BadRequestException('Comments are text only. Images, GIFs and media are not allowed.');
+    }
+    const comment = await this.prisma.bookComment.create({
+      data: { userId, bookId, body },
+      include: { user: { select: { id: true, email: true, profile: { select: { name: true } } } } },
+    });
+    return this.toCommentView(comment, userId);
+  }
+
+  async deleteBookComment(userId: string, role: string, bookId: string, commentId: string) {
+    const comment = await this.prisma.bookComment.findUnique({ where: { id: commentId } });
+    if (!comment || comment.bookId !== bookId) throw new NotFoundException('Comment not found');
+    const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
+    if (comment.userId !== userId && !isAdmin) {
+      throw new ForbiddenException('You can only delete your own comments');
+    }
+    await this.prisma.bookComment.delete({ where: { id: comment.id } });
+    return { success: true };
+  }
+
+  private toCommentView(
+    comment: {
+      id: string;
+      userId: string;
+      body: string;
+      createdAt: Date;
+      user: { id: string; email: string; profile: { name: string | null } | null };
+    },
+    viewerId: string,
+  ) {
+    return {
+      id: comment.id,
+      body: comment.body,
+      createdAt: comment.createdAt,
+      author: {
+        id: comment.user.id,
+        name: comment.user.profile?.name?.trim() || comment.user.email.split('@')[0],
+      },
+      mine: comment.userId === viewerId,
+    };
+  }
+
+  private periodStart(period: string) {
+    const now = new Date();
+    if (period === 'day') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    if (period === 'month') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  }
+}

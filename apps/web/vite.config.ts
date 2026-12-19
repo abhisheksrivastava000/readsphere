@@ -40,6 +40,25 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/ai': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/audiobooks': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/space': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+        // Only forward API calls. Browser page loads for the /space route must get the web app.
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
+        },
+      },
     },
   },
 });

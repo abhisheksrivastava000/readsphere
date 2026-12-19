@@ -3,26 +3,41 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { books } from '../data/books';
 import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
+import { apiJson } from '../utils/apiClient';
 
 type ArticleMedia = { kind: 'image' | 'audio' | 'video'; name: string; url: string };
-type Article = { id?: string; title: string; subtitle?: string; author: string; authors?: string[]; category: string; body: string; media?: ArticleMedia[] };
-type ArticleComment = { author: string; authorId?: string; body: string; createdAt: string };
-type PassageEntry = { text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
-const starterArticles: Article[] = [
-  { title: 'The art of beginning again', author: 'Mina Lee', category: 'On living', body: 'There is a kind of courage in returning to the page. Not because the page remembers what you meant to do, but because it offers you the space to begin again.' },
-  { title: 'A small guide to paying attention', author: 'Ari Flores', category: 'Creative practice', body: 'Attention is a form of generosity. We give it to the things we hope to understand, and sometimes the things we notice change the shape of the day.' },
-  { title: 'What the garden taught me about waiting', author: 'Nina Okafor', category: 'Notes from home', body: 'Nothing in the garden arrives on our schedule. The best we can do is tend the soil, make room for light, and learn what patience looks like in green.' },
-];
+type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
+type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; createdAt: string; updatedAt: string; author: { id: string; name: string }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
+type ApiComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
+type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; author: string; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; media?: ArticleMedia[] };
+type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
+type ApiActivity = {
+  posts: ApiArticle[];
+  liked: ApiArticle[];
+  comments: { id: string; kind: 'ARTICLE' | 'BOOK'; body: string; createdAt: string; article?: { id: string; title: string }; bookId?: string }[];
+  followers: number;
+  following: number;
+};
 
-function articleId(article: Article) {
-  return article.id ?? `${article.author.toLowerCase()}::${article.title.toLowerCase()}`;
+function toSpaceArticle(article: ApiArticle): SpaceArticle {
+  return {
+    id: article.id,
+    title: article.title,
+    subtitle: article.subtitle,
+    category: article.category,
+    body: article.body,
+    author: article.author.name,
+    liked: article.liked,
+    likeCount: article.likeCount,
+    commentCount: article.commentCount,
+    mine: article.mine,
+    createdAt: article.createdAt,
+  };
 }
-
-function storedPassages(key: string): PassageEntry[] {
-  const passages = stored<(PassageEntry | string)[]>(key, []);
-  return passages.map((passage) => typeof passage === 'string'
-    ? { text: passage, bookId: 'small-hours', bookTitle: 'The Small Hours', author: 'Mara Ellery', chapter: 'Chapter One', color: 'sage', createdAt: new Date().toISOString() }
-    : passage);
+type NoteEntry = { id: string; title: string; subtitle: string; body: string; authors: string[]; updatedAt: string; bookId?: string | null; bookTitle?: string | null };
+type GoalState = { target: number; unit: string; period: string; completed: number };
+function errorText(cause: unknown, fallback: string) {
+  return cause instanceof Error ? cause.message : fallback;
 }
 
 function stored<T>(key: string, fallback: T): T {
@@ -43,7 +58,7 @@ function PageIntro({ label, title, description }: { label: string; title: string
 }
 
 function DemoLabel() {
-  return <div className="local-data-note"><span className="context-dot" /> Preview mode: changes are saved in this browser only.</div>;
+  return <div className="local-data-note"><span className="context-dot" /> Preview: Space chat, audio and settings are still limited in this version.</div>;
 }
 
 function downloadMarkdown(filename: string, content: string) {
@@ -519,68 +534,143 @@ function RichEditor({
   );
 }
 
-export function HighlightsPage() {
-  const [items, setItems] = useState<PassageEntry[]>(() => storedPassages('readsphere-highlights'));
-  const remove = (index: number) => {
-    const next = items.filter((_, itemIndex) => itemIndex !== index);
-    setItems(next);
-    save('readsphere-highlights', next);
+function usePassages(kind: 'HIGHLIGHT' | 'QUOTE') {
+  const [items, setItems] = useState<PassageEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<PassageEntry[]>(`/me/passages?kind=${kind}`)
+      .then((list) => { if (active) { setItems(list); setError(''); } })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load passages.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [kind]);
+  const remove = async (id: string) => {
+    try {
+      await apiJson(`/me/passages/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setItems((current) => current.filter((item) => item.id !== id));
+    } catch (cause) {
+      setError(errorText(cause, 'Could not remove the passage.'));
+    }
   };
-  return <div className="listing-page feature-page"><PageIntro label="YOUR READING NOTES" title="Highlights" description="Passages you marked while reading, gathered across your shelf." /><DemoLabel />
-    {items.length ? <div className="saved-list">{items.map((item, index) => <article className={`saved-passage highlight-${item.color}`} key={`${item.text}-${index}`}><span className="eyebrow">{item.bookTitle.toUpperCase()} · {item.chapter.toUpperCase()}</span><blockquote>“{item.text}”</blockquote><div className="passage-actions"><Link to={`/reader/${item.bookId}`}>Open in reader ↗</Link><button onClick={() => remove(index)}>Remove</button></div></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="bookmark" size={24} /></span><h2>Your favorite passages will live here</h2><p>Select a passage in a sample and choose Highlight to save it.</p><Link className="button button-dark" to="/reader/small-hours">Try a sample <span>↗</span></Link></div>}
+  return { items, loading, error, remove };
+}
+
+export function HighlightsPage() {
+  const { items, loading, error, remove } = usePassages('HIGHLIGHT');
+  return <div className="listing-page feature-page"><PageIntro label="YOUR READING NOTES" title="Highlights" description="Passages you marked while reading, gathered across your shelf." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {loading ? <p>Loading your highlights…</p> : items.length ? <div className="saved-list">{items.map((item) => <article className={`saved-passage highlight-${item.color}`} key={item.id}><span className="eyebrow">{item.bookTitle.toUpperCase()}{item.chapter ? ` · ${item.chapter.toUpperCase()}` : ''}</span><blockquote>“{item.text}”</blockquote><div className="passage-actions"><Link to={`/reader/${item.bookId}`}>Open in reader ↗</Link><button onClick={() => void remove(item.id)}>Remove</button></div></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="bookmark" size={24} /></span><h2>Your favorite passages will live here</h2><p>Select a passage in a sample and choose Highlight to save it.</p><Link className="button button-dark" to="/reader/small-hours">Try a sample <span>↗</span></Link></div>}
   </div>;
 }
 
 export function SavedPage() {
-  const [items, setItems] = useState<PassageEntry[]>(() => storedPassages('readsphere-quotes'));
-  const remove = (index: number) => {
-    const next = items.filter((_, itemIndex) => itemIndex !== index);
-    setItems(next);
-    save('readsphere-quotes', next);
-  };
-  return <div className="listing-page feature-page"><PageIntro label="PASSAGES TO KEEP" title="Saved quotes" description="A collection of words worth carrying with you." /><DemoLabel />
-    {items.length ? <div className="saved-list">{items.map((item, index) => <article className="saved-passage quote-passage" key={`${item.text}-${index}`}><span className="eyebrow">{item.bookTitle.toUpperCase()} · {item.author.toUpperCase()}</span><blockquote>“{item.text}”</blockquote><div className="passage-actions"><Link to={`/reader/${item.bookId}`}>Open in reader ↗</Link><button onClick={() => navigator.clipboard?.writeText(item.text)}>Copy quote</button><button onClick={() => remove(index)}>Remove</button></div></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="heart" size={24} /></span><h2>Save a line that stays with you</h2><p>In the reader, select a passage and choose Save quote.</p><Link className="button button-dark" to="/reader/small-hours">Try a sample <span>↗</span></Link></div>}
+  const { items, loading, error, remove } = usePassages('QUOTE');
+  return <div className="listing-page feature-page"><PageIntro label="PASSAGES TO KEEP" title="Saved quotes" description="A collection of words worth carrying with you." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {loading ? <p>Loading your quotes…</p> : items.length ? <div className="saved-list">{items.map((item) => <article className="saved-passage quote-passage" key={item.id}><span className="eyebrow">{item.bookTitle.toUpperCase()}{item.author ? ` · ${item.author.toUpperCase()}` : ''}</span><blockquote>“{item.text}”</blockquote><div className="passage-actions"><Link to={`/reader/${item.bookId}`}>Open in reader ↗</Link><button onClick={() => navigator.clipboard?.writeText(item.text)}>Copy quote</button><button onClick={() => void remove(item.id)}>Remove</button></div></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="heart" size={24} /></span><h2>Save a line that stays with you</h2><p>In the reader, select a passage and choose Save quote.</p><Link className="button button-dark" to="/reader/small-hours">Try a sample <span>↗</span></Link></div>}
   </div>;
 }
 
 export function GoalsPage() {
-  const [goal, setGoal] = useState(() => stored('readsphere-goal', { target: 12, unit: 'books', period: 'year' }));
+  const [goal, setGoal] = useState<GoalState>({ target: 12, unit: 'books', period: 'year', completed: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(goal);
-  const [complete, setComplete] = useState(() => stored('readsphere-goal-complete', 2));
-  const submit = (event: FormEvent) => {
+  const [draft, setDraft] = useState({ target: 12, unit: 'books', period: 'year' });
+  useEffect(() => {
+    let active = true;
+    apiJson<GoalState>('/me/goals')
+      .then((result) => { if (active) { setGoal(result); setDraft(result); setError(''); } })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load your goal.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    setGoal(draft);
-    save('readsphere-goal', draft);
-    setEditing(false);
+    try {
+      const result = await apiJson<GoalState>('/me/goals', { method: 'PUT', body: JSON.stringify({ target: draft.target, unit: draft.unit, period: draft.period }) });
+      setGoal(result);
+      setDraft(result);
+      setEditing(false);
+      setError('');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not save your goal.'));
+    }
   };
-  const percent = Math.min(100, Math.round(complete / Math.max(1, goal.target) * 100));
-  return <div className="listing-page feature-page"><PageIntro label="A LITTLE, OFTEN" title="Reading goals" description="Make a gentle intention, then celebrate every page." /><DemoLabel />
-    <section className="goal-card"><div className="goal-card-copy"><span className="eyebrow">THIS YEAR'S INTENTION</span><h2>{goal.target} {goal.unit} this {goal.period}</h2><p>{complete} {goal.unit} read so far. Every story counts.</p><div className="goal-progress"><span style={{ width: `${percent}%` }} /></div><span className="goal-progress-label">{percent}% of your goal</span><button className="button button-outline" onClick={() => { setDraft(goal); setEditing(!editing); }}>{editing ? 'Cancel' : 'Edit my goal'}</button></div><div className="goal-ring" style={{ '--goal-progress': `${percent}%` } as React.CSSProperties}><span><strong>{complete}</strong><small>of {goal.target}</small></span></div></section>
-    {editing && <form className="inline-form goal-form" onSubmit={submit}><label>My goal<input type="number" min="1" max="365" value={draft.target} onChange={(event) => setDraft({ ...draft, target: Number(event.target.value) })} /></label><label>Measure<select value={draft.unit} onChange={(event) => setDraft({ ...draft, unit: event.target.value })}><option>books</option><option>minutes</option><option>pages</option></select></label><label>Period<select value={draft.period} onChange={(event) => setDraft({ ...draft, period: event.target.value })}><option>year</option><option>month</option><option>day</option></select></label><button className="button button-dark" type="submit">Save goal</button></form>}
-    <section className="goal-activity"><span className="eyebrow">YOUR READING RHYTHM</span><h2>Every day is a good day to read.</h2><div className="streak-row">{['M','T','W','T','F','S','S'].map((day, index) => <div key={`${day}-${index}`}><span>{day}</span><i className={index < 4 ? 'read-day' : ''}>{index < 4 ? '✓' : ''}</i></div>)}</div><button className="quiet-text-button" onClick={() => { const next = complete + 1; setComplete(next); save('readsphere-goal-complete', next); }}>Log a reading session</button></section>
+  const logSession = async () => {
+    try {
+      const result = await apiJson<GoalState>('/me/goals/sessions', { method: 'POST', body: JSON.stringify({ amount: 1 }) });
+      setGoal(result);
+      setError('');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not log the session.'));
+    }
+  };
+  const percent = Math.min(100, Math.round(goal.completed / Math.max(1, goal.target) * 100));
+  return <div className="listing-page feature-page"><PageIntro label="A LITTLE, OFTEN" title="Reading goals" description="Make a gentle intention, then celebrate every page." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {loading ? <p>Loading your goal…</p> : <>
+    <section className="goal-card"><div className="goal-card-copy"><span className="eyebrow">THIS YEAR'S INTENTION</span><h2>{goal.target} {goal.unit} this {goal.period}</h2><p>{goal.completed} {goal.unit} read so far. Every story counts.</p><div className="goal-progress"><span style={{ width: `${percent}%` }} /></div><span className="goal-progress-label">{percent}% of your goal</span><button className="button button-outline" onClick={() => { setDraft({ target: goal.target, unit: goal.unit, period: goal.period }); setEditing(!editing); }}>{editing ? 'Cancel' : 'Edit my goal'}</button></div><div className="goal-ring" style={{ '--goal-progress': `${percent}%` } as React.CSSProperties}><span><strong>{goal.completed}</strong><small>of {goal.target}</small></span></div></section>
+    {editing && <form className="inline-form goal-form" onSubmit={(event) => void submit(event)}><label>My goal<input type="number" min="1" max="365" value={draft.target} onChange={(event) => setDraft({ ...draft, target: Number(event.target.value) })} /></label><label>Measure<select value={draft.unit} onChange={(event) => setDraft({ ...draft, unit: event.target.value })}><option>books</option><option>minutes</option><option>pages</option></select></label><label>Period<select value={draft.period} onChange={(event) => setDraft({ ...draft, period: event.target.value })}><option>year</option><option>month</option><option>day</option></select></label><button className="button button-dark" type="submit">Save goal</button></form>}
+    <section className="goal-activity"><span className="eyebrow">YOUR READING RHYTHM</span><h2>Every day is a good day to read.</h2><div className="streak-row">{['M','T','W','T','F','S','S'].map((day, index) => <div key={`${day}-${index}`}><span>{day}</span><i className={index < 4 ? 'read-day' : ''}>{index < 4 ? '✓' : ''}</i></div>)}</div><button className="quiet-text-button" onClick={() => void logSession()}>Log a reading session</button></section>
+    </>}
   </div>;
 }
 
 export function NotepadPage() {
-  const [notes, setNotes] = useState<{ title: string; subtitle?: string; body: string; authors?: string[]; updated: string }[]>(() => stored('readsphere-notes', []));
-  const [active, setActive] = useState<number | null>(null);
+  const [notes, setNotes] = useState<NoteEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [active, setActive] = useState<string | 'new' | null>(null);
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
   const [authors, setAuthors] = useState<string[]>([]);
-  const openNew = () => { setActive(-1); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); };
-  const openNote = (index: number) => { setActive(index); setTitle(notes[index].title); setSubtitle(notes[index].subtitle ?? ''); setBody(notes[index].body); setAuthors(notes[index].authors ?? []); };
-  const saveNote = (event: FormEvent) => {
+  useEffect(() => {
+    let mounted = true;
+    apiJson<NoteEntry[]>('/me/notes')
+      .then((list) => { if (mounted) { setNotes(list); setError(''); } })
+      .catch((cause: unknown) => { if (mounted) setError(errorText(cause, 'Could not load your notes.')); })
+      .finally(() => { if (mounted) setLoading(false); });
+    return () => { mounted = false; };
+  }, []);
+  const openNew = () => { setActive('new'); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); };
+  const openNote = (note: NoteEntry) => { setActive(note.id); setTitle(note.title); setSubtitle(note.subtitle ?? ''); setBody(note.body); setAuthors(note.authors ?? []); };
+  const saveNote = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() && !body.trim()) return;
-    const entry = { title: title.trim() || 'Untitled note', subtitle: subtitle.trim(), body, authors, updated: new Date().toLocaleDateString() };
-    const next = [...notes];
-    if (active === null || active === -1) next.unshift(entry); else next[active] = entry;
-    setNotes(next); save('readsphere-notes', next); setActive(null); setSubtitle('');
+    try {
+      const saved = await apiJson<NoteEntry>('/me/notes', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(active && active !== 'new' ? { id: active } : {}),
+          title: title.trim() || 'Untitled note',
+          subtitle: subtitle.trim(),
+          body,
+          authors,
+        }),
+      });
+      setNotes((current) => [saved, ...current.filter((note) => note.id !== saved.id)]);
+      setActive(null); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+      setError('');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not save the note.'));
+    }
   };
-  return <div className="listing-page feature-page"><PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private drafts and ideas, saved as simple Markdown on this device." /><DemoLabel />
-    {active !== null ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setActive(null); setSubtitle(''); }} onContinue={saveNote} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" /> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note, index) => <article className="note-card" key={`${note.title}-${index}`}><button className="note-card-open" onClick={() => openNote(index)}><span className="eyebrow">MARKDOWN NOTE · {note.updated}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}${note.subtitle ? `\n\n${note.subtitle}` : ''}\n\n${note.body}`)}>Export .md</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
+  const removeNote = async (id: string) => {
+    if (!window.confirm('Delete this note?')) return;
+    try {
+      await apiJson(`/me/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setNotes((current) => current.filter((note) => note.id !== id));
+    } catch (cause) {
+      setError(errorText(cause, 'Could not delete the note.'));
+    }
+  };
+  return <div className="listing-page feature-page"><PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private drafts and ideas, saved as simple Markdown to your account." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {active !== null ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setActive(null); setSubtitle(''); }} onContinue={saveNote} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" /> : loading ? <p>Loading your notes…</p> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note) => <article className="note-card" key={note.id}><button className="note-card-open" onClick={() => openNote(note)}><span className="eyebrow">MARKDOWN NOTE · {new Date(note.updatedAt).toLocaleDateString()}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}${note.subtitle ? `\n\n${note.subtitle}` : ''}\n\n${note.body}`)}>Export .md</button><button className="note-export" onClick={() => void removeNote(note.id)}>Delete</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
   </div>;
 }
 
@@ -610,86 +700,131 @@ export function BookStudioPage() {
 }
 
 export function RequestsPage() {
-  const [requests, setRequests] = useState<{ title: string; author: string }[]>(() => stored('readsphere-requests', []));
+  const [requests, setRequests] = useState<{ id: string; title: string; author: string; createdAt: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!title.trim()) return; const next = [{ title: title.trim(), author: author.trim() }, ...requests]; setRequests(next); save('readsphere-requests', next); setTitle(''); setAuthor(''); };
-  return <div className="listing-page feature-page"><PageIntro label="CAN'T FIND THE RIGHT BOOK?" title="Request a book" description="Tell us what you would love to read next." /><DemoLabel />
-    <form className="inline-form request-form" onSubmit={submit}><label>Book title<input required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="The title you're looking for" /></label><label>Author<input value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Author (optional)" /></label><button className="button button-dark" type="submit">Send request <span>↗</span></button></form>
-    <div className="request-list"><SectionMini title="Your requests" /><p>Requests in this preview are saved locally and aren't sent to a catalog team.</p>{requests.map((request, index) => <div className="request-item" key={`${request.title}-${index}`}><span className="request-status">SUBMITTED</span><strong>{request.title}</strong><span>{request.author || 'Author not specified'}</span></div>)}</div>
+  useEffect(() => {
+    let active = true;
+    apiJson<{ id: string; title: string; author: string; createdAt: string }[]>('/me/requests')
+      .then((list) => { if (active) { setRequests(list); setError(''); } })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load your requests.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!title.trim()) return;
+    try {
+      const created = await apiJson<{ id: string; title: string; author: string; createdAt: string }>('/me/requests', {
+        method: 'POST',
+        body: JSON.stringify({ title: title.trim(), author: author.trim() }),
+      });
+      setRequests((current) => [created, ...current]);
+      setTitle('');
+      setAuthor('');
+      setError('');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not send your request.'));
+    }
+  };
+  return <div className="listing-page feature-page"><PageIntro label="CAN'T FIND THE RIGHT BOOK?" title="Request a book" description="Tell us what you would love to read next." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    <form className="inline-form request-form" onSubmit={(event) => void submit(event)}><label>Book title<input required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="The title you're looking for" /></label><label>Author<input value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Author (optional)" /></label><button className="button button-dark" type="submit">Send request <span>↗</span></button></form>
+    <div className="request-list"><SectionMini title="Your requests" /><p>Requests are sent to the catalog team for review.</p>{loading ? <p>Loading your requests…</p> : requests.map((request) => <div className="request-item" key={request.id}><span className="request-status">SUBMITTED</span><strong>{request.title}</strong><span>{request.author || 'Author not specified'}</span></div>)}</div>
   </div>;
 }
 
 function SectionMini({ title }: { title: string }) { return <h2 className="mini-heading">{title}</h2>; }
 
 export function ProfilePage() {
-  const [profile, setProfile] = useState(() => stored('readsphere-profile', { name: 'Reader', bio: '', email: '' }));
-  const [articles, setArticles] = useState<Article[]>(() => stored('readsphere-articles', starterArticles));
-  const [likedIds, setLikedIds] = useState<string[]>(() => stored('readsphere-liked-articles', []));
-  const [comments, setComments] = useState<Record<string, ArticleComment[]>>(() => stored('readsphere-article-comments', {}));
-  const [subscribers] = useState<string[]>(() => stored('readsphere-subscribers', []));
+  const [profile, setProfile] = useState({ name: 'Reader', bio: '', email: '' });
+  const [profileError, setProfileError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<{ id: string; email: string; role: string; profile: { name: string | null; bio: string | null } | null }>('/me/profile')
+      .then((result) => {
+        if (!active) return;
+        setProfile({ name: result.profile?.name ?? '', bio: result.profile?.bio ?? '', email: result.email });
+        setProfileError('');
+      })
+      .catch((cause: unknown) => { if (active) setProfileError(errorText(cause, 'Could not load your profile.')); });
+    return () => { active = false; };
+  }, []);
+  const saveProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      const result = await apiJson<{ id: string; email: string; role: string; profile: { name: string | null; bio: string | null } | null }>('/me/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ name: profile.name, bio: profile.bio }),
+      });
+      setProfile({ name: result.profile?.name ?? '', bio: result.profile?.bio ?? '', email: result.email });
+      setSaved(true);
+      setEditing(false);
+      setProfileError('');
+    } catch (cause) {
+      setProfileError(errorText(cause, 'Could not save your profile.'));
+    }
+  };
   const [saved, setSaved] = useState(false);
   const [activeTab, setActiveTab] = useState<'Posts' | 'Likes' | 'Comments' | 'Subscribers'>('Posts');
   const [editing, setEditing] = useState(false);
-  const [, setBookCommentVersion] = useState(0);
-  const ownPosts = articles.filter((article) => article.category === 'Your writing');
-  const likedArticles = articles.filter((article) => likedIds.includes(articleId(article)));
-  const ownComments = [
-    ...Object.entries(comments).flatMap(([id, entries]) => entries
-      .map((comment, commentIndex) => ({ id, comment, commentIndex }))
-      .filter(({ comment }) => comment.authorId === 'local-reader' || comment.author === profile.name)
-      .map(({ id, comment, commentIndex }) => ({ source: 'article' as const, id, comment, commentIndex, title: articles.find((item) => articleId(item) === id)?.title }))
-      .filter((entry): entry is typeof entry & { title: string } => Boolean(entry.title))),
-    ...books.flatMap((book) => stored<(string | { body: string; author: string; createdAt: string })[]>(`readsphere-comments-${book.id}`, [])
-      .map((entry, commentIndex) => ({ source: 'book' as const, id: book.id, commentIndex, title: book.title, comment: typeof entry === 'string' ? { body: entry, author: 'Reader', createdAt: '' } : entry }))),
-  ];
+  const [activity, setActivity] = useState<ApiActivity>({ posts: [], liked: [], comments: [], followers: 0, following: 0 });
+  const [activityError, setActivityError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<ApiActivity>('/space/me/activity')
+      .then((result) => { if (active) { setActivity(result); setActivityError(''); } })
+      .catch((cause: unknown) => { if (active) setActivityError(errorText(cause, 'Could not load your activity.')); });
+    return () => { active = false; };
+  }, []);
+  const ownPosts = activity.posts;
+  const likedArticles = activity.liked;
+  const ownComments = activity.comments;
   const activityCounts = {
     posts: ownPosts.length,
     likes: likedArticles.length,
     comments: ownComments.length,
-    subscribers: subscribers.length,
+    subscribers: activity.followers,
   };
   const tabItems = ['Posts', 'Likes', 'Comments', 'Subscribers'] as const;
-  const deletePost = (article: Article) => {
+  const deletePost = async (article: ApiArticle) => {
     if (!window.confirm(`Delete "${article.title}"? This will also remove its comments.`)) return;
-    const id = articleId(article);
-    const nextArticles = articles.filter((item) => articleId(item) !== id);
-    const nextLikes = likedIds.filter((item) => item !== id);
-    const nextComments = { ...comments };
-    delete nextComments[id];
-    setArticles(nextArticles);
-    setLikedIds(nextLikes);
-    setComments(nextComments);
-    save('readsphere-articles', nextArticles);
-    save('readsphere-liked-articles', nextLikes);
-    save('readsphere-article-comments', nextComments);
-  };
-  const deleteComment = (source: 'article' | 'book', id: string, commentIndex: number) => {
-    if (source === 'article') {
-      const comment = comments[id]?.[commentIndex];
-      if (!comment || (comment.authorId !== 'local-reader' && comment.author !== profile.name)) return;
+    try {
+      await apiJson(`/space/articles/${encodeURIComponent(article.id)}`, { method: 'DELETE' });
+      setActivity((current) => ({
+        ...current,
+        posts: current.posts.filter((item) => item.id !== article.id),
+        liked: current.liked.filter((item) => item.id !== article.id),
+      }));
+      setActivityError('');
+    } catch (cause) {
+      setActivityError(errorText(cause, 'Could not delete the post.'));
     }
+  };
+  const deleteComment = async (comment: ApiActivity['comments'][number]) => {
     if (!window.confirm('Delete this comment?')) return;
-    if (source === 'article') {
-      const nextEntries = comments[id].filter((_, index) => index !== commentIndex);
-      const nextComments = { ...comments, [id]: nextEntries };
-      setComments(nextComments);
-      save('readsphere-article-comments', nextComments);
-    } else {
-      const key = `readsphere-comments-${id}`;
-      const nextEntries = stored<(string | { body: string; author: string; createdAt: string })[]>(key, []).filter((_, index) => index !== commentIndex);
-      save(key, nextEntries);
-      setBookCommentVersion((version) => version + 1);
+    try {
+      if (comment.kind === 'ARTICLE' && comment.article) {
+        await apiJson(`/space/articles/${encodeURIComponent(comment.article.id)}/comments/${encodeURIComponent(comment.id)}`, { method: 'DELETE' });
+      } else if (comment.bookId) {
+        await apiJson(`/books/${encodeURIComponent(comment.bookId)}/comments/${encodeURIComponent(comment.id)}`, { method: 'DELETE' });
+      }
+      setActivity((current) => ({ ...current, comments: current.comments.filter((item) => !(item.id === comment.id && item.kind === comment.kind)) }));
+      setActivityError('');
+    } catch (cause) {
+      setActivityError(errorText(cause, 'Could not delete the comment.'));
     }
   };
-  const renderArticleList = (items: Article[], emptyTitle: string, emptyBody: string) => items.length
-    ? <div className="profile-activity-list">{items.map((article) => <article className="profile-activity-card" key={articleId(article)}>
-      <span className="eyebrow">{article.category.toUpperCase()} · BY {article.author.toUpperCase()}</span>
+  const renderArticleList = (items: ApiArticle[], emptyTitle: string, emptyBody: string) => items.length
+    ? <div className="profile-activity-list">{items.map((article) => <article className="profile-activity-card" key={article.id}>
+      <span className="eyebrow">{article.category.toUpperCase()} · BY {article.author.name.toUpperCase()}</span>
       <h3>{article.title}</h3>
       {article.subtitle && <p className="profile-activity-subtitle">{article.subtitle}</p>}
       <p>{article.body.slice(0, 220)}{article.body.length > 220 ? '…' : ''}</p>
-      <span className="profile-activity-meta">{(comments[articleId(article)] ?? []).length} comments · {(likedIds.includes(articleId(article)) ? 1 : 0)} likes</span>
-      {activeTab === 'Posts' && article.category === 'Your writing' && <button className="profile-delete-button" type="button" onClick={() => deletePost(article)}>Delete post</button>}
+      <span className="profile-activity-meta">{article.commentCount} comments · {article.likeCount} likes</span>
+      {activeTab === 'Posts' && article.mine && <button className="profile-delete-button" type="button" onClick={() => void deletePost(article)}>Delete post</button>}
     </article>)}</div>
     : <div className="profile-empty"><h3>{emptyTitle}</h3><p>{emptyBody}</p></div>;
   return <div className="listing-page feature-page">
@@ -708,22 +843,24 @@ export function ProfilePage() {
         <div><strong>{activityCounts.subscribers || '—'}</strong><span>Subscribers</span></div>
       </div>
     </section>
-    {editing && <form className="profile-form profile-edit-form" onSubmit={(event) => { event.preventDefault(); save('readsphere-profile', profile); setSaved(true); setEditing(false); }}>
+    {profileError && <p className="login-error" role="alert">{profileError}</p>}
+    {activityError && <p className="login-error" role="alert">{activityError}</p>}
+    {editing && <form className="profile-form profile-edit-form" onSubmit={(event) => void saveProfile(event)}>
       <label>Display name<input value={profile.name} onChange={(event) => { setProfile({ ...profile, name: event.target.value }); setSaved(false); }} /></label>
-      <label>Email address<input type="email" placeholder="Sign-in is not connected" value={profile.email} onChange={(event) => { setProfile({ ...profile, email: event.target.value }); setSaved(false); }} /></label>
+      <label>Email address<input type="email" readOnly value={profile.email} /></label>
       <label>About you<textarea value={profile.bio} onChange={(event) => { setProfile({ ...profile, bio: event.target.value }); setSaved(false); }} placeholder="What do you love to read?" /></label>
-      <button className="button button-dark" type="submit">Save profile</button>{saved && <span className="form-success">Saved on this device.</span>}
+      <button className="button button-dark" type="submit">Save profile</button>{saved && <span className="form-success">Saved to your account.</span>}
     </form>}
     <section className="profile-activity">
-      <div className="profile-tabs" role="tablist" aria-label="Profile activity">{tabItems.map((tab) => <button key={tab} role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'active' : ''} onClick={() => setActiveTab(tab)}>{tab}<span>{tab === 'Subscribers' && !subscribers.length ? '—' : activityCounts[tab.toLowerCase() as keyof typeof activityCounts]}</span></button>)}</div>
+      <div className="profile-tabs" role="tablist" aria-label="Profile activity">{tabItems.map((tab) => <button key={tab} role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'active' : ''} onClick={() => setActiveTab(tab)}>{tab}<span>{tab === 'Subscribers' && !activity.followers ? '—' : activityCounts[tab.toLowerCase() as keyof typeof activityCounts]}</span></button>)}</div>
       {activeTab === 'Posts' && renderArticleList(ownPosts, 'Your posts will show up here', 'Publish an article in Space and it will appear on your profile.')}
       {activeTab === 'Likes' && renderArticleList(likedArticles, 'No liked posts yet', 'When you like a post in Space, you can find it here.')}
       {activeTab === 'Comments' && (ownComments.length
-        ? <div className="profile-activity-list">{ownComments.map(({ source, id, comment, commentIndex, title }, index) => <article className="profile-comment-card" key={`${source}-${id}-${comment.createdAt}-${index}`}><span className="eyebrow">{source === 'article' ? 'COMMENTED ON' : 'BOOK COMMENT'}</span><h3>{title}</h3><blockquote>{comment.body}</blockquote>{comment.createdAt && <time>{new Date(comment.createdAt).toLocaleDateString()}</time>}<button className="profile-delete-button" type="button" onClick={() => deleteComment(source, id, commentIndex)}>Delete comment</button></article>)}</div>
+        ? <div className="profile-activity-list">{ownComments.map((comment) => <article className="profile-comment-card" key={`${comment.kind}-${comment.id}`}><span className="eyebrow">{comment.kind === 'ARTICLE' ? 'COMMENTED ON' : 'BOOK COMMENT'}</span><h3>{comment.article?.title ?? books.find((book) => book.id === comment.bookId)?.title ?? 'Book'}</h3><blockquote>{comment.body}</blockquote><time>{new Date(comment.createdAt).toLocaleDateString()}</time><button className="profile-delete-button" type="button" onClick={() => void deleteComment(comment)}>Delete comment</button></article>)}</div>
         : <div className="profile-empty"><h3>Your comments will show up here</h3><p>Join the conversation on a Space article to see your comments in this list.</p></div>)}
-      {activeTab === 'Subscribers' && (subscribers.length
-        ? <div className="profile-subscriber-list">{subscribers.map((subscriber) => <div key={subscriber}><span className="profile-subscriber-avatar">{subscriber.charAt(0).toUpperCase()}</span><strong>{subscriber}</strong></div>)}</div>
-        : <div className="profile-empty"><h3>Subscriber details are not connected yet</h3><p>Profiles and sign-in are currently saved in this browser. Subscriber lists will appear here when community accounts are available.</p></div>)}
+      {activeTab === 'Subscribers' && (activity.followers
+        ? <div className="profile-empty"><h3>{activity.followers} {activity.followers === 1 ? 'follower' : 'followers'}</h3><p>You follow {activity.following} {activity.following === 1 ? 'author' : 'authors'}.</p></div>
+        : <div className="profile-empty"><h3>No followers yet</h3><p>When readers follow you, the count will appear here.</p></div>)}
     </section>
   </div>;
 }
@@ -872,9 +1009,10 @@ export function SubscriptionPage() {
 
 export function SpacePage({ onNotify }: { onNotify: (message: string) => void }) {
   const [tab, setTab] = useState<'Read' | 'Listen' | 'Chat' | 'My writing'>('Read');
-  const [articles, setArticles] = useState<Article[]>(() => stored('readsphere-articles', starterArticles));
-  const [likedIds, setLikedIds] = useState<string[]>(() => stored('readsphere-liked-articles', []));
-  const [articleComments, setArticleComments] = useState<Record<string, ArticleComment[]>>(() => stored('readsphere-article-comments', {}));
+  const [articles, setArticles] = useState<SpaceArticle[]>([]);
+  const [articlesLoading, setArticlesLoading] = useState(true);
+  const [spaceError, setSpaceError] = useState('');
+  const [selectedComments, setSelectedComments] = useState<SpaceComment[]>([]);
   const [commentDraft, setCommentDraft] = useState('');
   const [drafting, setDrafting] = useState(false);
   const [title, setTitle] = useState('');
@@ -883,17 +1021,35 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const [authors, setAuthors] = useState<string[]>([]);
   const [media, setMedia] = useState<ArticleMedia[]>([]);
   const [playing, setPlaying] = useState<string | null>(null);
-  const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
+  const [selectedArticle, setSelectedArticle] = useState<SpaceArticle | null>(null);
   const [message, setMessage] = useState('');
   const [messages, setMessages] = useState<string[]>(() => stored('readsphere-chat', []));
   const mediaUrls = useRef<string[]>([]);
   const narrationRef = useRef<SpeechSynthesisUtterance | null>(null);
+  useEffect(() => {
+    let active = true;
+    apiJson<ApiArticle[]>('/space/articles')
+      .then((list) => { if (active) { setArticles(list.map(toSpaceArticle)); setSpaceError(''); } })
+      .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load articles.')); })
+      .finally(() => { if (active) setArticlesLoading(false); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!selectedArticle) { setSelectedComments([]); return; }
+    let active = true;
+    apiJson<ApiComment[]>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`)
+      .then((list) => {
+        if (active) setSelectedComments(list.map((comment) => ({ id: comment.id, body: comment.body, createdAt: comment.createdAt, author: comment.author.name, mine: comment.mine })));
+      })
+      .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load comments.')); });
+    return () => { active = false; };
+  }, [selectedArticle]);
   useEffect(() => () => {
     mediaUrls.current.forEach((url) => URL.revokeObjectURL(url));
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     narrationRef.current = null;
   }, []);
-  const toggleNarration = (article: Article) => {
+  const toggleNarration = (article: SpaceArticle) => {
     if (!('speechSynthesis' in window)) {
       onNotify('Your browser does not support audio narration.');
       return;
@@ -924,28 +1080,48 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     setPlaying(article.title);
     onNotify('Playing browser narration. Generated audiobook files are not available in this preview.');
   };
-  const submitArticle = (event: FormEvent) => {
+  const submitArticle = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !body.trim()) return;
-    const article = { id: crypto.randomUUID(), title: title.trim(), subtitle: subtitle.trim(), author: authors.join(', ') || 'You', authors, category: 'Your writing', body, media };
-    const next = [article, ...articles];
-    setArticles(next); save('readsphere-articles', next.map(({ id, title: articleTitle, subtitle: articleSubtitle, author, authors: articleAuthors, category, body: articleBody }) => ({ id, title: articleTitle, subtitle: articleSubtitle, author, authors: articleAuthors, category, body: articleBody }))); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setMedia([]); setDrafting(false); setSelectedArticle(article); setTab('Read'); onNotify('Your article was published in this local preview.');
+    try {
+      const created = toSpaceArticle(await apiJson<ApiArticle>('/space/articles', {
+        method: 'POST',
+        body: JSON.stringify({ title: title.trim(), subtitle: subtitle.trim(), body }),
+      }));
+      setArticles((current) => [created, ...current]);
+      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setMedia([]); setDrafting(false); setSelectedArticle(created); setTab('Read');
+      setSpaceError('');
+      onNotify('Your article was published.');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not publish your article.');
+    }
   };
-  const toggleArticleLike = (article: Article) => {
-    const id = articleId(article);
-    const next = likedIds.includes(id) ? likedIds.filter((item) => item !== id) : [...likedIds, id];
-    setLikedIds(next);
-    save('readsphere-liked-articles', next);
+  const toggleArticleLike = async (article: SpaceArticle) => {
+    try {
+      const result = await apiJson<{ liked: boolean; likeCount: number }>(`/space/articles/${encodeURIComponent(article.id)}/like`, { method: 'POST' });
+      const update = (item: SpaceArticle) => item.id === article.id ? { ...item, liked: result.liked, likeCount: result.likeCount } : item;
+      setArticles((current) => current.map(update));
+      setSelectedArticle((current) => current && current.id === article.id ? { ...current, liked: result.liked, likeCount: result.likeCount } : current);
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not update the like.');
+    }
   };
-  const submitArticleComment = (event: FormEvent) => {
+  const submitArticleComment = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedArticle || !commentDraft.trim()) return;
-    const id = articleId(selectedArticle);
-    const currentProfile = stored('readsphere-profile', { name: 'Reader' });
-    const next = { ...articleComments, [id]: [...(articleComments[id] ?? []), { author: currentProfile.name || 'Reader', authorId: 'local-reader', body: commentDraft.trim(), createdAt: new Date().toISOString() }] };
-    setArticleComments(next);
-    save('readsphere-article-comments', next);
-    setCommentDraft('');
+    try {
+      const created = await apiJson<ApiComment>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: commentDraft.trim() }),
+      });
+      setSelectedComments((current) => [...current, { id: created.id, body: created.body, createdAt: created.createdAt, author: created.author.name, mine: created.mine }]);
+      const bump = (item: SpaceArticle) => item.id === selectedArticle.id ? { ...item, commentCount: item.commentCount + 1 } : item;
+      setArticles((current) => current.map(bump));
+      setSelectedArticle((current) => current && current.id === selectedArticle.id ? { ...current, commentCount: current.commentCount + 1 } : current);
+      setCommentDraft('');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not post your comment.');
+    }
   };
   const addMedia = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -967,6 +1143,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     setMessages(next); save('readsphere-chat', next); setMessage('');
   };
   return <div className="listing-page feature-page space-page"><PageIntro label="READ · LISTEN · SHARE" title="Space" description="Ideas to read, voices to listen to, and room to write your own." /><DemoLabel />
+    {spaceError && <p className="login-error" role="alert">{spaceError}</p>}
     <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read','Listen','Chat','My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}{item === 'Chat' && <span className="tab-demo">DEMO</span>}</button>)}</div>
     {tab === 'Read' && (selectedArticle ? <article className="article-reading-view">
       <button className="article-back-button" onClick={() => setSelectedArticle(null)}>← Back to articles</button>
@@ -975,7 +1152,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       {selectedArticle.subtitle && <p className="article-reading-subtitle">{selectedArticle.subtitle}</p>}
       <div className="article-reading-byline">By {selectedArticle.author}</div>
       <div className="article-reading-actions">
-        <button className={`button button-outline ${likedIds.includes(articleId(selectedArticle)) ? 'article-liked' : ''}`} aria-pressed={likedIds.includes(articleId(selectedArticle))} onClick={() => toggleArticleLike(selectedArticle)}>{likedIds.includes(articleId(selectedArticle)) ? '♥ Liked' : '♡ Like'} · {likedIds.includes(articleId(selectedArticle)) ? 1 : 0}</button>
+        <button className={`button button-outline ${selectedArticle.liked ? 'article-liked' : ''}`} aria-pressed={selectedArticle.liked} onClick={() => void toggleArticleLike(selectedArticle)}>{selectedArticle.liked ? '♥ Liked' : '♡ Like'} · {selectedArticle.likeCount}</button>
         <button className="button button-outline" onClick={() => toggleNarration(selectedArticle)}>{playing === selectedArticle.title ? 'Stop narration' : 'Listen to article'}</button>
       </div>
       <div className="article-reading-body"><MarkdownBody body={selectedArticle.body} /></div>
@@ -985,14 +1162,14 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
           ? <video className="article-reading-media" key={`${item.name}-${index}`} src={item.url} controls aria-label={`Video: ${item.name}`} />
           : <audio className="article-reading-audio" key={`${item.name}-${index}`} src={item.url} controls aria-label={`Audio: ${item.name}`} />)}
       <section className="article-comments">
-        <h3>Conversation <span>{(articleComments[articleId(selectedArticle)] ?? []).length}</span></h3>
-        {(articleComments[articleId(selectedArticle)] ?? []).map((comment, index) => <article className="article-comment" key={`${comment.createdAt}-${index}`}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
-        <form className="article-comment-form" onSubmit={submitArticleComment}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
+        <h3>Conversation <span>{selectedComments.length}</span></h3>
+        {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
+        <form className="article-comment-form" onSubmit={(event) => void submitArticleComment(event)}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
       </section>
       <p className="article-narration-note">Listen uses your browser’s voice. Generated audiobook editions are not connected in this preview.</p>
-    </article> : <><div className="feature-toolbar"><span>Stories for curious minds</span><button className="button button-dark" onClick={() => { setAuthors([]); setDrafting(true); }}><Icon name="plus" size={16} /> Write an article</button></div>{drafting && <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setDrafting(false); setMedia([]); }} onContinue={submitArticle} continueLabel="Continue" />}<div className="article-list">{articles.map((article, index) => <article className="article-card" key={articleId(article)}><div className={`article-art article-art-${index % 3}`}>{article.media?.[0]?.kind === 'image' ? <img src={article.media[0].url} alt={article.media[0].name} /> : <><span>{article.category}</span><i>✳</i></>}</div><div className="article-copy"><span className="eyebrow">{article.category.toUpperCase()} · 4 MIN READ</span><h2><button className="article-open-button" onClick={() => setSelectedArticle(article)}>{article.title}</button></h2><p>{article.body}</p><button className="article-open-link" onClick={() => setSelectedArticle(article)}>Read article ↗</button><div className="article-byline"><span className="avatar article-avatar">{article.author[0]}</span><span>{article.author}</span><button onClick={() => setSelectedArticle(article)}>Comment · {(articleComments[articleId(article)] ?? []).length}</button></div><div className="article-card-actions"><button className={likedIds.includes(articleId(article)) ? 'article-liked' : ''} aria-pressed={likedIds.includes(articleId(article))} onClick={() => toggleArticleLike(article)}>{likedIds.includes(articleId(article)) ? '♥ Liked' : '♡ Like'} · {likedIds.includes(articleId(article)) ? 1 : 0}</button><button onClick={() => setSelectedArticle(article)}>View conversation</button><button className="listen-inline" onClick={() => toggleNarration(article)}>{playing === article.title ? '■ Stop narration' : '▶ Listen'}</button></div></div></article>)}</div></>)}
+    </article> : <><div className="feature-toolbar"><span>Stories for curious minds</span><button className="button button-dark" onClick={() => { setAuthors([]); setDrafting(true); }}><Icon name="plus" size={16} /> Write an article</button></div>{drafting && <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setDrafting(false); setMedia([]); }} onContinue={submitArticle} continueLabel="Continue" />}{articlesLoading && <p>Loading articles…</p>}<div className="article-list">{articles.map((article, index) => <article className="article-card" key={article.id}><div className={`article-art article-art-${index % 3}`}>{article.media?.[0]?.kind === 'image' ? <img src={article.media[0].url} alt={article.media[0].name} /> : <><span>{article.category}</span><i>✳</i></>}</div><div className="article-copy"><span className="eyebrow">{article.category.toUpperCase()} · 4 MIN READ</span><h2><button className="article-open-button" onClick={() => setSelectedArticle(article)}>{article.title}</button></h2><p>{article.body}</p><button className="article-open-link" onClick={() => setSelectedArticle(article)}>Read article ↗</button><div className="article-byline"><span className="avatar article-avatar">{article.author[0]}</span><span>{article.author}</span><button onClick={() => setSelectedArticle(article)}>Comment · {article.commentCount}</button></div><div className="article-card-actions"><button className={article.liked ? 'article-liked' : ''} aria-pressed={article.liked} onClick={() => void toggleArticleLike(article)}>{article.liked ? '♥ Liked' : '♡ Like'} · {article.likeCount}</button><button onClick={() => setSelectedArticle(article)}>View conversation</button><button className="listen-inline" onClick={() => toggleNarration(article)}>{playing === article.title ? '■ Stop narration' : '▶ Listen'}</button></div></div></article>)}</div></>)}
     {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open the full article in Read.</p></div></div><div className="listen-list">{articles.map((article, index) => <article className="listen-card" key={`${article.title}-${index}`}><button className={`play-button ${playing === article.title ? 'playing' : ''}`} aria-label={`${playing === article.title ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.title ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · ARTICLE</span><button className="listen-article-link" onClick={() => { setSelectedArticle(article); setTab('Read'); }}>{article.title}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">Article</span></article>)}</div></>}
     {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat preview</strong><small>Private messaging needs accounts, blocking, reporting, and moderation. This local demo is not sent to anyone.</small></span></div><div className="conversation-list"><span className="eyebrow">SAMPLE CONVERSATIONS</span>{['Mina Lee · Writer', 'Ari Flores · Essayist', 'Nina Okafor · Reader'].map((person, index) => <button className="conversation-row" key={person} onClick={() => setMessage(`Hello ${person.split(' ')[0]}! `)}><span className={`avatar chat-avatar chat-avatar-${index}`}>{person[0]}</span><span><strong>{person.split(' · ')[0]}</strong><small>{person.split(' · ')[1]} · sample profile</small></span><span className="conversation-arrow">↗</span></button>)}</div><div className="chat-messages">{messages.map((text, index) => <p className="chat-message" key={`${text}-${index}`}>{text}</p>)}</div><form className="chat-composer" onSubmit={sendMessage}><input aria-label="Demo message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a local demo message..." /><button className="button button-dark" type="submit">Send</button></form></div>}
-    {tab === 'My writing' && <div className="writing-home"><span className="studio-decoration"><Icon name="pen" size={30} /></span><h2>Every good article starts somewhere.</h2><p>Draft a Markdown article, then share it in the Read section. This preview keeps it in your browser only.</p><button className="button button-dark" onClick={() => { setTab('Read'); setDrafting(true); }}>Start writing <span>↗</span></button></div>}
+    {tab === 'My writing' && <div className="writing-home"><span className="studio-decoration"><Icon name="pen" size={30} /></span><h2>Every good article starts somewhere.</h2><p>Draft a Markdown article, then publish it to the Read section for everyone.</p><button className="button button-dark" onClick={() => { setTab('Read'); setDrafting(true); }}>Start writing <span>↗</span></button></div>}
   </div>;
 }

@@ -175,4 +175,22 @@ export class AdminService {
     if (!result.count) throw new NotFoundException('Comment not found');
     return { success: true };
   }
+
+  listRequests() {
+    return this.prisma.bookRequest.findMany({
+      include: {
+        user: {
+          select: { id: true, email: true, profile: { select: { name: true } } },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async deleteRequest(id: string) {
+    const result = await this.prisma.bookRequest.deleteMany({ where: { id } });
+    if (!result.count) throw new NotFoundException('Book request not found');
+    return { success: true };
+  }
 }

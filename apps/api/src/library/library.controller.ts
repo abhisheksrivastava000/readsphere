@@ -1,0 +1,117 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { Request } from 'express';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { LibraryService } from './library.service';
+import {
+  CreateBookRequestDto,
+  CreatePassageDto,
+  LogSessionDto,
+  SaveNoteDto,
+  SaveProgressDto,
+  UpdateGoalDto,
+  UpdateProfileDto,
+} from './dto/library.dto';
+
+type AuthedRequest = Request & { user: { id: string; email: string; role: string } };
+
+@Controller('me')
+@UseGuards(JwtAuthGuard)
+export class LibraryController {
+  constructor(private readonly library: LibraryService) {}
+
+  @Get('profile')
+  getProfile(@Req() req: AuthedRequest) {
+    return this.library.getProfile(req.user.id);
+  }
+
+  @Patch('profile')
+  updateProfile(@Req() req: AuthedRequest, @Body() dto: UpdateProfileDto) {
+    return this.library.updateProfile(req.user.id, dto);
+  }
+
+  @Get('passages')
+  listPassages(@Req() req: AuthedRequest, @Query('kind') kind?: string) {
+    return this.library.listPassages(req.user.id, kind);
+  }
+
+  @Post('passages')
+  createPassage(@Req() req: AuthedRequest, @Body() dto: CreatePassageDto) {
+    return this.library.createPassage(req.user.id, dto);
+  }
+
+  @Delete('passages/:id')
+  deletePassage(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.library.deletePassage(req.user.id, id);
+  }
+
+  @Get('notes')
+  listNotes(@Req() req: AuthedRequest) {
+    return this.library.listNotes(req.user.id);
+  }
+
+  @Post('notes')
+  saveNote(@Req() req: AuthedRequest, @Body() dto: SaveNoteDto) {
+    return this.library.saveNote(req.user.id, dto);
+  }
+
+  @Delete('notes/:id')
+  deleteNote(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.library.deleteNote(req.user.id, id);
+  }
+
+  @Get('goals')
+  getGoal(@Req() req: AuthedRequest) {
+    return this.library.getGoal(req.user.id);
+  }
+
+  @Put('goals')
+  setGoal(@Req() req: AuthedRequest, @Body() dto: UpdateGoalDto) {
+    return this.library.setGoal(req.user.id, dto);
+  }
+
+  @Post('goals/sessions')
+  logSession(@Req() req: AuthedRequest, @Body() dto: LogSessionDto) {
+    return this.library.logSession(req.user.id, dto);
+  }
+
+  @Get('requests')
+  listRequests(@Req() req: AuthedRequest) {
+    return this.library.listRequests(req.user.id);
+  }
+
+  @Post('requests')
+  createRequest(@Req() req: AuthedRequest, @Body() dto: CreateBookRequestDto) {
+    return this.library.createRequest(req.user.id, dto);
+  }
+
+  @Get('progress')
+  listProgress(@Req() req: AuthedRequest) {
+    return this.library.listProgress(req.user.id);
+  }
+
+  @Get('progress/:bookId')
+  getProgress(@Req() req: AuthedRequest, @Param('bookId') bookId: string) {
+    return this.library.getProgress(req.user.id, bookId);
+  }
+
+  @Put('progress/:bookId')
+  saveProgress(
+    @Req() req: AuthedRequest,
+    @Param('bookId') bookId: string,
+    @Body() dto: SaveProgressDto,
+  ) {
+    return this.library.saveProgress(req.user.id, bookId, dto);
+  }
+}

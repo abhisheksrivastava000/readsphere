@@ -4,6 +4,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { BooksModule } from './books/books.module';
 import { MeModule } from './me/me.module';
+import { LibraryModule } from './library/library.module';
+import { SpaceModule } from './space/space.module';
 import { AudiobooksModule } from './audiobooks/audiobooks.module';
 import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -15,6 +17,8 @@ import { AiModule } from './ai/ai.module';
     PrismaModule,
     AuthModule,
     MeModule,
+    LibraryModule,
+    SpaceModule,
     BooksModule,
     AudiobooksModule,
     AdminModule,

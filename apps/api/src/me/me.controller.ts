@@ -8,13 +8,6 @@ export class MeController {
   constructor(private readonly prisma: PrismaService) {}
 
   @UseGuards(JwtAuthGuard)
-  @Get('profile')
-  getProfile(@Req() req: Request) {
-    // req.user is populated by JwtStrategy.validate
-    return req.user;
-  }
-
-  @UseGuards(JwtAuthGuard)
   @Get('library')
   async getLibrary(@Req() req: Request & { user: { id: string } }) {
     const items = await this.prisma.libraryItem.findMany({

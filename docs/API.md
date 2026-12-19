@@ -107,6 +107,8 @@ script to create or rotate the super-admin account.
 | `DELETE` | `/admin/posts/:id` | Delete a post and its comments. |
 | `GET` | `/admin/comments` | List the latest 100 comments with author and post. |
 | `DELETE` | `/admin/comments/:id` | Delete a comment. |
+| `GET` | `/admin/requests` | List book requests sent by readers, newest first, with reader email and name. |
+| `DELETE` | `/admin/requests/:id` | Delete a book request. |
 
 Post and comment records are persisted in the API database. The current web preview's
 community content is stored locally in the browser and is not included in API moderation.

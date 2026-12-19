@@ -17,6 +17,7 @@ import {
 } from 'react-router-dom';
 import BookCover from './components/BookCover';
 import { Icon, type IconName } from './components/Icon';
+import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
 import { books, genres, type Book } from './data/books';
 import './checkout.css';
 import {
@@ -53,44 +54,6 @@ type PaymentOptions = {
   stripeUpi: boolean;
   razorpayKeyId: string | null;
 };
-
-type AuthTokens = { accessToken: string; refreshToken: string };
-
-async function responseError(response: Response) {
-  const body = await response.json().catch(() => null) as { message?: string | string[] } | null;
-  const message = body?.message;
-  return Array.isArray(message) ? message.join(', ') : message || `Request failed (${response.status}).`;
-}
-
-async function authenticatedFetch(path: string, init: RequestInit = {}) {
-  const accessToken = window.sessionStorage.getItem('readsphere-access-token');
-  const headers = new Headers(init.headers);
-  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-  let response = await fetch(path, { ...init, headers });
-  if (response.status === 401) {
-    const refreshToken = window.sessionStorage.getItem('readsphere-refresh-token');
-    if (refreshToken) {
-      const refreshed = await fetch('/auth/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      });
-      if (refreshed.ok) {
-        const tokens = await refreshed.json() as AuthTokens;
-        window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
-        window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
-        headers.set('Authorization', `Bearer ${tokens.accessToken}`);
-        response = await fetch(path, { ...init, headers });
-      } else {
-        window.sessionStorage.removeItem('readsphere-access-token');
-        window.sessionStorage.removeItem('readsphere-refresh-token');
-      }
-    } else {
-      window.sessionStorage.removeItem('readsphere-access-token');
-    }
-  }
-  return response;
-}
 
 const coverStyles = [
   ['cover-rose', 'island'],
@@ -612,12 +575,37 @@ function BookDetailPage({ catalog, shelfIds, wishlistIds, onOpenSample, onToggle
 function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample, onToggleWishlist, onAddSample, onNotify, onPurchase, onDownload }: {
   book: Book; isOnShelf: boolean; related: Book[]; wishlistIds: string[]; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onPurchase: (book: Book) => void; onDownload: (id: string) => void;
 }) {
-  const [rating, setRating] = useState<number>(() => Number(window.localStorage.getItem(`readsphere-rating-${book.id}`) ?? 0));
+  const [rating, setRating] = useState(0);
+  const [ratingSummary, setRatingSummary] = useState({ average: 0, count: 0 });
   const [comment, setComment] = useState('');
-  const [comments, setComments] = useState<{ body: string; author: string; createdAt: string }[]>(() => {
-    const saved = JSON.parse(window.localStorage.getItem(`readsphere-comments-${book.id}`) ?? '[]') as (string | { body: string; author: string; createdAt: string })[];
-    return saved.map((item) => typeof item === 'string' ? { body: item, author: 'Reader', createdAt: new Date().toISOString() } : item);
-  });
+  const [comments, setComments] = useState<{ id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean }[]>([]);
+  const [communityError, setCommunityError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setCommunityError('');
+    Promise.all([
+      apiJson<{ average: number; count: number; mine: number | null }>(`/books/${encodeURIComponent(book.id)}/ratings`),
+      apiJson<{ id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean }[]>(`/books/${encodeURIComponent(book.id)}/comments`),
+    ]).then(([summary, list]) => {
+      if (!active) return;
+      setRating(summary.mine ?? 0);
+      setRatingSummary({ average: summary.average, count: summary.count });
+      setComments(list);
+    }).catch((cause: unknown) => {
+      if (active) setCommunityError(cause instanceof Error ? cause.message : 'Could not load ratings and comments.');
+    });
+    return () => { active = false; };
+  }, [book.id]);
+  const rateBook = async (value: number) => {
+    try {
+      const summary = await apiJson<{ average: number; count: number; mine: number | null }>(`/books/${encodeURIComponent(book.id)}/ratings`, { method: 'PUT', body: JSON.stringify({ rating: value }) });
+      setRating(summary.mine ?? value);
+      setRatingSummary({ average: summary.average, count: summary.count });
+      setCommunityError('');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not save your rating.');
+    }
+  };
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
   const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
@@ -625,7 +613,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
   const [rentalOpen, setRentalOpen] = useState(false);
   const rentalMultiplier = rentalDays === 7 ? 1 : rentalDays === 14 ? 1.6 : 2.5;
   const rentalPrice = Math.min(book.price * 0.6, Math.max(1.49, book.wordCount / 1000 * 0.07 * rentalMultiplier));
-  const submitComment = (event: FormEvent) => {
+  const submitComment = async (event: FormEvent) => {
     event.preventDefault();
     const body = comment.trim();
     if (!body) return;
@@ -633,15 +621,29 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
       onNotify('Comments accept text only; media and embedded content are not allowed.');
       return;
     }
-    const next = [{ body: body.slice(0, 2000), author: 'Reader', createdAt: new Date().toISOString() }, ...comments];
-    setComments(next); window.localStorage.setItem(`readsphere-comments-${book.id}`, JSON.stringify(next)); setComment('');
+    try {
+      const created = await apiJson<{ id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean }>(`/books/${encodeURIComponent(book.id)}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: body.slice(0, 2000) }),
+      });
+      setComments((current) => [created, ...current]);
+      setComment('');
+      setCommunityError('');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not post your comment.');
+    }
   };
-  const deleteComment = (index: number) => {
+  const deleteComment = async (id: string) => {
     if (!window.confirm('Delete your comment?')) return;
-    const next = comments.filter((_, commentIndex) => commentIndex !== index);
-    setComments(next);
-    window.localStorage.setItem(`readsphere-comments-${book.id}`, JSON.stringify(next));
+    try {
+      await apiJson(`/books/${encodeURIComponent(book.id)}/comments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setComments((current) => current.filter((item) => item.id !== id));
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not delete the comment.');
+    }
   };
+  const shownRating = ratingSummary.count > 0 ? ratingSummary.average : book.rating;
+  const shownRatingCount = ratingSummary.count > 0 ? ratingSummary.count : book.ratingCount;
   return (
     <div className="detail-page">
       <Link to="/" className="back-link"><Icon name="arrow" size={17} /> Back to discover</Link>
@@ -651,7 +653,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
           <span className="eyebrow">{book.genre.toUpperCase()} <span className="eyebrow-dot">·</span> EDITOR'S PICK</span>
           <h1>{book.title}</h1>
           <p className="detail-author">by <span>{book.author}</span></p>
-          {book.rating > 0 && <div className="detail-rating"><span>★</span> <strong>{book.rating.toFixed(1)}</strong><span className="rating-divider">/</span><span>{book.ratingCount} reader ratings</span></div>}
+          {shownRating > 0 && <div className="detail-rating"><span>★</span> <strong>{shownRating.toFixed(1)}</strong><span className="rating-divider">/</span><span>{shownRatingCount} reader ratings</span></div>}
           <p className="detail-tagline">{book.tagline}</p>
           <p className="detail-description">{book.description}</p>
           <div className="detail-facts"><span><Icon name="clock" size={16} /> {book.readTime}</span>{book.wordCount > 0 && <span><Icon name="book" size={16} /> ~{book.wordCount.toLocaleString()} words</span>}{book.formats?.length ? <span><Icon name="book" size={16} /> {book.formats.join(' · ')}</span> : <span><Icon name="headphones" size={16} /> Audio planned</span>}</div>
@@ -674,8 +676,9 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
         </div>
       </section>
       <section className="book-community">
-        <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>Your rating is saved on this device.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => { setRating(star); window.localStorage.setItem(`readsphere-rating-${book.id}`, String(star)); }}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
-        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={submitComment}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item, index) => <article className="reader-comment" key={`${item.createdAt}-${index}`}><span className="avatar">R</span><div><strong>{item.author} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p><button className="reader-comment-delete" onClick={() => deleteComment(index)}>Delete comment</button></div></article>)}</div>
+        {communityError && <p className="catalog-preview-note" role="alert">{communityError}</p>}
+        <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>{ratingSummary.count > 0 ? `${ratingSummary.average.toFixed(1)} average from ${ratingSummary.count} reader rating${ratingSummary.count === 1 ? '' : 's'}. ` : 'Be the first to rate this book. '}Your rating is shared with other readers.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => void rateBook(star)}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
+        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={(event) => void submitComment(event)}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item) => <article className="reader-comment" key={item.id}><span className="avatar">{item.author.name.charAt(0).toUpperCase()}</span><div><strong>{item.author.name} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p>{item.mine && <button className="reader-comment-delete" onClick={() => void deleteComment(item.id)}>Delete comment</button>}</div></article>)}</div>
       </section>
       <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode is shown as the default. AI chat is not connected in this preview.</p></div><button className="button button-outline" onClick={() => setAiOpen((open) => !open)}>{aiOpen ? 'Close book chat' : 'Ask about this book'} <span>↗</span></button>{aiOpen && <div className="book-ai-form"><label className="spoiler-toggle"><input type="checkbox" defaultChecked /> Spoiler-safe · answers stop at your reading position</label><div className="prompt-chips">{['Discuss a character', 'Explain a theme', 'Recap so far'].map((prompt) => <button key={prompt} onClick={() => setAiPrompt(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onNotify('Book AI is not connected yet. Your prompt was not sent.'); setAiPrompt(''); }}><input aria-label="Question about this book" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={`Ask something about ${book.title}...`} /><button className="button button-dark" type="submit">Ask</button></form></div>}</section>
       <section className="detail-extra"><div className="detail-extra-copy"><span className="eyebrow">A NOTE FROM THE EDITORS</span><h2>For the days when<br />you want to get lost.</h2><p>We think the best stories meet you where you are, then leave you somewhere new. This one does both.</p></div><div className="quote-card"><span className="quote-mark">“</span><p>{book.tagline}</p><span>— from the ReadSphere editors</span></div></section>
@@ -1169,6 +1172,7 @@ function UploadedBookReader({ book }: { book: Book }) {
   const [epubLocations, setEpubLocations] = useState(0);
   const [epubLocationsLoading, setEpubLocationsLoading] = useState(false);
   const [epubLocation, setEpubLocation] = useState(0);
+  const [epubCurrentCfi, setEpubCurrentCfi] = useState('');
   const [epubToc, setEpubToc] = useState<EpubTocItem[]>([]);
   const [epubCurrentHref, setEpubCurrentHref] = useState('');
   const [pdfLayoutVersion, setPdfLayoutVersion] = useState(0);
@@ -1252,21 +1256,21 @@ function UploadedBookReader({ book }: { book: Book }) {
       selection?.addRange(range);
     }
   };
-  const saveSelectedPassage = (kind: 'highlight' | 'quote') => {
-    const key = kind === 'highlight' ? 'readsphere-highlights' : 'readsphere-quotes';
+  const saveSelectedPassage = async (kind: 'highlight' | 'quote') => {
+    if (!selectedText.trim()) return;
     try {
-      const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]') as unknown;
-      if (!Array.isArray(saved)) throw new Error('Saved passages could not be read.');
-      const entry = {
-        text: selectedText,
-        bookId: book.id,
-        bookTitle: book.title,
-        author: book.author,
-        chapter: format === 'PDF' ? `Page ${pdfPageNumber}` : 'Current reading position',
-        color: 'sage',
-        createdAt: new Date().toISOString(),
-      };
-      window.localStorage.setItem(key, JSON.stringify([entry, ...saved]));
+      await apiJson('/me/passages', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: kind === 'highlight' ? 'HIGHLIGHT' : 'QUOTE',
+          text: selectedText,
+          bookId: book.id,
+          bookTitle: book.title,
+          author: book.author,
+          chapter: format === 'PDF' ? `Page ${pdfPageNumber}` : 'Current reading position',
+          color: 'sage',
+        }),
+      });
       setSelectionMessage(kind === 'highlight' ? 'Passage added to Highlights.' : 'Quote saved.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The selected passage could not be saved.');
@@ -1307,6 +1311,9 @@ function UploadedBookReader({ book }: { book: Book }) {
     const loadBook = async () => {
       try {
         if (!format) throw new Error('This book does not have a supported PDF or EPUB file.');
+        const savedProgress = await apiJson<{ position: string; percent: number } | null>(`/me/progress/${encodeURIComponent(book.id)}`)
+          .catch(() => null);
+        if (!active) return;
         const response = await authenticatedFetch(`/books/${encodeURIComponent(book.id)}/read`);
         if (!response.ok) throw new Error(await responseError(response));
         const file = await response.blob();
@@ -1322,6 +1329,12 @@ function UploadedBookReader({ book }: { book: Book }) {
           }
           pdfDocument.current = document;
           setPdfPageCount(document.numPages);
+          if (savedProgress?.position.startsWith('page:')) {
+            const savedPage = Number(savedProgress.position.slice(5));
+            if (Number.isInteger(savedPage) && savedPage >= 1) {
+              setPdfPageNumber(Math.min(savedPage, document.numPages));
+            }
+          }
           setPdfReady(true);
           setLoading(false);
           return;
@@ -1353,8 +1366,9 @@ function UploadedBookReader({ book }: { book: Book }) {
         bookRendition.spread(pageMode === 'double' ? 'always' : 'none', 700);
         bookRendition.themes.fontSize(`${Math.round(zoom * 100)}%`);
         rendition.current = bookRendition;
-        bookRendition.on('relocated', (location: { start?: { location?: number; href?: string } } | undefined) => {
+        bookRendition.on('relocated', (location: { start?: { location?: number; href?: string; cfi?: string } } | undefined) => {
           if (typeof location?.start?.href === 'string') setEpubCurrentHref(location.start.href);
+          if (typeof location?.start?.cfi === 'string') setEpubCurrentCfi(location.start.cfi);
           const currentIndex = location?.start?.location;
           if (epubLocationsReady && typeof currentIndex === 'number' && Number.isInteger(currentIndex) && currentIndex >= 0) {
             setEpubLocation(currentIndex);
@@ -1363,7 +1377,9 @@ function UploadedBookReader({ book }: { book: Book }) {
         bookRendition.on('selected', (_range: string, contents: { window: Window }) => {
           captureSelection(contents.window.getSelection());
         });
-        await bookRendition.display();
+        const savedCfi = savedProgress?.position.startsWith('cfi:') ? savedProgress.position.slice(4) : '';
+        if (savedCfi && isEpubCfi(savedCfi)) await bookRendition.display(savedCfi);
+        else await bookRendition.display();
         setEpubLocationsLoading(true);
         void publication.locations.generate(1_000).then(async (generatedLocations) => {
           if (!active) return;
@@ -1423,6 +1439,28 @@ function UploadedBookReader({ book }: { book: Book }) {
     if (format !== 'EPUB') return;
     rendition.current?.themes.fontSize(`${Math.round(zoom * 100)}%`);
   }, [format, zoom]);
+
+  useEffect(() => {
+    if (loading || !book.id) return;
+    let position = '';
+    let percent = 0;
+    if (format === 'PDF') {
+      if (!pdfReady || pdfPageCount === 0) return;
+      position = `page:${pdfPageNumber}`;
+      percent = Math.min(100, Math.round((pdfPageNumber / pdfPageCount) * 100));
+    } else {
+      if (!epubCurrentCfi) return;
+      position = `cfi:${epubCurrentCfi}`;
+      percent = epubLocations > 0 ? Math.min(100, Math.round(((epubLocation + 1) / epubLocations) * 100)) : 0;
+    }
+    const timer = window.setTimeout(() => {
+      void apiJson(`/me/progress/${encodeURIComponent(book.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ position, percent }),
+      }).catch(() => undefined);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [book.id, epubCurrentCfi, epubLocation, epubLocations, format, loading, pdfPageCount, pdfPageNumber, pdfReady]);
 
   useEffect(() => {
     const handleResize = () => setPdfLayoutVersion((version) => version + 1);
@@ -1682,17 +1720,42 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
       setAssistantQuestion('');
     }, 0);
   };
-  const savePassage = (kind: 'highlight' | 'quote' | 'note') => {
-    const key = kind === 'highlight' ? 'readsphere-highlights' : kind === 'quote' ? 'readsphere-quotes' : 'readsphere-notes';
-    const existing = JSON.parse(window.localStorage.getItem(key) ?? '[]') as (string | { title: string; body: string; updated: string; bookId?: string; bookTitle?: string; author?: string; chapter?: string; color?: string; text?: string; createdAt?: string })[];
-    const passage = { text: selection, bookId: book.id, bookTitle: book.title, author: book.author, chapter: 'Chapter One', color: 'sage', createdAt: new Date().toISOString() };
-    const next = kind === 'note' ? [{ title: `Note from ${book.title}`, body: selection, updated: new Date().toLocaleDateString() }, ...existing] : [passage, ...existing];
-    window.localStorage.setItem(key, JSON.stringify(next));
-    onSave(kind === 'highlight' ? 'Passage added to Highlights' : kind === 'quote' ? 'Quote saved' : 'Passage saved to your Notepad');
-    setSelection('');
-    setSelectionContext('');
-    setDictionary('');
-    window.getSelection()?.removeAllRanges();
+  const savePassage = async (kind: 'highlight' | 'quote' | 'note') => {
+    if (!selection.trim()) return;
+    try {
+      if (kind === 'note') {
+        await apiJson('/me/notes', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: `Note from ${book.title}`,
+            subtitle: `by ${book.author}`,
+            body: selection,
+            bookId: book.id,
+            bookTitle: book.title,
+          }),
+        });
+      } else {
+        await apiJson('/me/passages', {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: kind === 'highlight' ? 'HIGHLIGHT' : 'QUOTE',
+            text: selection,
+            bookId: book.id,
+            bookTitle: book.title,
+            author: book.author,
+            chapter: 'Chapter One',
+            color: 'sage',
+          }),
+        });
+      }
+      onSave(kind === 'highlight' ? 'Passage added to Highlights' : kind === 'quote' ? 'Quote saved' : 'Passage saved to your Notepad');
+      setSelection('');
+      setSelectionContext('');
+      setDictionary('');
+      window.getSelection()?.removeAllRanges();
+    } catch (cause) {
+      onSave(cause instanceof Error ? cause.message : 'The selected passage could not be saved.');
+    }
   };
   const clearSelection = () => {
     setSelection('');

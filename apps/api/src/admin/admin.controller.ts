@@ -90,4 +90,14 @@ export class AdminController {
   deleteComment(@Param('id', ParseUUIDPipe) id: string) {
     return this.adminService.deleteComment(id);
   }
+
+  @Get('requests')
+  listRequests() {
+    return this.adminService.listRequests();
+  }
+
+  @Delete('requests/:id')
+  deleteRequest(@Param('id', ParseUUIDPipe) id: string) {
+    return this.adminService.deleteRequest(id);
+  }
 }

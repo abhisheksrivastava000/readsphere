@@ -38,8 +38,16 @@ type AdminComment = {
   post: { id: string; title: string };
 };
 
+type AdminRequest = {
+  id: string;
+  title: string;
+  author: string;
+  createdAt: string;
+  user: { id: string; email: string; profile: { name: string | null } | null };
+};
+
 type Stats = { books: number; users: number; posts: number; comments: number };
-type View = 'overview' | 'books' | 'users' | 'posts' | 'comments';
+type View = 'overview' | 'books' | 'users' | 'posts' | 'comments' | 'requests';
 
 const emptyStats: Stats = { books: 0, users: 0, posts: 0, comments: 0 };
 
@@ -131,6 +139,7 @@ export default function App() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [posts, setPosts] = useState<AdminPost[]>([]);
   const [comments, setComments] = useState<AdminComment[]>([]);
+  const [requests, setRequests] = useState<AdminRequest[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -147,18 +156,20 @@ export default function App() {
   }, []);
 
   const loadData = useCallback(async (accessToken: string) => {
-    const [nextStats, nextBooks, nextUsers, nextPosts, nextComments] = await Promise.all([
+    const [nextStats, nextBooks, nextUsers, nextPosts, nextComments, nextRequests] = await Promise.all([
       request<Stats>('/admin/stats', accessToken),
       request<AdminBook[]>('/admin/books', accessToken),
       request<AdminUser[]>('/admin/users', accessToken),
       request<AdminPost[]>('/admin/posts', accessToken),
       request<AdminComment[]>('/admin/comments', accessToken),
+      request<AdminRequest[]>('/admin/requests', accessToken),
     ]);
     setStats(nextStats);
     setBooks(nextBooks);
     setUsers(nextUsers);
     setPosts(nextPosts);
     setComments(nextComments);
+    setRequests(nextRequests);
   }, []);
 
   useEffect(() => {
@@ -261,11 +272,13 @@ export default function App() {
     { id: 'users', label: 'Users', icon: '♙' },
     { id: 'posts', label: 'Posts', icon: '▧' },
     { id: 'comments', label: 'Comments', icon: '☷' },
+    { id: 'requests', label: 'Requests', icon: '✉' },
   ];
   const filteredUsers = users.filter((user) => `${user.email} ${user.id}`.toLowerCase().includes(search.toLowerCase()));
   const filteredBooks = books.filter((book) => `${book.title} ${book.subtitle || ''}`.toLowerCase().includes(search.toLowerCase()));
   const filteredPosts = posts.filter((post) => `${post.title} ${post.user.email} ${post.body}`.toLowerCase().includes(search.toLowerCase()));
   const filteredComments = comments.filter((comment) => `${comment.body} ${comment.user.email} ${comment.post.title}`.toLowerCase().includes(search.toLowerCase()));
+  const filteredRequests = requests.filter((item) => `${item.title} ${item.author} ${item.user.email} ${item.user.profile?.name || ''}`.toLowerCase().includes(search.toLowerCase()));
   const pageTitle = navItems.find((item) => item.id === view)?.label || 'Overview';
 
   return (
@@ -278,6 +291,7 @@ export default function App() {
             <button key={item.id} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => { setView(item.id); setSearch(''); }}>
               <span className="nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
               {item.id === 'posts' && posts.length > 0 && <span className="nav-count">{posts.length}</span>}
+              {item.id === 'requests' && requests.length > 0 && <span className="nav-count">{requests.length}</span>}
             </button>
           ))}
         </nav>
@@ -294,7 +308,7 @@ export default function App() {
         </header>
         <div className="page-content">
           <div className="page-heading">
-            <div><p className="eyebrow">READSPHERE CONTROL CENTER</p><h1>{view === 'overview' ? 'Good to see you.' : pageTitle}</h1><p className="page-subtitle">{view === 'overview' ? 'A clear view of your catalog and community.' : view === 'books' ? 'Add new titles and manage files in your library.' : view === 'users' ? 'Review accounts and manage access to the community.' : `Review and moderate community ${view}.`}</p></div>
+            <div><p className="eyebrow">READSPHERE CONTROL CENTER</p><h1>{view === 'overview' ? 'Good to see you.' : pageTitle}</h1><p className="page-subtitle">{view === 'overview' ? 'A clear view of your catalog and community.' : view === 'books' ? 'Add new titles and manage files in your library.' : view === 'users' ? 'Review accounts and manage access to the community.' : view === 'requests' ? 'Reader requests for books to add to the catalog.' : `Review and moderate community ${view}.`}</p></div>
             {view === 'books' && <button className="button button-primary" onClick={() => document.getElementById('book-title')?.focus()}><span>＋</span> Add a book</button>}
           </div>
           {error && <div className="alert alert-error" role="alert">{error}</div>}
@@ -361,6 +375,12 @@ export default function App() {
           {view === 'posts' && (
             <section className="panel-card table-card"><div className="section-title table-heading"><div><p className="eyebrow">COMMUNITY MODERATION</p><h2>Posts <span className="title-count">{posts.length}</span></h2></div><input className="table-search" aria-label="Search posts" placeholder="Search posts…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
               <div className="moderation-list">{filteredPosts.length ? filteredPosts.map((post) => <article className="moderation-card" key={post.id}><div className="moderation-header"><span className="recent-avatar">{post.user.email.charAt(0).toUpperCase()}</span><span className="row-main"><strong>{post.user.email}</strong><small>{formatDate(post.createdAt)} · {post._count.comments} comments</small></span><button className="danger-button" onClick={() => { if (window.confirm(`Delete “${post.title}” and its comments?`)) void runAction(() => request(`/admin/posts/${post.id}`, token, { method: 'DELETE' }), 'Post and its comments deleted.'); }}>Delete post</button></div><h3>{post.title}</h3><p className="moderation-body">{post.body}</p></article>) : <div className="empty-note">No posts found. Only posts stored in the community API are shown here.</div>}</div>
+            </section>
+          )}
+
+          {view === 'requests' && (
+            <section className="panel-card table-card"><div className="section-title table-heading"><div><p className="eyebrow">CATALOG REQUESTS</p><h2>Requests <span className="title-count">{requests.length}</span></h2></div><input className="table-search" aria-label="Search requests" placeholder="Search title, author or reader…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+              <div className="moderation-list">{filteredRequests.length ? filteredRequests.map((item) => <article className="moderation-card" key={item.id}><div className="moderation-header"><span className="recent-avatar">{item.user.email.charAt(0).toUpperCase()}</span><span className="row-main"><strong>{item.user.profile?.name || item.user.email}</strong><small>{item.user.email} · {formatDate(item.createdAt)}</small></span><button className="danger-button" onClick={() => { if (window.confirm(`Delete the request for “${item.title}”?`)) void runAction(() => request(`/admin/requests/${item.id}`, token, { method: 'DELETE' }), 'Book request deleted.'); }}>Delete request</button></div><h3>{item.title}</h3><p className="moderation-body">Author: {item.author || 'Not specified'}</p></article>) : <div className="empty-note">No book requests yet. Requests sent from the reader app appear here.</div>}</div>
             </section>
           )}
 

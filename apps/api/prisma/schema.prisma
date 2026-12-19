@@ -33,6 +33,19 @@ model User {
   refreshTokens    RefreshToken[]
   posts            Post[]
   comments         Comment[]
+  passages         Passage[]
+  notes            Note[]
+  readingGoal      ReadingGoal?
+  readingSessions  ReadingSession[]
+  bookRatings      BookRating[]
+  bookComments     BookComment[]
+  bookRequests     BookRequest[]
+  readingProgress  ReadingProgress[]
+  articles         Article[]
+  articleLikes     ArticleLike[]
+  articleComments  ArticleComment[]
+  following        AuthorFollow[]   @relation("Following")
+  followers        AuthorFollow[]   @relation("Followers")
 }
 
 enum Role {
@@ -48,6 +61,7 @@ model UserProfile {
   id        String @id @default(uuid())
   userId    String @unique
   name      String?
+  bio       String?
   avatarUrl String?
   phone     String?
   language  String?
@@ -162,4 +176,169 @@ model Comment {
   @@index([createdAt])
   @@index([postId])
   @@index([userId])
+}
+
+enum PassageKind {
+  HIGHLIGHT
+  QUOTE
+}
+
+model Passage {
+  id        String      @id @default(uuid())
+  userId    String
+  kind      PassageKind
+  bookId    String
+  bookTitle String
+  author    String      @default("")
+  chapter   String      @default("")
+  color     String      @default("sage")
+  text      String
+  createdAt DateTime    @default(now())
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, createdAt])
+}
+
+model Note {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  subtitle  String   @default("")
+  body      String   @default("")
+  authors   String[] @default([])
+  bookId    String?
+  bookTitle String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, updatedAt])
+}
+
+model ReadingGoal {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  target    Int      @default(12)
+  unit      String   @default("books")
+  period    String   @default("year")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ReadingSession {
+  id        String   @id @default(uuid())
+  userId    String
+  amount    Int      @default(1)
+  unit      String   @default("books")
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, unit, createdAt])
+}
+
+model BookRating {
+  id        String   @id @default(uuid())
+  userId    String
+  bookId    String
+  rating    Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+  @@index([bookId])
+}
+
+model BookComment {
+  id        String   @id @default(uuid())
+  userId    String
+  bookId    String
+  body      String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([bookId, createdAt])
+  @@index([userId])
+}
+
+model BookRequest {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  author    String   @default("")
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model ReadingProgress {
+  id        String   @id @default(uuid())
+  userId    String
+  bookId    String
+  position  String
+  percent   Float    @default(0)
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+}
+
+enum ArticleStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Article {
+  id        String            @id @default(uuid())
+  authorId  String
+  title     String
+  subtitle  String            @default("")
+  category  String            @default("Your writing")
+  body      String
+  status    ArticleStatus     @default(PUBLISHED)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  author    User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  likes     ArticleLike[]
+  comments  ArticleComment[]
+
+  @@index([status, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model ArticleLike {
+  id        String   @id @default(uuid())
+  articleId String
+  userId    String
+  createdAt DateTime @default(now())
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, userId])
+}
+
+model ArticleComment {
+  id        String   @id @default(uuid())
+  articleId String
+  userId    String
+  body      String
+  createdAt DateTime @default(now())
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([articleId, createdAt])
+  @@index([userId])
+}
+
+model AuthorFollow {
+  id         String   @id @default(uuid())
+  followerId String
+  authorId   String
+  createdAt  DateTime @default(now())
+  follower   User     @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  author     User     @relation("Followers", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, authorId])
 }
