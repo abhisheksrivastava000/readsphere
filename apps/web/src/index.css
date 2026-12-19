@@ -892,6 +892,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .google-login { height: 39px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid #e4e6df; border-radius: 5px; background: #fff; color: #50574c; font-size: 10px; cursor: pointer; }
 .google-login:hover { background: #f6f7f3; }
 .google-login > :first-child { color: #70835f; font-weight: 700; }
+.google-login:disabled { opacity: .6; cursor: not-allowed; }
+.checkout-google { width: 100%; margin-bottom: 10px; }
 .auth-divider { display: flex; align-items: center; gap: 10px; color: #a0a397; font-size: 7px; letter-spacing: .9px; }
 .auth-divider::before, .auth-divider::after { flex: 1; height: 1px; background: #eaebe5; content: ''; }
 .auth-methods form { display: grid; gap: 12px; }

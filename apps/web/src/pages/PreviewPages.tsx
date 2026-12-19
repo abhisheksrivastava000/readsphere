@@ -748,12 +748,51 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const googleErrorHandled = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
   const returnLocation = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
   const returnTo = returnLocation?.pathname?.startsWith('/') && !returnLocation.pathname.startsWith('//')
     ? `${returnLocation.pathname}${returnLocation.search ?? ''}${returnLocation.hash ?? ''}`
     : '/';
+  useEffect(() => {
+    const callbackTokens = new URLSearchParams(window.location.hash.slice(1));
+    const accessToken = callbackTokens.get('accessToken');
+    const refreshToken = callbackTokens.get('refreshToken');
+    if (accessToken && refreshToken) {
+      const callbackReturnTo = callbackTokens.get('returnTo');
+      const destination = callbackReturnTo?.startsWith('/') && !callbackReturnTo.startsWith('//')
+        ? callbackReturnTo
+        : returnTo;
+      window.sessionStorage.setItem('readsphere-access-token', accessToken);
+      window.sessionStorage.setItem('readsphere-refresh-token', refreshToken);
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      onAuthenticated();
+      navigate(destination, { replace: true });
+      return;
+    }
+
+    const googleError = new URLSearchParams(location.search).get('google_error');
+    if (googleError && !googleErrorHandled.current) {
+      googleErrorHandled.current = true;
+      const message = googleError === 'access_denied'
+        ? 'Google sign-in was cancelled.'
+        : googleError === 'account_blocked'
+          ? 'This account has been blocked. Please contact support.'
+          : googleError === 'not_configured'
+            ? 'Google sign-in is not set up yet. Use email to sign in.'
+            : 'Could not sign in with Google. Please try again.';
+      setError(message);
+      onNotify(message);
+      navigate('/login', { replace: true, state: location.state });
+    }
+  }, [location.search, location.state, navigate, onAuthenticated, onNotify, returnTo]);
+
+  const startGoogleSignIn = () => {
+    const query = new URLSearchParams({ returnTo });
+    window.location.assign(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
@@ -791,7 +830,10 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
       <div className="login-copy"><span className="eyebrow">YOUR READING LIFE</span><h1>{mode === 'login' ? 'Welcome back.' : 'Make room for stories.'}</h1><p>Sign in to keep your shelf, notes, and reading progress together.</p></div>
       <div className="auth-preview">
         <div className="auth-methods">
-          <div className="auth-divider"><span>{mode === 'login' ? 'SIGN IN WITH EMAIL' : 'CREATE AN ACCOUNT'}</span></div>
+          <button className="google-login" type="button" onClick={startGoogleSignIn} disabled={busy}>
+            <span aria-hidden="true">G</span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
+          </button>
+          <div className="auth-divider"><span>OR CONTINUE WITH EMAIL</span></div>
           <form onSubmit={(event) => void submit(event)}>
             <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
             <label>Password<input required type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" minLength={10} /></label>

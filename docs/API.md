@@ -6,7 +6,14 @@
 |--------|----------|-------------|
 | `POST` | `/auth/register` | Register a new user. Body: `{ "email": string, "password": string }`. Returns `{ accessToken, refreshToken }`.
 | `POST` | `/auth/login` | Log in an existing user. Same body shape as register. Returns `{ accessToken, refreshToken }`.
+| `GET` | `/auth/google` | Start Google OAuth sign-in. Accepts an optional `returnTo` path and redirects to Google.
+| `GET` | `/auth/google/callback` | Google OAuth callback. Verifies the Google identity, creates or signs in the user, then redirects to the web login page with session tokens in the URL fragment.
 | `POST` | `/auth/refresh` | Exchange a valid refresh token for a new access/refresh pair. Body: `{ "refreshToken": string }`. Returns `{ accessToken, refreshToken }`.
+
+Google sign-in requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
+`GOOGLE_CALLBACK_URL` in the API environment. Register the callback URL as an
+authorized redirect URI for the Google OAuth client. `WEB_BASE_URL` controls
+where the API redirects after sign-in.
 
 ## User
 

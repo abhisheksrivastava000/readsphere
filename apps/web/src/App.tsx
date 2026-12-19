@@ -1920,6 +1920,17 @@ function CheckoutModal({ book, onClose, onPurchased }: {
         <p className="checkout-price">{formatBookPrice(book)}</p>
         {!authenticated ? <>
           <p>Sign in or create a reader account before purchasing.</p>
+          <button
+            className="google-login checkout-google"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const query = new URLSearchParams({ returnTo: `${window.location.pathname}${window.location.search}` });
+              window.location.assign(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
+            }}
+          >
+            <span aria-hidden="true">G</span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
+          </button>
           <form className="checkout-form" onSubmit={(event) => void authenticate(event)}>
             <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
             <label>Password<input required type="password" minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>

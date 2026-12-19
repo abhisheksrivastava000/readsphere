@@ -63,6 +63,12 @@ Edit `infra/.env` and set:
 - `ADMIN_EMAIL` to the email address you will use to sign in.
 - `ADMIN_PASSWORD` to a unique password of at least 12 characters.
 - `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` to unique random values.
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google OAuth client.
+- In Google Cloud Console, add the exact `GOOGLE_CALLBACK_URL` as an authorized
+  redirect URI. For local development, this is
+  `http://localhost:3000/auth/google/callback`.
+- Set `WEB_BASE_URL` to the customer web app origin (`http://localhost:5173`
+  locally). The API redirects back here after Google sign-in.
 
 The `.env` file is local and git-ignored; do not commit it or share its secrets.
 The seed script reads the admin credentials from this file, hashes the password,
