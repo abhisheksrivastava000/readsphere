@@ -253,18 +253,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .detail-page .book-row-section { margin-top: 0; }
 
 .reader-page { max-width: 210mm; margin: 0 auto; }
-.uploaded-reader { max-width: 1120px; }
+.uploaded-reader { max-width: 1280px; }
 .reader-toolbar { position: sticky; z-index: 10; top: 70px; display: flex; align-items: center; justify-content: space-between; min-height: 59px; border-bottom: 1px solid var(--line); background: rgba(248,248,244,.95); }
-.uploaded-reader-heading { max-width: 700px; margin: 35px auto 20px; }
-.uploaded-reader-heading h1 { margin: 0 0 5px; color: #343a30; font-family: var(--serif); font-size: 32px; font-weight: 400; }
-.uploaded-reader-heading p { margin: 0; color: #8d9287; font-size: 11px; }
-.uploaded-reader-status, .uploaded-reader-error { max-width: 700px; margin: 18px auto; color: #7d8378; font-size: 11px; }
+.uploaded-reader-toolbar { gap: 18px; }
+.reader-document-meta { min-width: 0; flex: 1 1 auto; display: flex; align-items: baseline; gap: 10px; overflow: hidden; }
+.reader-format-chip { flex: 0 0 auto; padding: 4px 7px; border-radius: 4px; background: #edf0e7; color: #65795b; font-size: 8px; font-weight: 700; letter-spacing: .8px; }
+.reader-document-meta strong { overflow: hidden; color: #3f483b; font-family: var(--serif); font-size: 15px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
+.reader-document-meta small { flex: 0 0 auto; color: #93988c; font-size: 9px; white-space: nowrap; }
+.uploaded-reader-status, .uploaded-reader-error { max-width: 760px; margin: 14px auto; color: #7d8378; font-size: 11px; }
 .uploaded-reader-error { padding: 14px; border: 1px solid #ecd7d0; border-radius: 7px; background: #fcf4f1; color: #9c5145; }
-.uploaded-epub-viewer { display: block; width: 100%; aspect-ratio: 210 / 297; border: 1px solid #e6e8df; border-radius: 8px; background: #fff; }
-.uploaded-epub-viewer { overflow: hidden; }
-.uploaded-pdf-page { display: flex; justify-content: center; min-height: 0; overflow: visible; padding: 0; }
-.uploaded-pdf-page canvas { display: block; flex: 0 0 auto; background: #fff; }
-.pdf-page-view { position: relative; flex: 0 0 auto; overflow: hidden; background: #fff; box-shadow: 0 3px 14px rgba(35, 40, 31, .12); }
+.uploaded-epub-viewer { display: block; width: 100%; height: 100%; overflow: hidden; background: #fffefb; }
+.pdf-page-view { position: relative; flex: 0 0 auto; overflow: hidden; background: #fff; }
 .pdf-page-view > canvas { position: absolute; inset: 0; }
 .pdf-text-layer { position: absolute; z-index: 1; overflow: hidden; line-height: 1; text-align: initial; transform-origin: 0 0; user-select: text; }
 .pdf-text-layer span { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; }
@@ -277,28 +276,48 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .pdf-reader-toolbar .pdf-page-slider { flex: 1 1 100px; min-width: 56px; max-width: 240px; height: 3px; accent-color: #718767; cursor: pointer; }
 .pdf-reader-toolbar .pdf-page-slider:disabled { opacity: .4; cursor: default; }
 .pdf-toolbar-spacer { flex: 1 0 8px; }
-.pdf-zoom-label { min-width: 38px; color: #7d8378; font-size: 10px; text-align: center; }
-.pdf-reader-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 12px 0 28px; }
-.pdf-reader-workspace.with-thumbnails { grid-template-columns: 112px minmax(0, 1fr); }
-.uploaded-pdf-page { justify-content: flex-start; gap: 12px; overflow: auto; padding: 6px; }
-.pdf-thumbnail-panel { display: grid; align-content: start; gap: 9px; max-height: min(74vh, 920px); overflow-y: auto; padding: 8px; border: 1px solid #e6e8df; border-radius: 7px; background: #f0f1ec; }
-.pdf-thumbnail-panel button { display: grid; justify-items: center; gap: 5px; padding: 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #777e71; font-size: 9px; cursor: pointer; }
-.pdf-thumbnail-panel button.active, .pdf-thumbnail-panel button:hover { border-color: #adbba4; background: #fff; color: #4f6848; }
+.pdf-zoom-label { min-width: 58px; color: #7d8378; font-size: 10px; text-align: center; }
+.reader-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; margin: 14px 0 10px; }
+.reader-workspace.with-side-panel { grid-template-columns: 148px minmax(0, 1fr); }
+.reader-main { min-width: 0; display: grid; gap: 10px; }
+.reader-desk { position: relative; display: flex; align-items: flex-start; justify-content: flex-start; min-height: 360px; overflow: auto; padding: 22px 46px; border: 1px solid #dfe3d9; border-radius: 12px; background: radial-gradient(circle at 50% 0, #f1f2ec 0, #e8ebe2 58%, #e2e6dc 100%); scrollbar-width: thin; }
+.reader-sheet { position: relative; flex: 0 0 auto; margin: 0 auto; overflow: hidden; border: 1px solid #e1e0d8; border-radius: 3px; background: #fffefb; box-shadow: 0 1px 2px rgba(45, 50, 40, .08), 0 12px 34px rgba(45, 50, 40, .14); }
+.pdf-sheet { display: flex; }
+.epub-sheet { padding: clamp(18px, 4vw, 40px) clamp(20px, 5vw, 44px); }
+.pdf-sheet.spread { gap: 14px; }
+.pdf-sheet.spread::after { position: absolute; z-index: 2; top: 0; bottom: 0; left: 50%; width: 14px; transform: translateX(-50%); background: linear-gradient(90deg, rgba(40, 44, 35, .08), rgba(255, 255, 255, .02) 42%, rgba(255, 255, 255, .02) 58%, rgba(40, 44, 35, .08)); content: ''; pointer-events: none; }
+.reader-sheet-placeholder { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: #969b8f; font-family: var(--serif); font-size: 14px; text-align: center; }
+.reader-sheet-placeholder.overlay { z-index: 1; background: rgba(255, 254, 251, .88); }
+.reader-side-nav { position: absolute; z-index: 3; top: 50%; width: 36px; height: 48px; transform: translateY(-50%); display: grid; place-items: center; border: 1px solid #d9dfd3; border-radius: 9px; background: rgba(251, 252, 248, .94); color: #5c6c54; font-size: 16px; cursor: pointer; box-shadow: 0 4px 12px rgba(45, 50, 40, .08); transition: background .18s, border-color .18s, color .18s; }
+.reader-side-nav.previous { left: 8px; }
+.reader-side-nav.next { right: 8px; }
+.reader-side-nav:hover:not(:disabled) { border-color: #aebda5; background: #fff; color: #3f573b; }
+.reader-side-nav:disabled { opacity: .3; cursor: default; }
+.reader-bottom-nav { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border: 1px solid #e0e4da; border-radius: 10px; background: #fbfbf8; box-shadow: 0 2px 10px rgba(45, 50, 40, .04); }
+.reader-bottom-nav .button { min-height: 34px; flex: 0 0 auto; padding: 0 13px; font-size: 10px; }
+.reader-bottom-nav .button:disabled { opacity: .4; cursor: default; transform: none; }
+.reader-bottom-status { flex: 1; min-width: 0; display: grid; gap: 6px; color: #7d8478; font-size: 9px; text-align: center; }
+.reader-progress-track { height: 4px; overflow: hidden; border-radius: 4px; background: #e3e7dd; }
+.reader-progress-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #879b7a, #62785a); transition: width .25s ease; }
+.pdf-thumbnail-panel { display: flex; flex-direction: column; gap: 8px; max-height: min(78vh, 960px); overflow: hidden; padding: 10px; border: 1px solid #e0e4da; border-radius: 12px; background: #f3f4ef; }
+.reader-side-heading { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; padding: 2px 2px 4px; color: #7d8678; font-size: 8px; font-weight: 700; letter-spacing: .9px; text-transform: uppercase; }
+.reader-side-heading button { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #7f877b; cursor: pointer; }
+.reader-side-heading button:hover { background: #e5e9e0; color: #495a44; }
+.reader-side-list { display: grid; align-content: start; gap: 9px; overflow-y: auto; scrollbar-width: thin; }
+.reader-side-list button { display: grid; justify-items: center; gap: 5px; padding: 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #777e71; font-size: 9px; cursor: pointer; }
+.reader-side-list button.active, .reader-side-list button:hover { border-color: #adbba4; background: #fff; color: #4f6848; }
 .pdf-thumbnail-canvas { display: block; background: #fff; box-shadow: 0 1px 5px rgba(35, 40, 31, .12); }
 .pdf-page-canvas { background: #fff; }
-.uploaded-epub-viewer { min-width: 0; height: min(74vh, 960px); min-height: 480px; }
-.epub-thumbnail-panel button { width: 100%; flex: initial; }
-.epub-thumbnail-card { box-sizing: border-box; width: 100%; min-height: 112px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px 8px; background: #fff; box-shadow: 0 1px 5px rgba(35, 40, 31, .1); text-align: left; }
+.reader-side-list .epub-thumbnail-card { box-sizing: border-box; width: 100%; min-height: 112px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px 8px; background: #fff; box-shadow: 0 1px 5px rgba(35, 40, 31, .1); text-align: left; }
 .epub-thumbnail-card small { color: #9a9e92; font-size: 7px; letter-spacing: .5px; }
 .epub-thumbnail-card strong { display: -webkit-box; overflow: hidden; color: #50584b; font-family: var(--serif); font-size: 10px; font-weight: 400; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .epub-thumbnail-card i { width: 90%; height: 2px; background: #e7e9e2; }
 .epub-thumbnail-card i:last-child { width: 65%; }
 .epub-thumbnail-empty { margin: 0; color: #777e71; font-size: 9px; line-height: 1.5; }
-.uploaded-reader:fullscreen { box-sizing: border-box; width: 100%; max-width: none; height: 100vh; overflow: auto; padding: 0 max(16px, 3vw) 24px; background: #f8f8f4; }
+.uploaded-reader:fullscreen { box-sizing: border-box; width: 100%; max-width: none; height: 100vh; overflow: auto; padding: 0 max(16px, 3vw) 20px; background: #f4f5f0; }
 .uploaded-reader:fullscreen .reader-toolbar { top: 0; }
 .uploaded-reader:fullscreen .pdf-reader-toolbar { top: 59px; }
-.uploaded-reader:fullscreen .uploaded-reader-heading { margin-top: 18px; }
-.uploaded-reader:fullscreen .pdf-thumbnail-panel { max-height: calc(100vh - 190px); }
+.uploaded-reader:fullscreen .pdf-thumbnail-panel { max-height: calc(100vh - 220px); }
 .reader-back { display: inline-flex; align-items: center; gap: 8px; color: #7d8378; font-size: 10px; }
 .reader-toolbar-actions { display: flex; align-items: center; gap: 7px; }
 .reader-sample-label { margin-right: 8px; padding: 5px 7px; border-radius: 3px; background: #edf0e7; color: #78866e; font-size: 8px; font-weight: 700; letter-spacing: .8px; }
@@ -414,11 +433,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .quote-card { padding: 13px 16px; }
   .quote-card p { font-size: 18px; }
   .reader-toolbar { top: 60px; min-height: 52px; }
-  .pdf-reader-toolbar { top: 112px; }
-  .pdf-reader-workspace.with-thumbnails { grid-template-columns: minmax(0, 1fr); }
-  .pdf-thumbnail-panel { display: flex; max-height: 155px; overflow-x: auto; overflow-y: hidden; }
-  .pdf-thumbnail-panel button { flex: 0 0 84px; }
-  .uploaded-pdf-page.double-page { gap: 8px; }
+  .pdf-reader-toolbar { top: 112px; flex-wrap: wrap; overflow-x: visible; row-gap: 4px; }
+  .pdf-reader-toolbar .pdf-page-slider { order: 2; flex: 1 1 100%; max-width: none; }
+  .uploaded-reader-toolbar { gap: 8px; }
+  .reader-document-meta { gap: 6px; }
+  .reader-document-meta strong { font-size: 13px; }
+  .reader-document-meta small { display: none; }
+  .reader-format-chip { padding: 3px 5px; font-size: 7px; }
+  .reader-toolbar-actions { gap: 3px; }
+  .uploaded-pdf-page-label { min-width: 36px; font-size: 9px; }
+  .pdf-zoom-label { min-width: 44px; }
+  .reader-workspace { margin-top: 10px; }
+  .reader-workspace.with-side-panel { grid-template-columns: minmax(0, 1fr); }
+  .pdf-thumbnail-panel { display: block; max-height: none; overflow: visible; padding: 8px; }
+  .reader-side-heading { margin-bottom: 6px; }
+  .reader-side-list { display: flex; gap: 8px; max-height: 150px; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; }
+  .reader-side-list button { flex: 0 0 78px; }
+  .reader-desk { min-height: 260px; padding: 14px 12px; }
+  .reader-side-nav { display: none; }
+  .reader-bottom-nav { gap: 8px; padding: 8px; }
+  .reader-bottom-nav .button { min-height: 32px; padding: 0 10px; font-size: 9px; }
+  .reader-bottom-status { font-size: 8px; }
   .reader-display-settings { top: 112px; }
   .reader-back span { display: none; }
   .reader-sample-label { margin-right: 2px; font-size: 7px; }
