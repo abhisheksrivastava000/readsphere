@@ -275,26 +275,58 @@ function RichEditor({
   const [pendingMedia, setPendingMedia] = useState<'image' | 'audio' | 'video' | 'attachment'>('attachment');
   const textArea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const undoStack = useRef<string[]>([]);
-  const redoStack = useRef<string[]>([]);
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const lastTypingAt = useRef(0);
+  const MAX_HISTORY = 100;
 
-  const updateBody = (next: string) => {
+  const restoreCaret = (position?: number) => {
+    window.requestAnimationFrame(() => {
+      const textarea = textArea.current;
+      if (!textarea) return;
+      textarea.focus();
+      const pos = Math.min(position ?? textarea.value.length, textarea.value.length);
+      textarea.setSelectionRange(pos, pos);
+    });
+  };
+
+  const updateBody = (next: string, coalesce = false) => {
     if (next === body) return;
-    undoStack.current.push(body);
-    redoStack.current = [];
+    const now = Date.now();
+    const merge = coalesce && lastTypingAt.current > 0 && now - lastTypingAt.current < 800;
+    if (!merge) setUndoStack((stack) => [...stack.slice(-(MAX_HISTORY - 1)), body]);
+    lastTypingAt.current = coalesce ? now : 0;
+    setRedoStack([]);
     setBody(next);
   };
   const undo = () => {
-    const previous = undoStack.current.pop();
+    const previous = undoStack[undoStack.length - 1];
     if (previous === undefined) return;
-    redoStack.current.push(body);
+    lastTypingAt.current = 0;
+    setUndoStack((stack) => stack.slice(0, -1));
+    setRedoStack((stack) => [...stack.slice(-(MAX_HISTORY - 1)), body]);
     setBody(previous);
+    restoreCaret(previous.length);
   };
   const redo = () => {
-    const next = redoStack.current.pop();
+    const next = redoStack[redoStack.length - 1];
     if (next === undefined) return;
-    undoStack.current.push(body);
+    lastTypingAt.current = 0;
+    setRedoStack((stack) => stack.slice(0, -1));
+    setUndoStack((stack) => [...stack.slice(-(MAX_HISTORY - 1)), body]);
     setBody(next);
+    restoreCaret(next.length);
+  };
+  const handleBodyKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redo(); else undo();
+    } else if (key === 'y') {
+      event.preventDefault();
+      redo();
+    }
   };
 
   const insertMarkdown = (before: string, after = '', fallback = '') => {
@@ -426,8 +458,8 @@ function RichEditor({
 
       <div className="rich-editor-toolbar" role="toolbar" aria-label="Markdown formatting">
         <div className="toolbar-cluster toolbar-history">
-          <button type="button" className="toolbar-icon" aria-label="Undo" title="Undo" disabled={!undoStack.current.length} onClick={undo}><ToolbarIcon name="undo" /></button>
-          <button type="button" className="toolbar-icon" aria-label="Redo" title="Redo" disabled={!redoStack.current.length} onClick={redo}><ToolbarIcon name="redo" /></button>
+          <button type="button" className="toolbar-icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!undoStack.length} onClick={undo}><ToolbarIcon name="undo" /></button>
+          <button type="button" className="toolbar-icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!redoStack.length} onClick={redo}><ToolbarIcon name="redo" /></button>
           <span className="toolbar-divider" />
         </div>
 
@@ -515,7 +547,7 @@ function RichEditor({
               {authorInputOpen && <div className="author-input-form"><input autoFocus aria-label="Author name" placeholder="Author name" value={authorInput} onChange={(event) => setAuthorInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setAuthorInputOpen(false); if (event.key === 'Enter') { event.preventDefault(); addAuthor(); } }} /><button type="button" onClick={addAuthor}>Add</button></div>}
               <button type="button" className="author-add" aria-label="Add author" title="Add author" onClick={() => setAuthorInputOpen(true)}>+</button>
             </div>
-            <textarea ref={textArea} className="rich-editor-body" aria-label="Article body" placeholder="Start writing..." value={body} style={{ fontSize }} onChange={(event) => updateBody(event.target.value)} />
+            <textarea ref={textArea} className="rich-editor-body" aria-label="Article body" placeholder="Start writing..." value={body} style={{ fontSize }} onChange={(event) => updateBody(event.target.value, true)} onKeyDown={handleBodyKeyDown} />
           </div>
         )}
         <input ref={fileInput} className="editor-file-input" type="file" onChange={attachFile} />
@@ -527,7 +559,7 @@ function RichEditor({
           <button type="button" aria-label="Version history" title="Version history" onClick={() => setEditorPanel(editorPanel === 'history' ? null : 'history')}>↶</button>
           <button type="button" aria-label="Editor information" title="Editor information" onClick={() => setEditorPanel(editorPanel === 'info' ? null : 'info')}>ⓘ</button>
         </div>
-        {editorPanel && <div className="editor-status-panel" role="status">{editorPanel === 'info' ? `${body.trim() ? body.trim().split(/\s+/).length : 0} words · ${body.length} characters` : editorPanel === 'history' ? `${undoStack.current.length} undo step${undoStack.current.length === 1 ? '' : 's'} available` : <label>Writing size <select value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))}><option value={18}>Small</option><option value={20}>Comfortable</option><option value={24}>Large</option></select></label>}</div>}
+        {editorPanel && <div className="editor-status-panel" role="status">{editorPanel === 'info' ? `${body.trim() ? body.trim().split(/\s+/).length : 0} words · ${body.length} characters` : editorPanel === 'history' ? `${undoStack.length} undo step${undoStack.length === 1 ? '' : 's'} available` : <label>Writing size <select value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))}><option value={18}>Small</option><option value={20}>Comfortable</option><option value={24}>Large</option></select></label>}</div>}
         <button type="button" className="rich-editor-settings" onClick={() => setEditorPanel(editorPanel === 'settings' ? null : 'settings')}><span>⚙</span> Settings</button>
       </footer>
     </form>
