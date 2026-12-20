@@ -19,7 +19,13 @@ where the API redirects after sign-in.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/me/profile` | Returns the authenticated user's profile (`id`, `email`, `role`). Requires `Authorization: Bearer <accessToken>`.
+| `GET` | `/me/profile` | Returns the authenticated user's profile (`id`, `email`, `role`). Requires `Authorization: Bearer <accessToken>`. |
+| `GET` | `/me/library` | List owned books with `hasEbook` and `hasAudio` flags. |
+| `GET` | `/me/rentals` | List the user's rentals with `active`, `expiresAt`, `kind` (`EBOOK` or `AUDIO`) and book details. |
+| `GET` | `/me/subscription` | Return the user's subscription (or `null`) and the available membership plans. |
+| `GET` | `/me/progress/:bookId` | Return the saved reading position for a book. |
+| `PUT` | `/me/progress/:bookId` | Save `{ "position": "page:2", "percent": 40 }` for sample books, or an EPUB CFI for uploaded books. |
+| `GET` | `/books/:id/rental-quote?kind=EBOOK&days=7` | Length-based rental price for an uploaded book. `kind` is `EBOOK` or `AUDIO`; `days` is 7, 14 or 30. |
 
 ## Books
 
@@ -27,8 +33,8 @@ where the API redirects after sign-in.
 |--------|----------|-------------|
 | `GET` | `/books/:id` | Publicly retrieve a book by UUID, including public file format metadata and prices. Storage keys are not returned. |
 | `GET` | `/books` | Publicly list catalog books with author, genre, formats, and prices. Supports optional pagination query params `skip` and `take` (maximum 100). |
-| `GET` | `/books/:id/download` | Download the purchased PDF or EPUB. Requires an authenticated account with a matching library entitlement. |
-| `GET` | `/me/library` | List the authenticated user's purchased books. Requires a bearer access token. |
+| `GET` | `/books/:id/download` | Download the purchased EPUB. Requires an owned ebook entitlement. PDF downloads stay disabled. |
+| `GET` | `/books/:id/read` | Stream the PDF or EPUB for an owned book, an active rental, an active subscription, or an owned audiobook. |
 
 ### Example Request (single book)
 ```bash
@@ -126,10 +132,10 @@ clients cannot set the purchase price.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/payments/options?currency=INR` | Publicly reports which configured providers can be offered for the currency. |
-| `POST` | `/payments/razorpay/orders` | Create or resume a Razorpay order. Body: `{ "bookId": "<UUID>" }`. |
+| `POST` | `/payments/razorpay/orders` | Create or resume a Razorpay order. Body: `{ "bookId": "<UUID>", "kind": "EBOOK" }`. Optional `kind`: `EBOOK`, `RENT_EBOOK`, `RENT_AUDIO`, `AUDIOBOOK`, `SUBSCRIPTION`. Rentals add `days` (7, 14 or 30); subscriptions add `plan` (`MONTHLY` or `YEARLY`) and need no `bookId`. |
 | `POST` | `/payments/razorpay/verify` | Verify a captured payment signature and provider-side payment details. Body: `{ "orderId", "paymentId", "signature" }`. |
 | `POST` | `/payments/razorpay/webhook` | Verify Razorpay `payment.captured` webhooks using `RAZORPAY_WEBHOOK_SECRET`. |
-| `POST` | `/payments/stripe/sessions` | Create or resume a Stripe Checkout session. Body: `{ "bookId": "<UUID>" }`. Returns a hosted checkout URL. |
+| `POST` | `/payments/stripe/sessions` | Create or resume a Stripe Checkout session. Uses the same body as Razorpay orders. Returns a hosted checkout URL. |
 | `GET` | `/payments/stripe/sessions/:sessionId` | Verify an authenticated user's Checkout session and grant the library entitlement only after payment. |
 | `POST` | `/payments/stripe/webhook` | Verify Stripe `checkout.session.completed` and `checkout.session.async_payment_succeeded` webhooks. |
 
@@ -142,9 +148,12 @@ provider dashboard. Set `WEB_BASE_URL` to the browser-facing customer app URL fo
 Stripe return/cancel URLs. See the [checkout setup guide](../README.md#configure-card-and-upi-checkout)
 for webhook setup instructions.
 
-Only uploaded PDF/EPUB books with a positive USD or INR price are purchasable.
-Audiobook pricing can be stored in the catalog, but audiobook files and purchase
-delivery are not implemented.
+Only uploaded PDF/EPUB books with a positive USD or INR price are purchasable or
+rentable. Rentals last 7, 14 or 30 days and end access automatically at `expiresAt`.
+Subscriptions unlock every uploaded ebook and audiobook while `status` is `ACTIVE`
+and `periodEnd` is in the future. Audiobook purchase grants audio access and enables
+read-aloud in the reader; stored audio files are planned for Phase 4. Sample preview
+books are not in the database and cannot be bought or rented.
 
 Apply database changes before starting the API:
 

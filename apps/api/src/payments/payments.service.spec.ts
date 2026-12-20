@@ -61,7 +61,7 @@ describe('PaymentsService', () => {
     } as Response);
 
     await expect(
-      service.createRazorpayOrder({ id: 'user-1', email: 'reader@example.com' }, 'book-1'),
+      service.createRazorpayOrder({ id: 'user-1', email: 'reader@example.com' }, { bookId: 'book-1' }),
     ).resolves.toMatchObject({
       id: 'razorpay-order',
       paymentOrderId: 'local-order',

@@ -1000,10 +1000,32 @@ export function DictionaryPage() {
   </div>;
 }
 
-export function SubscriptionPage() {
-  const [plan, setPlan] = useState('Monthly reader');
-  return <div className="listing-page feature-page"><PageIntro label="READ A LITTLE MORE" title="Rent & membership" description="Explore flexible access for the books on your list." /><DemoLabel />
-    <div className="plans-grid">{[{ name: '7-day rental', desc: 'A short escape with one book.', price: 'From $1.99' }, { name: '14-day rental', desc: 'A little more time to turn the pages.', price: 'From $3.49' }, { name: '30-day rental', desc: 'Settle in with a longer read.', price: 'From $5.99' }].map((item) => <article className={`plan-card ${plan === item.name ? 'plan-selected' : ''}`} key={item.name}><span className="eyebrow">BOOK RENTAL</span><h2>{item.name}</h2><p>{item.desc}</p><strong>{item.price}</strong><button className="button button-outline" onClick={() => setPlan(item.name)}>{plan === item.name ? 'Selected' : 'Choose duration'}</button></article>)}</div><p className="pricing-explainer">Rental pricing will be based on book length, rental period, and publisher terms. Prices above are examples only. No rental or payment is active.</p>
+type SubscriptionCheckout = { kind: 'SUBSCRIPTION'; plan: 'MONTHLY' | 'YEARLY'; title: string; priceCents: number; currency: string };
+type SubscriptionApi = {
+  subscription: { plan: 'MONTHLY' | 'YEARLY'; status: string; periodEnd: string; active: boolean } | null;
+  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; currency: string; days: number }[];
+};
+
+export function SubscriptionPage({ onCheckout }: { onCheckout: (request: SubscriptionCheckout) => void }) {
+  const [data, setData] = useState<SubscriptionApi | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<SubscriptionApi>('/me/subscription')
+      .then((result) => { if (active) { setData(result); setError(''); } })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load membership plans.')); });
+    return () => { active = false; };
+  }, []);
+  const activeSubscription = data?.subscription?.active ? data.subscription : null;
+  return <div className="listing-page feature-page">
+    <PageIntro label="READ A LITTLE MORE" title="Rent & membership" description="Rent one book for a short time, or unlock uploaded ebooks and audiobooks with a membership." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {activeSubscription && <section className="commerce-note"><strong>Membership active</strong><span> · {activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.</span></section>}
+    <div className="plans-grid">
+      {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access.</p><strong>{new Intl.NumberFormat(undefined, { style: 'currency', currency: plan.currency }).format(plan.priceCents / 100)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, priceCents: plan.priceCents, currency: plan.currency })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
+    </div>
+    {!data && !error && <p className="pricing-explainer">Loading membership plans…</p>}
+    <p className="pricing-explainer">Book rentals are priced by book length for 7, 14 or 30 days. Choose “Rent to read” or “Rent audiobook” on a book page. Access ends automatically when the rental period ends.</p>
   </div>;
 }
 

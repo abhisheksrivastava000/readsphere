@@ -42,6 +42,16 @@ export class BooksController {
     res.send(file.content);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get(':id/rental-quote')
+  async getRentalQuote(
+    @Param('id') id: string,
+    @Query('kind') kind?: string,
+    @Query('days') days?: string,
+  ) {
+    return this.booksService.getRentalQuote(id, kind, days);
+  }
+
   @Get(':id')
   async getBook(@Param('id') id: string) {
     return this.booksService.findOne(id);

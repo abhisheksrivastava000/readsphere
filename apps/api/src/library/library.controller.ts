@@ -96,6 +96,16 @@ export class LibraryController {
     return this.library.createRequest(req.user.id, dto);
   }
 
+  @Get('rentals')
+  listRentals(@Req() req: AuthedRequest) {
+    return this.library.listRentals(req.user.id);
+  }
+
+  @Get('subscription')
+  getSubscription(@Req() req: AuthedRequest) {
+    return this.library.getSubscription(req.user.id);
+  }
+
   @Get('progress')
   listProgress(@Req() req: AuthedRequest) {
     return this.library.listProgress(req.user.id);

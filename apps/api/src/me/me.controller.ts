@@ -15,6 +15,8 @@ export class MeController {
       orderBy: { purchasedAt: 'desc' },
       select: {
         bookId: true,
+        hasEbook: true,
+        hasAudio: true,
         purchasedAt: true,
         book: {
           select: {

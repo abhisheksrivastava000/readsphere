@@ -93,16 +93,20 @@ Done when: two browsers signed in as the same user see the same highlights, quot
 
 ## Phase 2 — Reading progress and commerce
 
-- [ ] Resume position for sample reader and EPUB/PDF reader (`GET/PUT /me/progress/:bookId`).
-- [ ] Model rentals and subscriptions: `Rental` (userId, bookId, startsAt, expiresAt, priceCents), `Subscription` (userId, plan, status, periodEnd).
-- [ ] Rental price quote API based on book word count/length; move the current formula from the web app to the API.
-- [ ] Checkout for rentals and subscriptions using existing Razorpay/Stripe verification.
-- [ ] Entitlement check reads library item, active rental, or active subscription.
-- [ ] Shelf shows owned and rented books with expiry dates.
-- [ ] Reader actions: buy ebook / rent ebook / buy audio / rent audio.
-- [ ] Audiobook purchase and delivery.
+- [x] Resume position for sample reader and EPUB/PDF reader (`GET/PUT /me/progress/:bookId`).
+- [x] Model rentals and subscriptions: `Rental` (userId, bookId, startsAt, expiresAt, priceCents), `Subscription` (userId, plan, status, periodEnd).
+- [x] Rental price quote API (`GET /books/:id/rental-quote`) based on uploaded file size; the web app no longer calculates rental prices.
+- [x] Checkout for rentals, audiobooks and subscriptions using existing Razorpay/Stripe verification (`kind` in order/session body).
+- [x] Entitlement check reads library item (`hasEbook`, `hasAudio`), active rental, or active subscription.
+- [x] Shelf shows owned, rented and membership books with expiry dates (`/me/library`, `/me/rentals`, `/me/subscription`).
+- [x] Reader actions: buy ebook / rent ebook / buy audiobook / rent audiobook on uploaded books.
+- [~] Audiobook purchase and delivery: purchase creates audio access and the reader supports read-aloud; stored audio generation and playback wait for Phase 4.
 
 Done when: a user can rent a book, see the expiry, read it until it expires, and loses access after expiry.
+
+Notes:
+- Migration `20261220103308_commerce_rentals` adds `Rental`, `Subscription`, `LibraryItem.hasEbook/hasAudio` and `PaymentOrder.kind/rentalDays/subscriptionPlan`; `PaymentOrder.bookId` is now optional for subscriptions.
+- Sample preview books still cannot be bought or rented. Only uploaded catalog books have checkout.
 
 ---
 

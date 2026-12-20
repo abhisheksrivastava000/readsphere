@@ -38,6 +38,12 @@ describe('BooksService', () => {
     libraryItem: {
       findUnique: jest.fn(),
     },
+    rental: {
+      findFirst: jest.fn(),
+    },
+    subscription: {
+      findUnique: jest.fn(),
+    },
   };
   const storageMock = {
     read: jest.fn().mockResolvedValue(Buffer.from('book file')),
@@ -53,6 +59,10 @@ describe('BooksService', () => {
     });
     prismaMock.book.findMany.mockResolvedValue([mockBook]);
     prismaMock.libraryItem.findUnique.mockReset();
+    prismaMock.rental.findFirst.mockReset();
+    prismaMock.rental.findFirst.mockResolvedValue(null);
+    prismaMock.subscription.findUnique.mockReset();
+    prismaMock.subscription.findUnique.mockResolvedValue(null);
     storageMock.read.mockClear();
     service = new BooksService(prisma, storageMock as unknown as BookStorageService);
   });

@@ -55,6 +55,55 @@ type PaymentOptions = {
   razorpayKeyId: string | null;
 };
 
+type CheckoutRequest = {
+  kind: 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION';
+  book?: Book;
+  days?: number;
+  plan?: 'MONTHLY' | 'YEARLY';
+  title: string;
+  priceCents: number;
+  currency: string;
+};
+
+type ActiveRental = {
+  id: string;
+  bookId: string;
+  kind: 'EBOOK' | 'AUDIO';
+  days: number;
+  priceCents: number;
+  currency: string;
+  startsAt: string;
+  expiresAt: string;
+  active: boolean;
+  book: CatalogBook | null;
+};
+
+type LibraryEntitlement = {
+  bookId: string;
+  hasEbook: boolean;
+  hasAudio: boolean;
+  purchasedAt: string;
+};
+
+type SubscriptionInfo = {
+  subscription: {
+    id: string;
+    plan: 'MONTHLY' | 'YEARLY';
+    status: string;
+    periodEnd: string;
+    priceCents: number;
+    currency: string;
+    active: boolean;
+  } | null;
+  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; currency: string; days: number }[];
+};
+
+type Entitlements = {
+  items: Record<string, { hasEbook: boolean; hasAudio: boolean }>;
+  rentals: ActiveRental[];
+  subscription: SubscriptionInfo['subscription'];
+};
+
 const coverStyles = [
   ['cover-rose', 'island'],
   ['cover-sage', 'sun'],
@@ -97,6 +146,13 @@ function formatBookPrice(book: Book, price = book.price) {
   }).format(price);
 }
 
+function formatMoney(priceCents: number, currency: string) {
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: currency || 'USD',
+  }).format(priceCents / 100);
+}
+
 function readIds(key: string) {
   const stored = window.localStorage.getItem(key);
   return stored ? stored.split(',').filter(Boolean) : [];
@@ -111,7 +167,8 @@ function AppContent() {
   const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('readsphere-theme') === 'dark');
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState('');
-  const [checkoutBook, setCheckoutBook] = useState<Book | null>(null);
+  const [checkoutRequest, setCheckoutRequest] = useState<CheckoutRequest | null>(null);
+  const [entitlements, setEntitlements] = useState<Entitlements>({ items: {}, rentals: [], subscription: null });
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuPosition, setAccountMenuPosition] = useState({ left: 0, bottom: 0 });
@@ -185,20 +242,28 @@ function AppContent() {
     window.localStorage.setItem('readsphere-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  useEffect(() => {
+  const loadEntitlements = useCallback(async () => {
     if (!window.sessionStorage.getItem('readsphere-access-token')) return;
-    authenticatedFetch('/me/library')
-      .then(async (response) => {
-        if (!response.ok) throw new Error(await responseError(response));
-        return response.json() as Promise<{ bookId: string }[]>;
-      })
-      .then((items) => {
-        setShelfIds((current) => [...new Set([...current, ...items.map((item) => item.bookId)])]);
-      })
-      .catch((error: unknown) => {
-        setToast(error instanceof Error ? `Could not load your purchases: ${error.message}` : 'Could not load your purchases.');
+    try {
+      const [library, rentals, subscriptionInfo] = await Promise.all([
+        apiJson<LibraryEntitlement[]>('/me/library'),
+        apiJson<ActiveRental[]>('/me/rentals'),
+        apiJson<SubscriptionInfo>('/me/subscription'),
+      ]);
+      setEntitlements({
+        items: Object.fromEntries(library.map((item) => [item.bookId, { hasEbook: item.hasEbook, hasAudio: item.hasAudio }])),
+        rentals: rentals.filter((rental) => rental.active),
+        subscription: subscriptionInfo.subscription?.active ? subscriptionInfo.subscription : null,
       });
-  }, [location.pathname]);
+      setShelfIds((current) => [...new Set([...current, ...library.map((item) => item.bookId)])]);
+    } catch (error: unknown) {
+      setToast(error instanceof Error ? `Could not load your library access: ${error.message}` : 'Could not load your library access.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEntitlements();
+  }, [location.pathname, loadEntitlements]);
 
   useEffect(() => {
     let active = true;
@@ -247,7 +312,7 @@ function AppContent() {
     setAuthenticated(false);
     setMoreOpen(false);
     setAccountMenuOpen(false);
-    setCheckoutBook(null);
+    setCheckoutRequest(null);
     navigate('/login', { replace: true });
 
     if (!refreshToken) return;
@@ -291,10 +356,19 @@ function AppContent() {
     setShelfIds((current) => current.filter((item) => item !== id));
     notify('Book removed from your shelf');
   };
-  const addPurchasedBook = (id: string) => {
-    setShelfIds((current) => current.includes(id) ? current : [...current, id]);
-    setCheckoutBook(null);
-    notify('Payment confirmed. The ebook is now in your library.');
+  const completeCheckout = (bookId: string | null, kind = 'EBOOK') => {
+    if (bookId) setShelfIds((current) => current.includes(bookId) ? current : [...current, bookId]);
+    setCheckoutRequest(null);
+    void loadEntitlements();
+    notify(
+      kind === 'SUBSCRIPTION'
+        ? 'Payment confirmed. Your membership is active.'
+        : kind === 'RENT_EBOOK' || kind === 'RENT_AUDIO'
+          ? 'Payment confirmed. Your rental is active until it expires.'
+          : kind === 'AUDIOBOOK'
+            ? 'Payment confirmed. The audiobook is now in your library.'
+            : 'Payment confirmed. The ebook is now in your library.',
+    );
   };
   const downloadBook = async (id: string) => {
     const response = await authenticatedFetch(`/books/${encodeURIComponent(id)}/download`);
@@ -316,10 +390,13 @@ function AppContent() {
   const openSample = (id: string) => {
     const book = catalogBooks.find((item) => item.id === id);
     if (book?.uploaded) {
-      if (shelfIds.includes(id)) {
+      const owned = entitlements.items[id];
+      const rented = entitlements.rentals.some((rental) => rental.bookId === id);
+      const canRead = Boolean(owned?.hasEbook || owned?.hasAudio) || rented || Boolean(entitlements.subscription);
+      if (canRead) {
         navigate(`/reader/${id}`);
       } else {
-        notify('Purchase this ebook to read it in your library.');
+        notify('Buy, rent or subscribe to read this ebook.');
       }
       return;
     }
@@ -353,7 +430,7 @@ function AppContent() {
         <div className="sidebar-label">YOUR LIBRARY</div>
         <nav className="side-nav" aria-label="Main navigation">
           <NavLink end to="/" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="store" />Store</NavLink>
-          <NavLink to="/shelf" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shelf" />My shelf<span className="nav-count">{shelfIds.length}</span></NavLink>
+          <NavLink to="/shelf" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shelf" />My shelf<span className="nav-count">{new Set([...shelfIds, ...entitlements.rentals.map((rental) => rental.bookId)]).size}</span></NavLink>
           <NavLink to="/wishlist" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="heart" />Read-list<span className="nav-count">{wishlistIds.length}</span></NavLink>
           <NavLink to="/space" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="space" />Space<span className="soon-dot" /></NavLink>
         </nav>
@@ -398,9 +475,9 @@ function AppContent() {
           <Routes>
             <Route path="/" element={<StorePage catalog={catalogBooks} uploadedBooks={uploadedBooks} catalogError={catalogError} onOpenSample={openSample} wishlistIds={wishlistIds} shelfIds={shelfIds} onToggleWishlist={toggleWishlist} />} />
             <Route path="/search" element={<SearchPage catalog={catalogBooks} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
-            <Route path="/book/:id" element={<BookDetailPage catalog={catalogBooks} shelfIds={shelfIds} wishlistIds={wishlistIds} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} onPurchase={setCheckoutBook} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
+            <Route path="/book/:id" element={<BookDetailPage catalog={catalogBooks} shelfIds={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} onCheckout={setCheckoutRequest} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
             <Route path="/reader/:id" element={<ReaderPage catalog={catalogBooks} onSave={notify} />} />
-            <Route path="/shelf" element={<ShelfPage catalog={catalogBooks} ids={shelfIds} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} onRemoveFromShelf={removeFromShelf} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
+            <Route path="/shelf" element={<ShelfPage catalog={catalogBooks} ids={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} onToggleWishlist={toggleWishlist} onOpenSample={openSample} onRemoveFromShelf={removeFromShelf} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
             <Route path="/wishlist" element={<WishlistPage catalog={catalogBooks} ids={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} />} />
             <Route path="/highlights" element={<HighlightsPage />} />
             <Route path="/saved" element={<SavedPage />} />
@@ -408,13 +485,13 @@ function AppContent() {
             <Route path="/notepad" element={<NotepadPage />} />
             <Route path="/studio" element={<BookStudioPage />} />
             <Route path="/requests" element={<RequestsPage />} />
-            <Route path="/membership" element={<SubscriptionPage />} />
+            <Route path="/membership" element={<SubscriptionPage onCheckout={setCheckoutRequest} />} />
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
             <Route path="/space" element={<SpacePage onNotify={notify} />} />
-            <Route path="/checkout/success" element={<CheckoutSuccessPage onPurchased={addPurchasedBook} />} />
+            <Route path="/checkout/success" element={<CheckoutSuccessPage onCompleted={completeCheckout} />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>
@@ -426,7 +503,7 @@ function AppContent() {
         <NavLink to="/wishlist"><Icon name="heart" size={21} /><span>Saved</span></NavLink>
         <NavLink to="/space"><Icon name="space" size={21} /><span>Space</span></NavLink>
       </nav>
-      {checkoutBook && <CheckoutModal book={checkoutBook} onClose={() => setCheckoutBook(null)} onPurchased={addPurchasedBook} />}
+      {checkoutRequest && <CheckoutModal request={checkoutRequest} onClose={() => setCheckoutRequest(null)} onCompleted={completeCheckout} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
@@ -561,20 +638,27 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   );
 }
 
-function BookDetailPage({ catalog, shelfIds, wishlistIds, onOpenSample, onToggleWishlist, onAddSample, onNotify, onPurchase, onDownload }: {
-  catalog: Book[]; shelfIds: string[]; wishlistIds: string[]; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onPurchase: (book: Book) => void; onDownload: (id: string) => void;
+function BookDetailPage({ catalog, shelfIds, wishlistIds, entitlements, onOpenSample, onToggleWishlist, onAddSample, onNotify, onCheckout, onDownload }: {
+  catalog: Book[]; shelfIds: string[]; wishlistIds: string[]; entitlements: Entitlements; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onCheckout: (request: CheckoutRequest) => void; onDownload: (id: string) => void;
 }) {
   const { id } = useParams();
   const book = catalog.find((item) => item.id === id);
   if (!book) return <NotFoundPage />;
   const isOnShelf = shelfIds.includes(book.id);
   const related = catalog.filter((item) => item.id !== book.id && item.genre === book.genre).slice(0, 3);
-  return <BookDetailContent key={book.id} book={book} isOnShelf={isOnShelf} related={related} wishlistIds={wishlistIds} onOpenSample={onOpenSample} onToggleWishlist={onToggleWishlist} onAddSample={onAddSample} onNotify={onNotify} onPurchase={onPurchase} onDownload={onDownload} />;
+  return <BookDetailContent key={book.id} book={book} isOnShelf={isOnShelf} related={related} wishlistIds={wishlistIds} entitlements={entitlements} onOpenSample={onOpenSample} onToggleWishlist={onToggleWishlist} onAddSample={onAddSample} onNotify={onNotify} onCheckout={onCheckout} onDownload={onDownload} />;
 }
 
-function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample, onToggleWishlist, onAddSample, onNotify, onPurchase, onDownload }: {
-  book: Book; isOnShelf: boolean; related: Book[]; wishlistIds: string[]; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onPurchase: (book: Book) => void; onDownload: (id: string) => void;
+function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements, onOpenSample, onToggleWishlist, onAddSample, onNotify, onCheckout, onDownload }: {
+  book: Book; isOnShelf: boolean; related: Book[]; wishlistIds: string[]; entitlements: Entitlements; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onCheckout: (request: CheckoutRequest) => void; onDownload: (id: string) => void;
 }) {
+  const ownedItem = entitlements.items[book.id];
+  const subscribed = Boolean(entitlements.subscription);
+  const ebookRental = entitlements.rentals.find((rental) => rental.bookId === book.id && rental.kind === 'EBOOK');
+  const audioRental = entitlements.rentals.find((rental) => rental.bookId === book.id && rental.kind === 'AUDIO');
+  const ownsEbook = Boolean(ownedItem?.hasEbook) || subscribed || Boolean(ebookRental);
+  const ownsAudio = Boolean(ownedItem?.hasAudio) || subscribed || Boolean(audioRental);
+  const canRead = book.uploaded ? Boolean(isOnShelf || ownsEbook || ownsAudio) : true;
   const [rating, setRating] = useState(0);
   const [ratingSummary, setRatingSummary] = useState({ average: 0, count: 0 });
   const [comment, setComment] = useState('');
@@ -611,8 +695,24 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
   const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
   const [rentalDays, setRentalDays] = useState(7);
   const [rentalOpen, setRentalOpen] = useState(false);
-  const rentalMultiplier = rentalDays === 7 ? 1 : rentalDays === 14 ? 1.6 : 2.5;
-  const rentalPrice = Math.min(book.price * 0.6, Math.max(1.49, book.wordCount / 1000 * 0.07 * rentalMultiplier));
+  const [rentalQuote, setRentalQuote] = useState<{ priceCents: number; currency: string; estimatedWords: number } | null>(null);
+  const [rentalError, setRentalError] = useState('');
+  const [rentalLoading, setRentalLoading] = useState(false);
+  useEffect(() => {
+    if (!rentalOpen || !book.uploaded) {
+      setRentalQuote(null);
+      setRentalError('');
+      return;
+    }
+    let active = true;
+    setRentalLoading(true);
+    setRentalError('');
+    apiJson<{ priceCents: number; currency: string; estimatedWords: number }>(`/books/${encodeURIComponent(book.id)}/rental-quote?kind=${rentalType === 'audio' ? 'AUDIO' : 'EBOOK'}&days=${rentalDays}`)
+      .then((quote) => { if (active) setRentalQuote(quote); })
+      .catch((cause: unknown) => { if (active) { setRentalQuote(null); setRentalError(cause instanceof Error ? cause.message : 'Could not get the rental price.'); } })
+      .finally(() => { if (active) setRentalLoading(false); });
+    return () => { active = false; };
+  }, [book.id, book.uploaded, rentalOpen, rentalType, rentalDays]);
   const submitComment = async (event: FormEvent) => {
     event.preventDefault();
     const body = comment.trim();
@@ -659,19 +759,40 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
           <div className="detail-facts"><span><Icon name="clock" size={16} /> {book.readTime}</span>{book.wordCount > 0 && <span><Icon name="book" size={16} /> ~{book.wordCount.toLocaleString()} words</span>}{book.formats?.length ? <span><Icon name="book" size={16} /> {book.formats.join(' · ')}</span> : <span><Icon name="headphones" size={16} /> Audio planned</span>}</div>
           <div className="detail-actions">
             {book.uploaded
-              ? isOnShelf && <button className="button button-dark" onClick={() => onOpenSample(book.id)}>Read ebook <span>↗</span></button>
+              ? canRead && <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{audioRental && !ownsEbook ? 'Read audiobook' : 'Read ebook'} <span>↗</span></button>
               : <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{isOnShelf ? 'Continue sample' : 'Read free sample'} <span>↗</span></button>}
             <button className={`button button-outline ${wishlistIds.includes(book.id) ? 'wishlisted' : ''}`} onClick={() => onToggleWishlist(book.id)}><Icon name="heart" size={17} /> {wishlistIds.includes(book.id) ? 'Saved' : 'Add to read-list'}</button>
           </div>
-          {book.uploaded && !isOnShelf && <p className="catalog-preview-note">Purchase this ebook to read it in your library.</p>}
+          {book.uploaded && !canRead && <p className="catalog-preview-note">Buy or rent this ebook to read it in your library.</p>}
+          {book.uploaded && canRead && !ownedItem && <p className="catalog-preview-note">{subscribed ? 'Included with your active membership.' : `Access ends ${new Date((ebookRental ?? audioRental)!.expiresAt).toLocaleDateString()}.`}</p>}
           <div className="purchase-options">
-            {book.uploaded ? <button onClick={() => isOnShelf ? onOpenSample(book.id) : onPurchase(book)}><Icon name="book" size={16} /><span><strong>{isOnShelf ? 'Read ebook' : 'Buy ebook'}</strong><small>{isOnShelf ? 'Purchased · PDF / EPUB' : formatBookPrice(book)}</small></span></button> : <button disabled><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>Checkout unavailable for preview titles</small></span></button>}
-            {!book.uploaded && <button onClick={() => { setRentalType('ebook'); setRentalOpen((open) => !open); }}><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>Price based on length</small></span></button>}
-            {book.audiobookPrice != null && <button disabled><Icon name="headphones" size={16} /><span><strong>Audiobook</strong><small>{formatBookPrice(book, book.audiobookPrice)} · coming soon</small></span></button>}
-            {!book.uploaded && <button onClick={() => { setRentalType('audio'); setRentalOpen((open) => !open); }}><Icon name="headphones" size={16} /><span><strong>Rent audiobook</strong><small>Temporary access</small></span></button>}
+            {book.uploaded ? (
+              !ownsEbook
+                ? <button onClick={() => onCheckout({ kind: 'EBOOK', book, title: book.title, priceCents: Math.round(book.price * 100), currency: book.currency || 'USD' })}><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>{formatBookPrice(book)}</small></span></button>
+                : ownedItem?.hasEbook || ebookRental
+                  ? <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>{ebookRental && !ownedItem?.hasEbook ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Owned · PDF / EPUB'}</small></span></button>
+                  : <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>Included with membership</small></span></button>
+            ) : <button disabled><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>Checkout unavailable for preview titles</small></span></button>}
+            {book.uploaded && !ownsEbook && book.price > 0 && <button onClick={() => { setRentalType('ebook'); setRentalOpen((open) => !open); }}><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>{ebookRental ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Price based on length'}</small></span></button>}
+            {book.uploaded && book.audiobookPrice != null && (
+              !ownsAudio
+                ? <button onClick={() => onCheckout({ kind: 'AUDIOBOOK', book, title: `${book.title} audiobook`, priceCents: Math.round((book.audiobookPrice as number) * 100), currency: book.currency || 'USD' })}><Icon name="headphones" size={16} /><span><strong>Buy audiobook</strong><small>{formatBookPrice(book, book.audiobookPrice)}</small></span></button>
+                : ownedItem?.hasAudio || audioRental
+                  ? <button onClick={() => onOpenSample(book.id)}><Icon name="headphones" size={16} /><span><strong>Audiobook</strong><small>{audioRental && !ownedItem?.hasAudio ? `Rented until ${new Date(audioRental.expiresAt).toLocaleDateString()}` : 'Owned · open reader'}</small></span></button>
+                  : <button onClick={() => onOpenSample(book.id)}><Icon name="headphones" size={16} /><span><strong>Read aloud</strong><small>Included with membership</small></span></button>
+            )}
+            {book.uploaded && book.audiobookPrice != null && !ownsAudio && <button onClick={() => { setRentalType('audio'); setRentalOpen((open) => !open); }}><Icon name="headphones" size={16} /><span><strong>Rent audiobook</strong><small>Temporary access</small></span></button>}
+            {!book.uploaded && <button disabled><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>Preview titles · rental not available</small></span></button>}
           </div>
-          {rentalOpen && <div className="rental-quote"><div><span className="eyebrow">{rentalType === 'ebook' ? 'EBOOK RENTAL' : 'AUDIOBOOK RENTAL'} · ESTIMATE</span><strong>{book.wordCount.toLocaleString()} words</strong></div><label>Access<select value={rentalDays} onChange={(event) => setRentalDays(Number(event.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label><div className="rental-price"><small>Example price</small><strong>{formatBookPrice(book, rentalPrice)}</strong></div><button className="button button-dark" onClick={() => onNotify('Rental checkout is not connected. This is an example quote only; no payment was taken.')}>Continue <span>↗</span></button><small className="rental-disclaimer">Illustrative length-based estimate, capped at 60% of the ebook price. Final pricing requires publisher and payment integrations.</small></div>}
-          <div className="commerce-note"><span className="commerce-lock">i</span><span>{book.uploaded ? 'Secure checkout supports card payments and UPI where available. Confirmed ebook purchases are added to your library.' : 'This is a preview title; checkout is unavailable and no payment will be taken.'}</span></div>
+          {rentalOpen && <div className="rental-quote">
+            <div><span className="eyebrow">{rentalType === 'ebook' ? 'EBOOK RENTAL' : 'AUDIOBOOK RENTAL'}</span><strong>{rentalQuote ? `~${rentalQuote.estimatedWords.toLocaleString()} words` : 'Length-based price'}</strong></div>
+            <label>Access<select value={rentalDays} onChange={(event) => setRentalDays(Number(event.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label>
+            <div className="rental-price"><small>{rentalLoading ? 'Calculating…' : 'Rental price'}</small><strong>{rentalQuote ? formatMoney(rentalQuote.priceCents, rentalQuote.currency) : '—'}</strong></div>
+            {rentalError && <p className="catalog-preview-note" role="alert">{rentalError}</p>}
+            <button className="button button-dark" disabled={!rentalQuote || rentalLoading} onClick={() => { if (!rentalQuote) return; onCheckout({ kind: rentalType === 'ebook' ? 'RENT_EBOOK' : 'RENT_AUDIO', book, days: rentalDays, title: `${book.title} — ${rentalDays}-day ${rentalType === 'audio' ? 'audiobook' : 'ebook'} rental`, priceCents: rentalQuote.priceCents, currency: rentalQuote.currency }); }}>Continue <span>↗</span></button>
+            <small className="rental-disclaimer">Price is based on book length and capped at 60% of the full price. Access ends when the rental period ends.</small>
+          </div>}
+          <div className="commerce-note"><span className="commerce-lock">i</span><span>{book.uploaded ? 'Secure checkout supports purchases, length-based rentals and membership. Card payments and UPI are available where configured.' : 'This is a preview title; checkout is unavailable and no payment will be taken.'}</span></div>
           {!book.uploaded && !isOnShelf && <button className="quiet-text-button" onClick={() => onAddSample(book.id)}>Add sample to my demo shelf</button>}
         </div>
       </section>
@@ -687,9 +808,11 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, onOpenSample
   );
 }
 
-function ShelfPage({ catalog, ids, wishlistIds, onToggleWishlist, onOpenSample, onRemoveFromShelf, onDownload }: { catalog: Book[]; ids: string[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void; onOpenSample: (id: string) => void; onRemoveFromShelf: (id: string) => void; onDownload: (id: string) => void }) {
+function ShelfPage({ catalog, ids, wishlistIds, entitlements, onToggleWishlist, onOpenSample, onRemoveFromShelf, onDownload }: { catalog: Book[]; ids: string[]; wishlistIds: string[]; entitlements: Entitlements; onToggleWishlist: (id: string) => void; onOpenSample: (id: string) => void; onRemoveFromShelf: (id: string) => void; onDownload: (id: string) => void }) {
   const [activeTab, setActiveTab] = useState<'shelf' | 'wishlist'>('shelf');
-  const shelfBooks = catalog.filter((book) => ids.includes(book.id));
+  const rentalFor = (id: string) => entitlements.rentals.find((rental) => rental.bookId === id);
+  const inMembership = (book: Book) => Boolean(entitlements.subscription) && book.uploaded;
+  const shelfBooks = catalog.filter((book) => ids.includes(book.id) || rentalFor(book.id) || inMembership(book));
   const wantedBooks = catalog.filter((book) => wishlistIds.includes(book.id));
   const shown = activeTab === 'shelf' ? shelfBooks : wantedBooks;
   return (
@@ -699,8 +822,8 @@ function ShelfPage({ catalog, ids, wishlistIds, onToggleWishlist, onOpenSample, 
         <button role="tab" aria-selected={activeTab === 'shelf'} className={activeTab === 'shelf' ? 'active' : ''} onClick={() => setActiveTab('shelf')}>My books <span>{shelfBooks.length}</span></button>
         <button role="tab" aria-selected={activeTab === 'wishlist'} className={activeTab === 'wishlist' ? 'active' : ''} onClick={() => setActiveTab('wishlist')}>Read-list <span>{wantedBooks.length}</span></button>
       </div>
-      <div className="shelf-context"><span className="context-dot" /> Purchased ebooks are linked to your account; samples remain on this device.</div>
-      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions"><button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>{book.uploaded ? 'Read ebook' : 'Read sample'} <span>→</span></button>{!book.uploaded && <button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button>}</div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample or buy an ebook to add it here.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
+      <div className="shelf-context"><span className="context-dot" /> Purchased, rented and membership books are linked to your account; samples remain on this device.</div>
+      {shown.length ? <div className="book-grid search-grid">{shown.map((book) => <div className="shelf-card" key={book.id}><BookCard book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />{activeTab === 'shelf' && <div className="shelf-card-actions">{book.uploaded && rentalFor(book.id) && <small className="shelf-access-note">Rental · ends {new Date(rentalFor(book.id)!.expiresAt).toLocaleDateString()}</small>}{book.uploaded && !rentalFor(book.id) && entitlements.items[book.id]?.hasAudio && entitlements.items[book.id]?.hasEbook === false && <small className="shelf-access-note">Audiobook owned</small>}{book.uploaded && !rentalFor(book.id) && !entitlements.items[book.id] && inMembership(book) && <small className="shelf-access-note">Membership · access until {new Date(entitlements.subscription!.periodEnd).toLocaleDateString()}</small>}<button className="shelf-read-button" onClick={() => onOpenSample(book.id)}>{book.uploaded ? rentalFor(book.id) ? 'Read rental' : entitlements.items[book.id]?.hasAudio && entitlements.items[book.id]?.hasEbook === false ? 'Read audiobook' : 'Read ebook' : 'Read sample'} <span>→</span></button>{!book.uploaded && <button className="shelf-remove-button" onClick={() => { if (window.confirm(`Remove "${book.title}" from your shelf?`)) onRemoveFromShelf(book.id); }}>Remove from shelf</button>}</div>}</div>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={activeTab === 'shelf' ? 'book' : 'heart'} size={24} /></span><h2>{activeTab === 'shelf' ? 'A shelf with room to grow' : 'Your read-list is waiting'}</h2><p>{activeTab === 'shelf' ? 'Open a free sample or buy an ebook to add it here.' : 'Save a book you like and find it here again.'}</p><Link className="button button-dark" to="/">Find a good read <span>↗</span></Link></div>}
     </div>
   );
 }
@@ -1704,11 +1827,39 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
   const [theme, setTheme] = useState<'light' | 'sepia' | 'dark'>('light');
   const [font, setFont] = useState<'serif' | 'sans' | 'dyslexia'>('serif');
   const [lineSpacing, setLineSpacing] = useState(1.9);
+  const sampleCount = book && !book.uploaded ? Math.max(1, Math.ceil((sampleParagraphs[book.id]?.length ?? 0) / 2)) : 1;
+  const [page, setPage] = useState(1);
+  const [progressReadyId, setProgressReadyId] = useState('');
   useEffect(() => {
     setBookmarked(window.localStorage.getItem(`readsphere-bookmark-${id}`) === 'saved');
   }, [id]);
+  useEffect(() => {
+    if (!book || book.uploaded) return;
+    let active = true;
+    setProgressReadyId('');
+    apiJson<{ position: string; percent: number } | null>(`/me/progress/${encodeURIComponent(book.id)}`)
+      .then((saved) => {
+        if (!active) return;
+        const match = saved?.position.match(/^page:(\d+)$/);
+        setPage(match ? Math.min(sampleCount, Math.max(1, Number(match[1]))) : 1);
+        setProgressReadyId(book.id);
+      })
+      .catch(() => { if (active) setProgressReadyId(book.id); });
+    return () => { active = false; };
+  }, [book?.id, book?.uploaded, sampleCount]);
+  useEffect(() => {
+    if (!book || book.uploaded || progressReadyId !== book.id) return;
+    const timer = window.setTimeout(() => {
+      void apiJson(`/me/progress/${encodeURIComponent(book.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ position: `page:${page}`, percent: Math.round((page / sampleCount) * 100) }),
+      }).catch(() => undefined);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [book?.id, book?.uploaded, page, progressReadyId, sampleCount]);
   if (!book) return <NotFoundPage />;
   if (book.uploaded) return <UploadedBookReader book={book} />;
+  const pagePercent = Math.round((page / sampleCount) * 100);
   const captureSelection = () => {
     window.setTimeout(() => {
       const details = getReaderSelection(window.getSelection());
@@ -1794,7 +1945,10 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
         <h1>{book.title}</h1><p className="reading-byline">by {book.author}</p>
         <div className="reading-divider"><span>✳</span></div>
         <div className={`reading-text reader-font-${font}`} style={{ fontSize: `${fontSize}px`, lineHeight: lineSpacing }} onMouseUp={captureSelection} onTouchEnd={captureSelection}>
-          {sampleParagraphs[book.id]?.map((paragraph, index) => <p key={index} className={index === 2 && book.id === 'small-hours' ? 'dialogue' : ''}>{paragraph}</p>)}
+          {sampleParagraphs[book.id]?.slice((page - 1) * 2, page * 2).map((paragraph, index) => {
+            const globalIndex = (page - 1) * 2 + index;
+            return <p key={globalIndex} className={globalIndex === 2 && book.id === 'small-hours' ? 'dialogue' : ''}>{paragraph}</p>;
+          })}
           {book.uploaded && <p>This title has no free reading preview. Return to the book page to see edition and price details.</p>}
         </div>
         {selection && dictionary
@@ -1824,9 +1978,14 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
           initialQuestion={assistantQuestion}
           onClose={() => setAskOpen(false)}
         />}
-        <div className="sample-end"><span className="sample-end-icon"><Icon name="sparkle" size={18} /></span><span>End of this free sample</span><Link to={`/book/${book.id}`}>Explore the book <span>↗</span></Link></div>
-        <div className="reader-progress"><span style={{ width: '18%' }} /></div>
-        <div className="reader-page-count"><span>Sample · 18%</span><span>1 / 6</span></div>
+        {page >= sampleCount && <div className="sample-end"><span className="sample-end-icon"><Icon name="sparkle" size={18} /></span><span>End of this free sample</span><Link to={`/book/${book.id}`}>Explore the book <span>↗</span></Link></div>}
+        <div className="reader-progress"><span style={{ width: `${pagePercent}%` }} /></div>
+        <div className="reader-page-count">
+          <button className="quiet-text-button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>← Previous</button>
+          <span>Sample · {pagePercent}%</span>
+          <span>{page} / {sampleCount}</span>
+          <button className="quiet-text-button" disabled={page >= sampleCount} onClick={() => setPage((current) => Math.min(sampleCount, current + 1))}>Next →</button>
+        </div>
       </article>
     </div>
   );
@@ -1860,8 +2019,8 @@ type RazorpayCheckoutOptions = {
   handler: (result: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => void;
 };
 
-function CheckoutModal({ book, onClose, onPurchased }: {
-  book: Book; onClose: () => void; onPurchased: (id: string) => void;
+function CheckoutModal({ request, onClose, onCompleted }: {
+  request: CheckoutRequest; onClose: () => void; onCompleted: (bookId: string | null, kind?: string) => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -1873,7 +2032,7 @@ function CheckoutModal({ book, onClose, onPurchased }: {
   const [authenticated, setAuthenticated] = useState(Boolean(window.sessionStorage.getItem('readsphere-access-token')));
 
   useEffect(() => {
-    fetch(`/payments/options?currency=${encodeURIComponent(book.currency || 'USD')}`)
+    fetch(`/payments/options?currency=${encodeURIComponent(request.currency || 'USD')}`)
       .then(async (response) => {
         if (!response.ok) throw new Error(await responseError(response));
         return response.json() as Promise<PaymentOptions>;
@@ -1883,7 +2042,7 @@ function CheckoutModal({ book, onClose, onPurchased }: {
         setProvider(result.razorpay ? 'razorpay' : 'stripe');
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Payment options are unavailable.'));
-  }, [book.currency]);
+  }, [request.currency]);
 
   const authenticate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1916,7 +2075,7 @@ function CheckoutModal({ book, onClose, onPurchased }: {
         const response = await authenticatedFetch('/payments/stripe/sessions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bookId: book.id }),
+          body: JSON.stringify({ bookId: request.book?.id, kind: request.kind, days: request.days, plan: request.plan }),
         });
         if (response.status === 401) setAuthenticated(false);
         if (!response.ok) throw new Error(await responseError(response));
@@ -1928,7 +2087,7 @@ function CheckoutModal({ book, onClose, onPurchased }: {
       const response = await authenticatedFetch('/payments/razorpay/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookId: book.id }),
+        body: JSON.stringify({ bookId: request.book?.id, kind: request.kind, days: request.days, plan: request.plan }),
       });
       if (response.status === 401) setAuthenticated(false);
       if (!response.ok) throw new Error(await responseError(response));
@@ -1956,8 +2115,8 @@ function CheckoutModal({ book, onClose, onPurchased }: {
               }),
             });
             if (!verification.ok) throw new Error(await responseError(verification));
-            const purchase = await verification.json() as { bookId: string };
-            onPurchased(purchase.bookId);
+            const purchase = await verification.json() as { bookId: string | null; kind?: string };
+            onCompleted(purchase.bookId ?? request.book?.id ?? null, purchase.kind ?? request.kind);
           } catch (cause) {
             setError(cause instanceof Error ? cause.message : 'Payment verification failed.');
             setBusy(false);
@@ -1979,8 +2138,8 @@ function CheckoutModal({ book, onClose, onPurchased }: {
       <section className="checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
         <button className="checkout-close" aria-label="Close checkout" onClick={onClose}>×</button>
         <span className="eyebrow">SECURE CHECKOUT</span>
-        <h2 id="checkout-title">{book.title}</h2>
-        <p className="checkout-price">{formatBookPrice(book)}</p>
+        <h2 id="checkout-title">{request.title}</h2>
+        <p className="checkout-price">{formatMoney(request.priceCents, request.currency)}</p>
         {!authenticated ? <>
           <p>Sign in or create a reader account before purchasing.</p>
           <button
@@ -2012,7 +2171,7 @@ function CheckoutModal({ book, onClose, onPurchased }: {
           {options && !options.razorpay && !options.stripe && <p className="checkout-error">Checkout is not configured. Add provider credentials to the API environment.</p>}
           {provider === 'stripe' && options?.stripeUpi && <p className="checkout-hint">Stripe UPI is available for INR payments when enabled in your Stripe account.</p>}
           <button className="button button-dark checkout-pay" disabled={!available || busy} onClick={() => void startPayment()}>
-            {busy ? 'Starting checkout…' : `Continue · ${formatBookPrice(book)}`}
+            {busy ? 'Starting checkout…' : `Continue · ${formatMoney(request.priceCents, request.currency)}`}
           </button>
         </>}
         {error && <p className="checkout-error" role="alert">{error}</p>}
@@ -2022,7 +2181,7 @@ function CheckoutModal({ book, onClose, onPurchased }: {
   );
 }
 
-function CheckoutSuccessPage({ onPurchased }: { onPurchased: (id: string) => void }) {
+function CheckoutSuccessPage({ onCompleted }: { onCompleted: (bookId: string | null, kind?: string) => void }) {
   const [params] = useSearchParams();
   const sessionId = params.get('session_id');
   const [message, setMessage] = useState('Confirming your payment…');
@@ -2039,11 +2198,11 @@ function CheckoutSuccessPage({ onPurchased }: { onPurchased: (id: string) => voi
         for (let attempt = 0; attempt < 6; attempt += 1) {
           const response = await authenticatedFetch(`/payments/stripe/sessions/${encodeURIComponent(sessionId)}`);
           if (!response.ok) throw new Error(await responseError(response));
-          const result = await response.json() as { bookId?: string; paid?: boolean; pending?: boolean };
-          if (result.paid && result.bookId) {
+          const result = await response.json() as { bookId?: string | null; kind?: string; paid?: boolean; pending?: boolean };
+          if (result.paid) {
             if (active) {
-              onPurchased(result.bookId);
-              setMessage('Payment confirmed. Your ebook is now in your library.');
+              onCompleted(result.bookId ?? null, result.kind ?? 'EBOOK');
+              setMessage('Payment confirmed. Your purchase or rental is now active.');
               setStatus('paid');
             }
             return;
@@ -2068,7 +2227,7 @@ function CheckoutSuccessPage({ onPurchased }: { onPurchased: (id: string) => voi
     <span className="empty-icon"><Icon name={status === 'error' ? 'close' : 'book'} size={24} /></span>
     <h2>{status === 'error' ? 'Payment confirmation needed' : status === 'pending' ? 'Payment processing' : status === 'paid' ? 'Thank you for your purchase' : 'Confirming payment'}</h2>
     <p>{message}</p>
-    <Link className="button button-dark" to="/shelf">Go to my library <span>↗</span></Link>
+    <Link className="button button-dark" to="/shelf">Go to my shelf <span>↗</span></Link>
   </div>;
 }
 

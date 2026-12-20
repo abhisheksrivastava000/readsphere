@@ -32,7 +32,7 @@ export class PaymentsController {
     @Req() req: AuthenticatedRequest,
     @Body() body: CreatePaymentDto,
   ) {
-    return this.paymentsService.createRazorpayOrder(req.user, body.bookId);
+    return this.paymentsService.createRazorpayOrder(req.user, body);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -50,7 +50,7 @@ export class PaymentsController {
     @Req() req: AuthenticatedRequest,
     @Body() body: CreatePaymentDto,
   ) {
-    return this.paymentsService.createStripeSession(req.user, body.bookId);
+    return this.paymentsService.createStripeSession(req.user, body);
   }
 
   @UseGuards(JwtAuthGuard)

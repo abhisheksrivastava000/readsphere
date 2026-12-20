@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PassageKind } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { SUBSCRIPTION_PLAN_LIST } from '../payments/pricing';
 import {
   CreateBookCommentDto,
   CreateBookRequestDto,
@@ -149,6 +150,49 @@ export class LibraryService {
     return this.prisma.bookRequest.create({
       data: { userId, title: dto.title.trim(), author: dto.author?.trim() ?? '' },
     });
+  }
+
+  async listRentals(userId: string) {
+    const rentals = await this.prisma.rental.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    const bookIds = [...new Set(rentals.map((rental) => rental.bookId))];
+    const books = bookIds.length
+      ? await this.prisma.book.findMany({
+          where: { id: { in: bookIds } },
+          select: {
+            id: true,
+            title: true,
+            author: true,
+            genre: true,
+            description: true,
+            tagline: true,
+            priceCents: true,
+            audiobookPriceCents: true,
+            currency: true,
+            files: { select: { format: true } },
+          },
+        })
+      : [];
+    const now = Date.now();
+    return rentals.map((rental) => ({
+      ...rental,
+      active: rental.expiresAt.getTime() > now,
+      book: books.find((book) => book.id === rental.bookId) ?? null,
+    }));
+  }
+
+  async getSubscription(userId: string) {
+    const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
+    const active = Boolean(
+      subscription && subscription.status === 'ACTIVE' && subscription.periodEnd > new Date(),
+    );
+    return {
+      subscription: subscription ? { ...subscription, active } : null,
+      plans: SUBSCRIPTION_PLAN_LIST,
+    };
   }
 
   async listProgress(userId: string) {
