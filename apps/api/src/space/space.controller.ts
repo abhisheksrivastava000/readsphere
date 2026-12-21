@@ -75,6 +75,16 @@ export class SpaceController {
     return this.space.deleteComment(req.user.id, req.user.role, id, commentId);
   }
 
+  @Get('authors')
+  listAuthors(@Req() req: AuthedRequest) {
+    return this.space.listAuthors(req.user.id);
+  }
+
+  @Post('authors/:id/follow')
+  toggleFollow(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.space.toggleFollow(req.user.id, id);
+  }
+
   @Get('me/activity')
   getMyActivity(@Req() req: AuthedRequest) {
     return this.space.getMyActivity(req.user.id);

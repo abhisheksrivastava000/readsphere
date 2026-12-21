@@ -5,12 +5,9 @@ import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
 import { apiJson } from '../utils/apiClient';
 
-type ArticleMedia = { kind: 'image' | 'audio' | 'video'; name: string; url: string };
 type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
-type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; createdAt: string; updatedAt: string; author: { id: string; name: string }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
-type ApiComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
-type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; author: string; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; media?: ArticleMedia[] };
-type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
+export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
+export type ApiComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
 type ApiActivity = {
   posts: ApiArticle[];
   liked: ApiArticle[];
@@ -19,28 +16,13 @@ type ApiActivity = {
   following: number;
 };
 
-function toSpaceArticle(article: ApiArticle): SpaceArticle {
-  return {
-    id: article.id,
-    title: article.title,
-    subtitle: article.subtitle,
-    category: article.category,
-    body: article.body,
-    author: article.author.name,
-    liked: article.liked,
-    likeCount: article.likeCount,
-    commentCount: article.commentCount,
-    mine: article.mine,
-    createdAt: article.createdAt,
-  };
-}
 type NoteEntry = { id: string; title: string; subtitle: string; body: string; authors: string[]; updatedAt: string; bookId?: string | null; bookTitle?: string | null };
 type GoalState = { target: number; unit: string; period: string; completed: number };
-function errorText(cause: unknown, fallback: string) {
+export function errorText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-function stored<T>(key: string, fallback: T): T {
+export function stored<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
     return raw ? JSON.parse(raw) as T : fallback;
@@ -49,15 +31,15 @@ function stored<T>(key: string, fallback: T): T {
   }
 }
 
-function save(key: string, value: unknown) {
+export function save(key: string, value: unknown) {
   window.localStorage.setItem(key, JSON.stringify(value));
 }
 
-function PageIntro({ label, title, description }: { label: string; title: string; description: string }) {
+export function PageIntro({ label, title, description }: { label: string; title: string; description: string }) {
   return <div className="page-intro"><span className="eyebrow">{label}</span><h1>{title}</h1><p>{description}</p></div>;
 }
 
-function DemoLabel() {
+export function DemoLabel() {
   return <div className="local-data-note"><span className="context-dot" /> Preview: Space chat, audio and settings are still limited in this version.</div>;
 }
 
@@ -107,7 +89,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   return result;
 }
 
-function MarkdownBody({ body }: { body: string }) {
+export function MarkdownBody({ body }: { body: string }) {
   const [pollVotes, setPollVotes] = useState<Record<string, string>>({});
   const lines = body.split('\n');
   const blocks: ReactNode[] = [];
@@ -234,7 +216,7 @@ function ToolbarIcon({ name }: { name: ToolbarIconName }) {
   return <svg className="toolbar-svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
-function RichEditor({
+export function RichEditor({
   title,
   subtitle,
   body,
@@ -1058,172 +1040,5 @@ export function SubscriptionPage({ onCheckout }: { onCheckout: (request: Subscri
     </div>
     {!data && !error && <p className="pricing-explainer">Loading membership plans…</p>}
     <p className="pricing-explainer">Book rentals are priced by book length for 7, 14 or 30 days. Choose “Rent to read” or “Rent audiobook” on a book page. Access ends automatically when the rental period ends.</p>
-  </div>;
-}
-
-export function SpacePage({ onNotify }: { onNotify: (message: string) => void }) {
-  const [tab, setTab] = useState<'Read' | 'Listen' | 'Chat' | 'My writing'>('Read');
-  const [articles, setArticles] = useState<SpaceArticle[]>([]);
-  const [articlesLoading, setArticlesLoading] = useState(true);
-  const [spaceError, setSpaceError] = useState('');
-  const [selectedComments, setSelectedComments] = useState<SpaceComment[]>([]);
-  const [commentDraft, setCommentDraft] = useState('');
-  const [drafting, setDrafting] = useState(false);
-  const [title, setTitle] = useState('');
-  const [subtitle, setSubtitle] = useState('');
-  const [body, setBody] = useState('');
-  const [authors, setAuthors] = useState<string[]>([]);
-  const [media, setMedia] = useState<ArticleMedia[]>([]);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [selectedArticle, setSelectedArticle] = useState<SpaceArticle | null>(null);
-  const [message, setMessage] = useState('');
-  const [messages, setMessages] = useState<string[]>(() => stored('readsphere-chat', []));
-  const mediaUrls = useRef<string[]>([]);
-  const narrationRef = useRef<SpeechSynthesisUtterance | null>(null);
-  useEffect(() => {
-    let active = true;
-    apiJson<ApiArticle[]>('/space/articles')
-      .then((list) => { if (active) { setArticles(list.map(toSpaceArticle)); setSpaceError(''); } })
-      .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load articles.')); })
-      .finally(() => { if (active) setArticlesLoading(false); });
-    return () => { active = false; };
-  }, []);
-  useEffect(() => {
-    if (!selectedArticle) { setSelectedComments([]); return; }
-    let active = true;
-    apiJson<ApiComment[]>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`)
-      .then((list) => {
-        if (active) setSelectedComments(list.map((comment) => ({ id: comment.id, body: comment.body, createdAt: comment.createdAt, author: comment.author.name, mine: comment.mine })));
-      })
-      .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load comments.')); });
-    return () => { active = false; };
-  }, [selectedArticle]);
-  useEffect(() => () => {
-    mediaUrls.current.forEach((url) => URL.revokeObjectURL(url));
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    narrationRef.current = null;
-  }, []);
-  const toggleNarration = (article: SpaceArticle) => {
-    if (!('speechSynthesis' in window)) {
-      onNotify('Your browser does not support audio narration.');
-      return;
-    }
-    if (playing === article.title) {
-      window.speechSynthesis.cancel();
-      narrationRef.current = null;
-      setPlaying(null);
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const narration = new SpeechSynthesisUtterance([article.title, article.subtitle, article.body].filter(Boolean).join('. '));
-    narrationRef.current = narration;
-    narration.onend = () => {
-      if (narrationRef.current === narration) {
-        narrationRef.current = null;
-        setPlaying(null);
-      }
-    };
-    narration.onerror = () => {
-      if (narrationRef.current === narration) {
-        narrationRef.current = null;
-        setPlaying(null);
-        onNotify('The browser could not start audio narration.');
-      }
-    };
-    window.speechSynthesis.speak(narration);
-    setPlaying(article.title);
-    onNotify('Playing browser narration. Generated audiobook files are not available in this preview.');
-  };
-  const submitArticle = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!title.trim() || !body.trim()) return;
-    try {
-      const created = toSpaceArticle(await apiJson<ApiArticle>('/space/articles', {
-        method: 'POST',
-        body: JSON.stringify({ title: title.trim(), subtitle: subtitle.trim(), body }),
-      }));
-      setArticles((current) => [created, ...current]);
-      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setMedia([]); setDrafting(false); setSelectedArticle(created); setTab('Read');
-      setSpaceError('');
-      onNotify('Your article was published.');
-    } catch (cause) {
-      onNotify(cause instanceof Error ? cause.message : 'Could not publish your article.');
-    }
-  };
-  const toggleArticleLike = async (article: SpaceArticle) => {
-    try {
-      const result = await apiJson<{ liked: boolean; likeCount: number }>(`/space/articles/${encodeURIComponent(article.id)}/like`, { method: 'POST' });
-      const update = (item: SpaceArticle) => item.id === article.id ? { ...item, liked: result.liked, likeCount: result.likeCount } : item;
-      setArticles((current) => current.map(update));
-      setSelectedArticle((current) => current && current.id === article.id ? { ...current, liked: result.liked, likeCount: result.likeCount } : current);
-    } catch (cause) {
-      onNotify(cause instanceof Error ? cause.message : 'Could not update the like.');
-    }
-  };
-  const submitArticleComment = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!selectedArticle || !commentDraft.trim()) return;
-    try {
-      const created = await apiJson<ApiComment>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`, {
-        method: 'POST',
-        body: JSON.stringify({ body: commentDraft.trim() }),
-      });
-      setSelectedComments((current) => [...current, { id: created.id, body: created.body, createdAt: created.createdAt, author: created.author.name, mine: created.mine }]);
-      const bump = (item: SpaceArticle) => item.id === selectedArticle.id ? { ...item, commentCount: item.commentCount + 1 } : item;
-      setArticles((current) => current.map(bump));
-      setSelectedArticle((current) => current && current.id === selectedArticle.id ? { ...current, commentCount: current.commentCount + 1 } : current);
-      setCommentDraft('');
-    } catch (cause) {
-      onNotify(cause instanceof Error ? cause.message : 'Could not post your comment.');
-    }
-  };
-  const addMedia = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    const allowed = files.filter((file) => file.type.startsWith('image/') || file.type.startsWith('audio/') || file.type.startsWith('video/'));
-    const oversized = allowed.filter((file) => file.size > 20 * 1024 * 1024);
-    if (oversized.length) onNotify('Preview attachments must be smaller than 20 MB each.');
-    const accepted = allowed.filter((file) => file.size <= 20 * 1024 * 1024);
-    setMedia((current) => [...current, ...accepted.map((file) => {
-      const url = URL.createObjectURL(file);
-      mediaUrls.current.push(url);
-      return { kind: file.type.split('/')[0] as ArticleMedia['kind'], name: file.name, url };
-    })]);
-    event.target.value = '';
-  };
-  const sendMessage = (event: FormEvent) => {
-    event.preventDefault();
-    if (!message.trim()) return;
-    const next = [...messages, message.trim()];
-    setMessages(next); save('readsphere-chat', next); setMessage('');
-  };
-  return <div className="listing-page feature-page space-page"><PageIntro label="READ · LISTEN · SHARE" title="Space" description="Ideas to read, voices to listen to, and room to write your own." /><DemoLabel />
-    {spaceError && <p className="login-error" role="alert">{spaceError}</p>}
-    <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read','Listen','Chat','My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}{item === 'Chat' && <span className="tab-demo">DEMO</span>}</button>)}</div>
-    {tab === 'Read' && (selectedArticle ? <article className="article-reading-view">
-      <button className="article-back-button" onClick={() => setSelectedArticle(null)}>← Back to articles</button>
-      <span className="eyebrow">{selectedArticle.category.toUpperCase()} · 4 MIN READ</span>
-      <h2>{selectedArticle.title}</h2>
-      {selectedArticle.subtitle && <p className="article-reading-subtitle">{selectedArticle.subtitle}</p>}
-      <div className="article-reading-byline">By {selectedArticle.author}</div>
-      <div className="article-reading-actions">
-        <button className={`button button-outline ${selectedArticle.liked ? 'article-liked' : ''}`} aria-pressed={selectedArticle.liked} onClick={() => void toggleArticleLike(selectedArticle)}>{selectedArticle.liked ? '♥ Liked' : '♡ Like'} · {selectedArticle.likeCount}</button>
-        <button className="button button-outline" onClick={() => toggleNarration(selectedArticle)}>{playing === selectedArticle.title ? 'Stop narration' : 'Listen to article'}</button>
-      </div>
-      <div className="article-reading-body"><MarkdownBody body={selectedArticle.body} /></div>
-      {selectedArticle.media?.map((item, index) => item.kind === 'image'
-        ? <img className="article-reading-media" key={`${item.name}-${index}`} src={item.url} alt={item.name} />
-        : item.kind === 'video'
-          ? <video className="article-reading-media" key={`${item.name}-${index}`} src={item.url} controls aria-label={`Video: ${item.name}`} />
-          : <audio className="article-reading-audio" key={`${item.name}-${index}`} src={item.url} controls aria-label={`Audio: ${item.name}`} />)}
-      <section className="article-comments">
-        <h3>Conversation <span>{selectedComments.length}</span></h3>
-        {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
-        <form className="article-comment-form" onSubmit={(event) => void submitArticleComment(event)}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
-      </section>
-      <p className="article-narration-note">Listen uses your browser’s voice. Generated audiobook editions are not connected in this preview.</p>
-    </article> : <><div className="feature-toolbar"><span>Stories for curious minds</span><button className="button button-dark" onClick={() => { setAuthors([]); setDrafting(true); }}><Icon name="plus" size={16} /> Write an article</button></div>{drafting && <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setDrafting(false); setMedia([]); }} onContinue={submitArticle} continueLabel="Continue" />}{articlesLoading && <p>Loading articles…</p>}<div className="article-list">{articles.map((article, index) => <article className="article-card" key={article.id}><div className={`article-art article-art-${index % 3}`}>{article.media?.[0]?.kind === 'image' ? <img src={article.media[0].url} alt={article.media[0].name} /> : <><span>{article.category}</span><i>✳</i></>}</div><div className="article-copy"><span className="eyebrow">{article.category.toUpperCase()} · 4 MIN READ</span><h2><button className="article-open-button" onClick={() => setSelectedArticle(article)}>{article.title}</button></h2><p>{article.body}</p><button className="article-open-link" onClick={() => setSelectedArticle(article)}>Read article ↗</button><div className="article-byline"><span className="avatar article-avatar">{article.author[0]}</span><span>{article.author}</span><button onClick={() => setSelectedArticle(article)}>Comment · {article.commentCount}</button></div><div className="article-card-actions"><button className={article.liked ? 'article-liked' : ''} aria-pressed={article.liked} onClick={() => void toggleArticleLike(article)}>{article.liked ? '♥ Liked' : '♡ Like'} · {article.likeCount}</button><button onClick={() => setSelectedArticle(article)}>View conversation</button><button className="listen-inline" onClick={() => toggleNarration(article)}>{playing === article.title ? '■ Stop narration' : '▶ Listen'}</button></div></div></article>)}</div></>)}
-    {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open the full article in Read.</p></div></div><div className="listen-list">{articles.map((article, index) => <article className="listen-card" key={`${article.title}-${index}`}><button className={`play-button ${playing === article.title ? 'playing' : ''}`} aria-label={`${playing === article.title ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.title ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · ARTICLE</span><button className="listen-article-link" onClick={() => { setSelectedArticle(article); setTab('Read'); }}>{article.title}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">Article</span></article>)}</div></>}
-    {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat preview</strong><small>Private messaging needs accounts, blocking, reporting, and moderation. This local demo is not sent to anyone.</small></span></div><div className="conversation-list"><span className="eyebrow">SAMPLE CONVERSATIONS</span>{['Mina Lee · Writer', 'Ari Flores · Essayist', 'Nina Okafor · Reader'].map((person, index) => <button className="conversation-row" key={person} onClick={() => setMessage(`Hello ${person.split(' ')[0]}! `)}><span className={`avatar chat-avatar chat-avatar-${index}`}>{person[0]}</span><span><strong>{person.split(' · ')[0]}</strong><small>{person.split(' · ')[1]} · sample profile</small></span><span className="conversation-arrow">↗</span></button>)}</div><div className="chat-messages">{messages.map((text, index) => <p className="chat-message" key={`${text}-${index}`}>{text}</p>)}</div><form className="chat-composer" onSubmit={sendMessage}><input aria-label="Demo message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a local demo message..." /><button className="button button-dark" type="submit">Send</button></form></div>}
-    {tab === 'My writing' && <div className="writing-home"><span className="studio-decoration"><Icon name="pen" size={30} /></span><h2>Every good article starts somewhere.</h2><p>Draft a Markdown article, then publish it to the Read section for everyone.</p><button className="button button-dark" onClick={() => { setTab('Read'); setDrafting(true); }}>Start writing <span>↗</span></button></div>}
   </div>;
 }

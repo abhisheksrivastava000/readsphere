@@ -72,6 +72,27 @@ curl "http://localhost:3000/books?skip=0&take=10"
 ]
 ```
 
+## Space (Protected)
+
+All `/space` endpoints require a bearer access token. Posts use the `Article` model.
+`category` is the post format: `One-liner`, `Two-liner`, `Paragraph`, or `Article`.
+Short posts can omit `title`; the API derives one from the text.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/space/articles?scope=all\|mine\|liked\|following` | List posts. Default returns published posts plus the viewer's drafts. |
+| `GET` | `/space/articles/:id` | Read one post. |
+| `POST` | `/space/articles` | Create a post. Body: `{ "body": string, "title"?: string, "subtitle"?: string, "category"?: string, "status"?: "DRAFT"\|"PUBLISHED" }`. |
+| `PATCH` | `/space/articles/:id` | Update an own post. |
+| `DELETE` | `/space/articles/:id` | Delete an own post (admins can delete any). |
+| `POST` | `/space/articles/:id/like` | Toggle like. Returns `{ liked, likeCount }`. |
+| `GET` | `/space/articles/:id/comments` | List comments. |
+| `POST` | `/space/articles/:id/comments` | Add a text-only comment. |
+| `DELETE` | `/space/articles/:id/comments/:commentId` | Delete an own comment (admins can delete any). |
+| `GET` | `/space/authors` | Suggested writers with post count, follower count, and `following`. |
+| `POST` | `/space/authors/:id/follow` | Toggle follow. Returns `{ following, followerCount }`. |
+| `GET` | `/space/me/activity` | Own posts, liked posts, comments, followers, and following counts. |
+
 ## Audiobooks (Protected)
 
 | Method | Endpoint | Description |

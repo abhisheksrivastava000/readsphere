@@ -1,0 +1,517 @@
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Icon } from '../components/Icon';
+import { apiJson } from '../utils/apiClient';
+import { DemoLabel, MarkdownBody, PageIntro, RichEditor, errorText, save, stored, type ApiArticle, type ApiComment } from './PreviewPages';
+import '../space.css';
+
+type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string };
+type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
+type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
+type PostFormat = 'one-liner' | 'two-liner' | 'paragraph' | 'article';
+type QuickFormat = Exclude<PostFormat, 'article'>;
+type FeedFilter = 'all' | 'following' | PostFormat;
+
+const QUICK_FORMATS: { id: QuickFormat; label: string; category: string; hint: string; maxLength: number }[] = [
+  { id: 'one-liner', label: 'One-liner', category: 'One-liner', hint: 'Write one line worth keeping…', maxLength: 180 },
+  { id: 'two-liner', label: 'Two-liner', category: 'Two-liner', hint: 'Write two short lines…', maxLength: 320 },
+  { id: 'paragraph', label: 'Paragraph', category: 'Paragraph', hint: 'Write a short thought or passage…', maxLength: 1400 },
+];
+
+const SPACE_PROMPTS = [
+  'A book that changed how you see the world.',
+  'A sentence you still remember by heart.',
+  'The last book you stayed up late to finish.',
+  'A place you first visited in a story.',
+  'A character who feels like an old friend.',
+  'Something you learned from a single page.',
+  'A book you want to press into a friend’s hands.',
+];
+
+const FORMAT_FILTERS: { id: PostFormat; label: string; category: string }[] = [
+  { id: 'one-liner', label: 'One-liners', category: 'One-liner' },
+  { id: 'two-liner', label: 'Two-liners', category: 'Two-liner' },
+  { id: 'paragraph', label: 'Paragraphs', category: 'Paragraph' },
+  { id: 'article', label: 'Articles', category: 'Article' },
+];
+
+const BODY_IMAGE_PATTERN = /!\[([^\]]*)\]\(((?:https?:\/\/[^\s)]+|data:image\/(?:png|jpeg|gif|webp|avif);base64,[\da-z+/]+=*))\)/i;
+
+function toSpaceArticle(article: ApiArticle): SpaceArticle {
+  return {
+    id: article.id,
+    title: article.title,
+    subtitle: article.subtitle,
+    category: article.category,
+    body: article.body,
+    author: article.author.name,
+    authorId: article.author.id,
+    authorFollowing: Boolean(article.author.following),
+    liked: article.liked,
+    likeCount: article.likeCount,
+    commentCount: article.commentCount,
+    mine: article.mine,
+    createdAt: article.createdAt,
+  };
+}
+
+function postFormat(category: string): PostFormat {
+  return FORMAT_FILTERS.find((item) => item.category.toLowerCase() === category.trim().toLowerCase())?.id ?? 'article';
+}
+
+function formatLabel(category: string) {
+  const format = postFormat(category);
+  if (format === 'article') return 'Article';
+  return QUICK_FORMATS.find((item) => item.id === format)?.label ?? 'Post';
+}
+
+function extractBodyImage(body: string) {
+  const match = BODY_IMAGE_PATTERN.exec(body);
+  return match ? { alt: match[1] || 'Post image', url: match[2] } : null;
+}
+
+function plainText(body: string, preserveLines = false) {
+  const cleaned = body
+    .replace(BODY_IMAGE_PATTERN, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[>*_~`#]+/g, '');
+  if (preserveLines) {
+    return cleaned.split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  }
+  return cleaned.replace(/\s+/g, ' ').trim();
+}
+
+function readMinutes(body: string) {
+  return Math.max(1, Math.round(plainText(body).split(/\s+/).filter(Boolean).length / 200));
+}
+
+function timeAgo(iso: string) {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return '';
+  const minutes = Math.max(0, Math.floor((Date.now() - then) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+export function SpacePage({ onNotify }: { onNotify: (message: string) => void }) {
+  const [tab, setTab] = useState<'Read' | 'Listen' | 'Chat' | 'My writing'>('Read');
+  const [articles, setArticles] = useState<SpaceArticle[]>([]);
+  const [articlesLoading, setArticlesLoading] = useState(true);
+  const [spaceError, setSpaceError] = useState('');
+  const [selectedComments, setSelectedComments] = useState<SpaceComment[]>([]);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [drafting, setDrafting] = useState(false);
+  const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
+  const [body, setBody] = useState('');
+  const [authors, setAuthors] = useState<string[]>([]);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [selectedArticle, setSelectedArticle] = useState<SpaceArticle | null>(null);
+  const [message, setMessage] = useState('');
+  const [messages, setMessages] = useState<string[]>(() => stored('readsphere-chat', []));
+  const [quickFormat, setQuickFormat] = useState<QuickFormat>('one-liner');
+  const [quickText, setQuickText] = useState('');
+  const [quickImage, setQuickImage] = useState<{ name: string; url: string } | null>(null);
+  const [posting, setPosting] = useState(false);
+  const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
+  const [writers, setWriters] = useState<SpaceAuthor[]>([]);
+  const [writersError, setWritersError] = useState('');
+  const narrationRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const quickImageInput = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiJson<ApiArticle[]>('/space/articles')
+      .then((list) => { if (active) { setArticles(list.map(toSpaceArticle)); setSpaceError(''); } })
+      .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load articles.')); })
+      .finally(() => { if (active) setArticlesLoading(false); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!focusTick) return;
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    composerRef.current?.focus({ preventScroll: true });
+  }, [focusTick]);
+  useEffect(() => {
+    let active = true;
+    apiJson<SpaceAuthor[]>('/space/authors')
+      .then((list) => { if (active) { setWriters(list); setWritersError(''); } })
+      .catch((cause: unknown) => { if (active) setWritersError(errorText(cause, 'Could not load writers.')); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!selectedArticle) { setSelectedComments([]); return; }
+    let active = true;
+    apiJson<ApiComment[]>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`)
+      .then((list) => {
+        if (active) setSelectedComments(list.map((comment) => ({ id: comment.id, body: comment.body, createdAt: comment.createdAt, author: comment.author.name, mine: comment.mine })));
+      })
+      .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load comments.')); });
+    return () => { active = false; };
+  }, [selectedArticle]);
+  useEffect(() => () => {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    narrationRef.current = null;
+  }, []);
+
+  const openArticle = (article: SpaceArticle) => {
+    setSelectedArticle(article);
+    setTab('Read');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const toggleNarration = (article: SpaceArticle) => {
+    if (!('speechSynthesis' in window)) {
+      onNotify('Your browser does not support audio narration.');
+      return;
+    }
+    if (playing === article.id) {
+      window.speechSynthesis.cancel();
+      narrationRef.current = null;
+      setPlaying(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const text = plainText(article.body);
+    const narration = new SpeechSynthesisUtterance((postFormat(article.category) === 'article' ? [article.title, article.subtitle, text] : [text]).filter(Boolean).join('. '));
+    narrationRef.current = narration;
+    narration.onend = () => {
+      if (narrationRef.current === narration) {
+        narrationRef.current = null;
+        setPlaying(null);
+      }
+    };
+    narration.onerror = () => {
+      if (narrationRef.current === narration) {
+        narrationRef.current = null;
+        setPlaying(null);
+        onNotify('The browser could not start audio narration.');
+      }
+    };
+    window.speechSynthesis.speak(narration);
+    setPlaying(article.id);
+    onNotify('Playing browser narration. Generated audiobook files are not available in this preview.');
+  };
+
+  const submitArticle = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!title.trim() || !body.trim()) {
+      onNotify('Add a title and some text to publish your article.');
+      return;
+    }
+    try {
+      const created = toSpaceArticle(await apiJson<ApiArticle>('/space/articles', {
+        method: 'POST',
+        body: JSON.stringify({ title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article' }),
+      }));
+      setArticles((current) => [created, ...current]);
+      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false); setSelectedArticle(created); setFeedFilter('all'); setTab('Read');
+      setSpaceError('');
+      onNotify('Your article was published.');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not publish your article.');
+    }
+  };
+
+  const addQuickImage = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|gif|webp|avif)$/i.test(file.type)) {
+      onNotify('Use a PNG, JPEG, GIF, WebP, or AVIF image.');
+      return;
+    }
+    if (file.size > 120 * 1024) {
+      onNotify('Images must be 120 KB or smaller so the post saves reliably.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setQuickImage({ name: file.name, url: reader.result });
+    };
+    reader.onerror = () => onNotify('This image could not be read. Try another file.');
+    reader.readAsDataURL(file);
+  };
+
+  const submitQuickPost = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const option = QUICK_FORMATS.find((item) => item.id === quickFormat) ?? QUICK_FORMATS[0];
+    const text = quickText.trim();
+    if (!text && !quickImage) return;
+    if (text.length > option.maxLength) {
+      onNotify(`This ${option.label.toLowerCase()} is too long. Keep it under ${option.maxLength} characters.`);
+      return;
+    }
+    const postBody = [text, quickImage ? `![${quickImage.name.replace(/[\])\n]/g, '')}](${quickImage.url})` : ''].filter(Boolean).join('\n\n');
+    setPosting(true);
+    try {
+      const created = toSpaceArticle(await apiJson<ApiArticle>('/space/articles', {
+        method: 'POST',
+        body: JSON.stringify({ body: postBody, category: option.category, status: 'PUBLISHED' }),
+      }));
+      setArticles((current) => [created, ...current]);
+      setQuickText('');
+      setQuickImage(null);
+      setFeedFilter('all');
+      setSpaceError('');
+      onNotify('Your post is live in Space.');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not publish your post.');
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const toggleArticleLike = async (article: SpaceArticle) => {
+    try {
+      const result = await apiJson<{ liked: boolean; likeCount: number }>(`/space/articles/${encodeURIComponent(article.id)}/like`, { method: 'POST' });
+      const update = (item: SpaceArticle) => item.id === article.id ? { ...item, liked: result.liked, likeCount: result.likeCount } : item;
+      setArticles((current) => current.map(update));
+      setSelectedArticle((current) => current && current.id === article.id ? { ...current, liked: result.liked, likeCount: result.likeCount } : current);
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not update the like.');
+    }
+  };
+
+  const toggleFollow = async (authorId: string, name: string) => {
+    try {
+      const result = await apiJson<{ following: boolean; followerCount: number }>(`/space/authors/${encodeURIComponent(authorId)}/follow`, { method: 'POST' });
+      setWriters((current) => current.map((writer) => writer.id === authorId ? { ...writer, following: result.following, followerCount: result.followerCount } : writer));
+      setArticles((current) => current.map((item) => item.authorId === authorId ? { ...item, authorFollowing: result.following } : item));
+      setSelectedArticle((current) => current && current.authorId === authorId ? { ...current, authorFollowing: result.following } : current);
+      onNotify(result.following ? `You now follow ${name}.` : `You stopped following ${name}.`);
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not update the follow.');
+    }
+  };
+
+  const deleteArticle = async (article: SpaceArticle) => {
+    if (!window.confirm(`Delete this post?${article.commentCount ? ' Its comments will be removed too.' : ''}`)) return;
+    try {
+      await apiJson(`/space/articles/${encodeURIComponent(article.id)}`, { method: 'DELETE' });
+      setArticles((current) => current.filter((item) => item.id !== article.id));
+      if (selectedArticle?.id === article.id) setSelectedArticle(null);
+      onNotify('The post was deleted.');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not delete the post.');
+    }
+  };
+
+  const submitArticleComment = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedArticle || !commentDraft.trim()) return;
+    try {
+      const created = await apiJson<ApiComment>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: commentDraft.trim() }),
+      });
+      setSelectedComments((current) => [...current, { id: created.id, body: created.body, createdAt: created.createdAt, author: created.author.name, mine: created.mine }]);
+      const bump = (item: SpaceArticle) => item.id === selectedArticle.id ? { ...item, commentCount: item.commentCount + 1 } : item;
+      setArticles((current) => current.map(bump));
+      setSelectedArticle((current) => current && current.id === selectedArticle.id ? { ...current, commentCount: current.commentCount + 1 } : current);
+      setCommentDraft('');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not post your comment.');
+    }
+  };
+
+  const sendMessage = (event: FormEvent) => {
+    event.preventDefault();
+    if (!message.trim()) return;
+    const next = [...messages, message.trim()];
+    setMessages(next); save('readsphere-chat', next); setMessage('');
+  };
+
+  const startPrompt = (format: QuickFormat) => {
+    setTab('Read');
+    setSelectedArticle(null);
+    setFeedFilter('all');
+    setQuickFormat(format);
+    setFocusTick((tick) => tick + 1);
+  };
+  const dailyPrompt = SPACE_PROMPTS[Math.floor(Date.now() / 86400000) % SPACE_PROMPTS.length];
+
+  const quickOption = QUICK_FORMATS.find((item) => item.id === quickFormat) ?? QUICK_FORMATS[0];
+  const filteredArticles = articles.filter((article) => {
+    if (feedFilter === 'all') return true;
+    if (feedFilter === 'following') return article.authorFollowing;
+    return postFormat(article.category) === feedFilter;
+  });
+  const featured = feedFilter === 'all' ? filteredArticles[0] ?? null : null;
+  const feed = featured ? filteredArticles.slice(1) : filteredArticles;
+  const formatCounts = FORMAT_FILTERS.map((item) => ({ ...item, count: articles.filter((article) => postFormat(article.category) === item.id).length }));
+  const followingCount = articles.filter((article) => article.authorFollowing).length;
+
+  const renderAuthorRow = (article: SpaceArticle) => <div className="space-author-row">
+    <span className="avatar space-avatar">{article.author.charAt(0).toUpperCase()}</span>
+    <span className="space-author-copy"><strong>{article.author}</strong><small>{formatLabel(article.category)} · {timeAgo(article.createdAt)}</small></span>
+    {!article.mine && <button type="button" className={`space-follow-mini ${article.authorFollowing ? 'following' : ''}`} onClick={() => void toggleFollow(article.authorId, article.author)}>{article.authorFollowing ? 'Following' : 'Follow'}</button>}
+  </div>;
+
+  const renderActions = (article: SpaceArticle) => <div className="space-post-actions">
+    <button type="button" className={article.liked ? 'article-liked' : ''} aria-pressed={article.liked} onClick={() => void toggleArticleLike(article)}>{article.liked ? '♥' : '♡'} {article.likeCount}</button>
+    <button type="button" onClick={() => openArticle(article)}><Icon name="message" size={14} /> {article.commentCount}</button>
+    <button type="button" onClick={() => toggleNarration(article)}>{playing === article.id ? '■ Stop' : '▶ Listen'}</button>
+    {article.mine && <button type="button" className="space-post-delete" onClick={() => void deleteArticle(article)}>Delete</button>}
+  </div>;
+
+  const renderFeedCard = (article: SpaceArticle, index: number) => {
+    const format = postFormat(article.category);
+    const image = extractBodyImage(article.body);
+    const text = plainText(article.body, format === 'two-liner');
+    return <article className={`space-card space-card-${format}`} key={article.id}>
+      {renderAuthorRow(article)}
+      {format === 'one-liner' || format === 'two-liner'
+        ? <button type="button" className={`space-card-open space-quote-block space-quote-${format} space-tone-${index % 3}`} onClick={() => openArticle(article)}>
+          {image && <img src={image.url} alt={image.alt} />}
+          <span className="space-quote-text">“{text}”</span>
+        </button>
+        : format === 'paragraph'
+          ? <button type="button" className="space-card-open space-paragraph-block" onClick={() => openArticle(article)}>
+            {image && <img className="space-card-image" src={image.url} alt={image.alt} />}
+            <span className="space-paragraph-text">{text}</span>
+            {text.length > 240 && <span className="article-open-link">Continue reading ↗</span>}
+          </button>
+          : <div className={`space-article-block ${image ? 'has-image' : ''}`}>
+            <button type="button" className="space-article-art" onClick={() => openArticle(article)} aria-label={`Open ${article.title}`}>
+              {image ? <img src={image.url} alt={image.alt} /> : <><span>{formatLabel(article.category)}</span><i>✳</i></>}
+            </button>
+            <div className="space-article-copy">
+              <span className="eyebrow">{formatLabel(article.category).toUpperCase()} · {readMinutes(article.body)} MIN READ</span>
+              <h2><button type="button" className="article-open-button" onClick={() => openArticle(article)}>{article.title}</button></h2>
+              {article.subtitle && <p className="space-article-subtitle">{article.subtitle}</p>}
+              <p className="space-article-excerpt">{text}</p>
+              <button type="button" className="article-open-link" onClick={() => openArticle(article)}>Read article ↗</button>
+            </div>
+          </div>}
+      {renderActions(article)}
+    </article>;
+  };
+
+  const featuredFormat = featured ? postFormat(featured.category) : 'article';
+  const featuredImage = featured ? extractBodyImage(featured.body) : null;
+  const featuredText = featured ? plainText(featured.body, featuredFormat === 'two-liner') : '';
+  const featuredIsShort = featuredFormat !== 'article';
+
+  return <div className="listing-page feature-page space-page"><PageIntro label="READ · LISTEN · SHARE" title="Space" description="A place for one-liners, short thoughts, and full stories from the ReadSphere community." /><DemoLabel />
+    {spaceError && <p className="login-error" role="alert">{spaceError}</p>}
+    <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read', 'Listen', 'Chat', 'My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setSelectedArticle(null); }}>{item}{item === 'Chat' && <span className="tab-demo">DEMO</span>}</button>)}</div>
+
+    {tab === 'Read' && (drafting
+      ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => setDrafting(false)} onContinue={submitArticle} continueLabel="Publish article" />
+      : selectedArticle
+        ? <article className="article-reading-view space-reading-view">
+          <button type="button" className="article-back-button" onClick={() => setSelectedArticle(null)}>← Back to Space</button>
+          {renderAuthorRow(selectedArticle)}
+          <span className="eyebrow space-reading-eyebrow">{formatLabel(selectedArticle.category).toUpperCase()} · {readMinutes(selectedArticle.body)} MIN READ</span>
+          {postFormat(selectedArticle.category) === 'article' && <h2>{selectedArticle.title}</h2>}
+          {postFormat(selectedArticle.category) === 'article' && selectedArticle.subtitle && <p className="article-reading-subtitle">{selectedArticle.subtitle}</p>}
+          <div className={`article-reading-body ${postFormat(selectedArticle.category) !== 'article' ? `space-reading-${postFormat(selectedArticle.category)}` : ''}`}><MarkdownBody body={selectedArticle.body} /></div>
+          <div className="article-reading-actions">
+            <button type="button" className={`button button-outline ${selectedArticle.liked ? 'article-liked' : ''}`} aria-pressed={selectedArticle.liked} onClick={() => void toggleArticleLike(selectedArticle)}>{selectedArticle.liked ? '♥ Liked' : '♡ Like'} · {selectedArticle.likeCount}</button>
+            <button type="button" className="button button-outline" onClick={() => toggleNarration(selectedArticle)}>{playing === selectedArticle.id ? 'Stop narration' : 'Listen'}</button>
+            {selectedArticle.mine && <button type="button" className="button button-outline" onClick={() => void deleteArticle(selectedArticle)}>Delete post</button>}
+          </div>
+          <section className="article-comments">
+            <h3>Conversation <span>{selectedComments.length}</span></h3>
+            {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
+            <form className="article-comment-form" onSubmit={(event) => void submitArticleComment(event)}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
+          </section>
+          <p className="article-narration-note">Listen uses your browser’s voice. Generated audio editions are not connected in this preview.</p>
+        </article>
+        : <div className="space-layout">
+          <div className="space-main">
+            <section className="space-composer">
+              <div className="space-composer-head">
+                <div><span className="eyebrow">WRITE IN SPACE</span><strong>Share a line, a thought, or a story.</strong></div>
+                <button type="button" className="button button-outline space-article-button" onClick={() => setDrafting(true)}><Icon name="pen" size={15} /> Full article</button>
+              </div>
+              <form className="space-quick-form" onSubmit={(event) => void submitQuickPost(event)}>
+                <div className="space-format-tabs" role="tablist" aria-label="Post length">
+                  {QUICK_FORMATS.map((option) => <button key={option.id} type="button" role="tab" aria-selected={quickFormat === option.id} className={quickFormat === option.id ? 'active' : ''} onClick={() => { setQuickFormat(option.id); composerRef.current?.focus(); }}>{option.label}</button>)}
+                </div>
+                <textarea ref={composerRef} aria-label={quickOption.label} value={quickText} maxLength={quickOption.maxLength} rows={quickFormat === 'one-liner' ? 1 : quickFormat === 'two-liner' ? 2 : 4} placeholder={quickOption.hint} onChange={(event) => setQuickText(event.target.value)} />
+                {quickImage && <div className="space-quick-image"><img src={quickImage.url} alt={quickImage.name} /><button type="button" onClick={() => setQuickImage(null)}>Remove image</button></div>}
+                <div className="space-composer-foot">
+                  <span className="space-char-count">{quickText.length}/{quickOption.maxLength}</span>
+                  <button type="button" className="space-attach-button" onClick={() => quickImageInput.current?.click()}><Icon name="plus" size={14} /> {quickImage ? 'Change image' : 'Add image'}</button>
+                  <input ref={quickImageInput} className="editor-file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" onChange={addQuickImage} />
+                  <button type="button" className="button button-dark" disabled={posting || (!quickText.trim() && !quickImage)} onClick={() => void submitQuickPost()}>{posting ? 'Posting…' : 'Post to Space'}</button>
+                </div>
+              </form>
+            </section>
+
+            {articlesLoading && <p>Loading posts…</p>}
+
+            {featured && <article className={`space-featured space-featured-${featuredFormat}`}>
+              {renderAuthorRow(featured)}
+              {featuredImage
+                ? <button type="button" className="space-featured-image" onClick={() => openArticle(featured)}><img src={featuredImage.url} alt={featuredImage.alt} /></button>
+                : <div className="space-featured-art" aria-hidden="true"><span>{formatLabel(featured.category)}</span><i>✳</i></div>}
+              <div className="space-featured-copy">
+                <span className="eyebrow">FEATURED · {formatLabel(featured.category).toUpperCase()} · {readMinutes(featured.body)} MIN READ</span>
+                {featuredIsShort
+                  ? <h2 className="space-featured-quote"><button type="button" className="article-open-button" onClick={() => openArticle(featured)}>“{featuredText}”</button></h2>
+                  : <><h2><button type="button" className="article-open-button" onClick={() => openArticle(featured)}>{featured.title}</button></h2>{featured.subtitle && <p className="space-article-subtitle">{featured.subtitle}</p>}<p className="space-featured-excerpt">{featuredText}</p></>}
+                {renderActions(featured)}
+              </div>
+            </article>}
+
+            {feed.length > 0 && <div className="space-feed-head">
+              <h2>{feedFilter === 'all' ? 'Latest posts' : feedFilter === 'following' ? 'From writers you follow' : FORMAT_FILTERS.find((item) => item.id === feedFilter)?.label}</h2>
+              <span>{feed.length} {feed.length === 1 ? 'post' : 'posts'}</span>
+            </div>}
+
+            {!articlesLoading && !filteredArticles.length && <div className="space-empty">
+              <span className="empty-icon"><Icon name="pen" size={24} /></span>
+              <h2>{feedFilter === 'all' ? 'Space is quiet for now' : 'Nothing here yet'}</h2>
+              <p>{feedFilter === 'all' ? 'Write the first line. A one-liner is enough to begin.' : feedFilter === 'following' ? 'Follow a writer to see their posts here.' : 'Try another format, or write something new.'}</p>
+            </div>}
+            {feed.length > 0 && <div className="space-feed">{feed.map((article, index) => renderFeedCard(article, index))}</div>}
+          </div>
+
+          <aside className="space-rail" aria-label="Space highlights">
+            <section className="space-rail-card space-rail-prompt">
+              <span className="eyebrow">TODAY’S PROMPT</span>
+              <h2>{dailyPrompt}</h2>
+              <p>Write one line. It can be a memory, a question, or a thought you want to keep.</p>
+              <div className="space-prompt-actions">
+                <button type="button" className="button button-dark" onClick={() => startPrompt('one-liner')}>One-liner <span>↗</span></button>
+                <button type="button" className="button button-outline" onClick={() => startPrompt('paragraph')}>Paragraph</button>
+              </div>
+            </section>
+            <section className="space-rail-card">
+              <span className="eyebrow">BROWSE</span>
+              <div className="space-browse-list">
+                <button type="button" className={feedFilter === 'all' ? 'active' : ''} onClick={() => { setFeedFilter('all'); setSelectedArticle(null); }}><span>All posts</span><strong>{articles.length}</strong></button>
+                {formatCounts.map((item) => <button key={item.id} type="button" className={feedFilter === item.id ? 'active' : ''} onClick={() => { setFeedFilter(item.id); setSelectedArticle(null); }}><span>{item.label}</span><strong>{item.count}</strong></button>)}
+                <button type="button" className={feedFilter === 'following' ? 'active' : ''} onClick={() => { setFeedFilter('following'); setSelectedArticle(null); }}><span>Following</span><strong>{followingCount}</strong></button>
+              </div>
+            </section>
+            <section className="space-rail-card">
+              <span className="eyebrow">WRITERS TO FOLLOW</span>
+              {writersError && <p className="space-rail-empty" role="alert">{writersError}</p>}
+              {writers.map((writer) => <div className="space-writer-row" key={writer.id}>
+                <span className="avatar space-avatar">{writer.name.charAt(0).toUpperCase()}</span>
+                <span className="space-writer-copy"><strong>{writer.name}</strong><small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small></span>
+                <button type="button" className={`space-follow-button ${writer.following ? 'following' : ''}`} onClick={() => void toggleFollow(writer.id, writer.name)}>{writer.following ? 'Following' : 'Follow'}</button>
+              </div>)}
+              {!writersError && !writers.length && <p className="space-rail-empty">When other readers publish, their names will appear here.</p>}
+            </section>
+          </aside>
+        </div>)}
+
+    {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open any post in Read.</p></div></div><div className="listen-list">{articles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
+
+    {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat preview</strong><small>Private messaging needs accounts, blocking, reporting, and moderation. This local demo is not sent to anyone.</small></span></div><div className="conversation-list"><span className="eyebrow">SAMPLE CONVERSATIONS</span>{['Mina Lee · Writer', 'Ari Flores · Essayist', 'Nina Okafor · Reader'].map((person, index) => <button type="button" className="conversation-row" key={person} onClick={() => setMessage(`Hello ${person.split(' ')[0]}! `)}><span className={`avatar chat-avatar chat-avatar-${index}`}>{person[0]}</span><span><strong>{person.split(' · ')[0]}</strong><small>{person.split(' · ')[1]} · sample profile</small></span><span className="conversation-arrow">↗</span></button>)}</div><div className="chat-messages">{messages.map((text, index) => <p className="chat-message" key={`${text}-${index}`}>{text}</p>)}</div><form className="chat-composer" onSubmit={sendMessage}><input aria-label="Demo message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a local demo message..." /><button className="button button-dark" type="submit">Send</button></form></div>}
+
+    {tab === 'My writing' && <div className="writing-home"><span className="studio-decoration"><Icon name="pen" size={30} /></span><h2>Every good post starts somewhere.</h2><p>Share a one-liner, a short thought, or open the full editor for a longer article.</p><button type="button" className="button button-dark" onClick={() => { setTab('Read'); setSelectedArticle(null); }}>Start writing <span>↗</span></button></div>}
+  </div>;
+}

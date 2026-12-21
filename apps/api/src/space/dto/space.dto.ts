@@ -1,10 +1,10 @@
 import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateArticleDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(300)
-  title: string;
+  title?: string;
 
   @IsOptional()
   @IsString()
@@ -29,7 +29,6 @@ export class CreateArticleDto {
 export class UpdateArticleDto {
   @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(300)
   title?: string;
 

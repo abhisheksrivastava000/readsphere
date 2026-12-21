@@ -114,8 +114,10 @@ Notes:
 
 - [x] Models: `Article` (title, subtitle, body Markdown, status draft/published, author), `ArticleLike`, `ArticleComment`, `AuthorFollow`. (`ArticleMedia` still open.)
 - [x] API: CRUD articles for the owner, publish status, list feed (all/mine/liked/following), like toggle, comments list/create/delete, own activity summary.
-- [ ] API: media upload to object storage (not data URLs), follow/unfollow endpoints, edit UI.
-- [ ] Read tab: articles from the API with real media stored in S3/MinIO. (Text articles now use the API; media attachments are still temporary.)
+- [x] API: follow/unfollow endpoints and suggested writers.
+- [ ] API: media upload to object storage (not data URLs), edit UI.
+- [x] Space feed: one-liners, two-liners, paragraphs and articles from the API, with a feature card, mixed feed and writers rail.
+- [ ] Read tab: articles from the API with real media stored in S3/MinIO. (Text posts and small inline images now use the API; larger media uploads are still temporary.)
 - [ ] Home feed tab: latest published articles from followed authors and all readers.
 - [x] Profile tabs: Posts, Likes, Comments come from articles, likes, article comments and book comments.
 - [ ] Direct messages: `Conversation` + `Message` models, list conversations, send message, block/report a user, unread count.

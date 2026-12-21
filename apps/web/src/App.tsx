@@ -31,9 +31,9 @@ import {
   RequestsPage,
   SavedPage,
   SettingsPage,
-  SpacePage,
   SubscriptionPage,
 } from './pages/PreviewPages';
+import { SpacePage } from './pages/SpacePage';
 
 type CatalogBook = {
   id: string;

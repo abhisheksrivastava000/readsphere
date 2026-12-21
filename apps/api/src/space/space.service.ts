@@ -16,10 +16,23 @@ const authorSelect = {
   profile: { select: { name: true } },
 } satisfies Prisma.UserSelect;
 
-type AuthorRow = { id: string; email: string; profile: { name: string | null } | null };
+type AuthorRow = {
+  id: string;
+  email: string;
+  profile: { name: string | null } | null;
+  followers?: { id: string }[];
+};
 
 function authorName(author: AuthorRow) {
   return author.profile?.name?.trim() || author.email.split('@')[0];
+}
+
+const SHORT_CATEGORIES = ['One-liner', 'Two-liner', 'Paragraph', 'Article'];
+
+function deriveTitle(body: string) {
+  const line = body.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  if (!line) return 'Untitled';
+  return line.length > 70 ? `${line.slice(0, 67).trimEnd()}…` : line;
 }
 
 @Injectable()
@@ -61,15 +74,19 @@ export class SpaceService {
   }
 
   async createArticle(viewerId: string, dto: CreateArticleDto) {
-    const title = dto.title.trim();
     const body = dto.body.trim();
-    if (!title || !body) throw new BadRequestException('Title and body are required');
+    if (!body) throw new BadRequestException('Write something before posting');
+    const title = dto.title?.trim() || deriveTitle(body);
+    const category = dto.category?.trim() || 'Article';
+    if (!SHORT_CATEGORIES.includes(category) && category.length > 100) {
+      throw new BadRequestException('Category is too long');
+    }
     const article = await this.prisma.article.create({
       data: {
         authorId: viewerId,
         title,
         subtitle: dto.subtitle?.trim() ?? '',
-        category: dto.category?.trim() || 'Your writing',
+        category,
         body: dto.body,
         status: (dto.status ?? 'PUBLISHED') as ArticleStatus,
       },
@@ -83,9 +100,9 @@ export class SpaceService {
     if (!existing) throw new NotFoundException('Article not found');
     if (existing.authorId !== viewerId) throw new ForbiddenException('You can only edit your own articles');
     const data: Prisma.ArticleUpdateInput = {};
-    if (dto.title !== undefined) data.title = dto.title.trim();
+    if (dto.title !== undefined) data.title = dto.title.trim() || existing.title;
     if (dto.subtitle !== undefined) data.subtitle = dto.subtitle.trim();
-    if (dto.category !== undefined) data.category = dto.category.trim() || 'Your writing';
+    if (dto.category !== undefined) data.category = dto.category.trim() || 'Article';
     if (dto.body !== undefined) data.body = dto.body;
     if (dto.status !== undefined) data.status = dto.status as ArticleStatus;
     const article = await this.prisma.article.update({
@@ -175,6 +192,51 @@ export class SpaceService {
     return { success: true };
   }
 
+  async listAuthors(viewerId: string) {
+    const users = await this.prisma.user.findMany({
+      where: {
+        id: { not: viewerId },
+        articles: { some: { status: 'PUBLISHED' } },
+      },
+      select: {
+        id: true,
+        email: true,
+        profile: { select: { name: true } },
+        followers: { where: { followerId: viewerId }, select: { id: true }, take: 1 },
+        _count: { select: { followers: true, articles: true } },
+      },
+      take: 50,
+    });
+    return users
+      .map((user) => ({
+        id: user.id,
+        name: authorName(user),
+        postCount: user._count.articles,
+        followerCount: user._count.followers,
+        following: user.followers.length > 0,
+      }))
+      .sort((left, right) => right.followerCount - left.followerCount || right.postCount - left.postCount)
+      .slice(0, 6);
+  }
+
+  async toggleFollow(viewerId: string, authorId: string) {
+    if (viewerId === authorId) {
+      throw new BadRequestException('You cannot follow yourself');
+    }
+    const author = await this.prisma.user.findUnique({ where: { id: authorId }, select: { id: true } });
+    if (!author) throw new NotFoundException('Author not found');
+    const existing = await this.prisma.authorFollow.findUnique({
+      where: { followerId_authorId: { followerId: viewerId, authorId } },
+    });
+    if (existing) {
+      await this.prisma.authorFollow.delete({ where: { id: existing.id } });
+    } else {
+      await this.prisma.authorFollow.create({ data: { followerId: viewerId, authorId } });
+    }
+    const followerCount = await this.prisma.authorFollow.count({ where: { authorId } });
+    return { following: !existing, followerCount };
+  }
+
   async getMyActivity(viewerId: string) {
     const [articles, liked, articleComments, bookComments, followers, following] = await Promise.all([
       this.prisma.article.findMany({
@@ -232,7 +294,12 @@ export class SpaceService {
 
   private articleInclude(viewerId: string) {
     return {
-      author: { select: authorSelect },
+      author: {
+        select: {
+          ...authorSelect,
+          followers: { where: { followerId: viewerId }, select: { id: true }, take: 1 },
+        },
+      },
       likes: { where: { userId: viewerId }, select: { id: true }, take: 1 },
       _count: { select: { likes: true, comments: true } },
     } satisfies Prisma.ArticleInclude;
@@ -264,7 +331,11 @@ export class SpaceService {
       status: article.status,
       createdAt: article.createdAt,
       updatedAt: article.updatedAt,
-      author: { id: article.author.id, name: authorName(article.author) },
+      author: {
+        id: article.author.id,
+        name: authorName(article.author),
+        following: (article.author.followers?.length ?? 0) > 0,
+      },
       likeCount: article._count.likes,
       commentCount: article._count.comments,
       liked: article.likes.length > 0,
