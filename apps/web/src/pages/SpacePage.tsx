@@ -3,12 +3,14 @@ import { useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { apiJson } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
-import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, save, stored, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
+import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
 import '../space.css';
 
 type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; updatedAt: string };
 type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
+type ChatConversation = { id: string; name: string; following: boolean; unreadCount: number; lastMessage: { body: string; createdAt: string; mine: boolean } | null };
+type ChatMessage = { id: string; body: string; createdAt: string; mine: boolean };
 type PostFormat = 'one-liner' | 'two-liner' | 'paragraph' | 'article';
 type QuickFormat = Exclude<PostFormat, 'article'>;
 type FeedFilter = 'all' | 'following' | PostFormat;
@@ -140,8 +142,13 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const [postSettings, setPostSettings] = useState<PostSettings>(() => defaultPostSettings());
   const [playing, setPlaying] = useState<string | null>(null);
   const [selectedArticle, setSelectedArticle] = useState<SpaceArticle | null>(null);
-  const [message, setMessage] = useState('');
-  const [messages, setMessages] = useState<string[]>(() => stored('readsphere-chat', []));
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [chatUser, setChatUser] = useState<{ id: string; name: string } | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState('');
+  const [chatError, setChatError] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
   const [quickFormat, setQuickFormat] = useState<QuickFormat>('one-liner');
   const [quickText, setQuickText] = useState('');
   const [quickImage, setQuickImage] = useState<{ name: string; url: string } | null>(null);
@@ -176,6 +183,13 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     return () => { active = false; };
   }, []);
   useEffect(() => {
+    void loadConversations();
+  }, []);
+  useEffect(() => {
+    if (tab !== 'Chat') return;
+    chatEndRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [tab, chatMessages, chatUser]);
+  useEffect(() => {
     if (!selectedArticle) { setSelectedComments([]); return; }
     let active = true;
     apiJson<ApiComment[]>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`)
@@ -189,6 +203,15 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     narrationRef.current = null;
   }, []);
+
+  const loadConversations = async () => {
+    try {
+      const list = await apiJson<ChatConversation[]>('/chat/conversations');
+      setConversations(list);
+    } catch {
+      // Chat list will be retried when the Chat tab opens.
+    }
+  };
 
   const persistArticleDraft = async () => {
     const hasText = Boolean(title.trim() || subtitle.trim() || body.trim());
@@ -423,6 +446,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       const result = await apiJson<{ following: boolean; followerCount: number }>(`/space/authors/${encodeURIComponent(authorId)}/follow`, { method: 'POST' });
       setWriters((current) => current.map((writer) => writer.id === authorId ? { ...writer, following: result.following, followerCount: result.followerCount } : writer));
       setArticles((current) => current.map((item) => item.authorId === authorId ? { ...item, authorFollowing: result.following } : item));
+      setConversations((current) => current.map((item) => item.id === authorId ? { ...item, following: result.following } : item));
       setSelectedArticle((current) => current && current.authorId === authorId ? { ...current, authorFollowing: result.following } : current);
       onNotify(result.following ? `You now follow ${name}.` : `You stopped following ${name}.`);
     } catch (cause) {
@@ -461,11 +485,40 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     }
   };
 
-  const sendMessage = (event: FormEvent) => {
+  const openChat = async (user: { id: string; name: string }) => {
+    setTab('Chat');
+    setSelectedArticle(null);
+    setChatUser(user);
+    setChatDraft('');
+    setChatError('');
+    setChatLoading(true);
+    try {
+      const data = await apiJson<{ user: { id: string; name: string }; messages: ChatMessage[] }>(`/chat/messages/${encodeURIComponent(user.id)}`);
+      setChatMessages(data.messages);
+      setConversations((current) => current.map((item) => item.id === user.id ? { ...item, unreadCount: 0 } : item));
+    } catch (cause) {
+      setChatMessages([]);
+      setChatError(errorText(cause, 'Could not load this conversation.'));
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const sendMessage = async (event: FormEvent) => {
     event.preventDefault();
-    if (!message.trim()) return;
-    const next = [...messages, message.trim()];
-    setMessages(next); save('readsphere-chat', next); setMessage('');
+    if (!chatUser || !chatDraft.trim()) return;
+    try {
+      const created = await apiJson<ChatMessage>('/chat/messages', {
+        method: 'POST',
+        body: JSON.stringify({ recipientId: chatUser.id, body: chatDraft.trim() }),
+      });
+      setChatMessages((current) => [...current, created]);
+      setChatDraft('');
+      setChatError('');
+      void loadConversations();
+    } catch (cause) {
+      setChatError(errorText(cause, 'Could not send your message.'));
+    }
   };
 
   const startPrompt = (format: QuickFormat) => {
@@ -490,11 +543,13 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const feed = featured ? filteredArticles.slice(1) : filteredArticles;
   const formatCounts = FORMAT_FILTERS.map((item) => ({ ...item, count: publishedArticles.filter((article) => postFormat(article.category) === item.id).length }));
   const followingCount = publishedArticles.filter((article) => article.authorFollowing).length;
+  const totalUnread = conversations.reduce((total, item) => total + item.unreadCount, 0);
 
   const renderAuthorRow = (article: SpaceArticle) => <div className="space-author-row">
     <span className="avatar space-avatar">{article.author.charAt(0).toUpperCase()}</span>
     <span className="space-author-copy"><strong>{article.author}</strong><small>{formatLabel(article.category)} · {timeAgo(article.createdAt)}</small></span>
     {!article.mine && <button type="button" className={`space-follow-mini ${article.authorFollowing ? 'following' : ''}`} onClick={() => void toggleFollow(article.authorId, article.author)}>{article.authorFollowing ? 'Following' : 'Follow'}</button>}
+    {!article.mine && <button type="button" className="space-message-mini" onClick={() => void openChat({ id: article.authorId, name: article.author })}>Message</button>}
   </div>;
 
   const renderActions = (article: SpaceArticle) => <div className="space-post-actions">
@@ -544,7 +599,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
 
   return <div className="listing-page feature-page space-page"><PageIntro label="READ · LISTEN · SHARE" title="Space" description="A place for one-liners, short thoughts, and full stories from the ReadSphere community." /><DemoLabel />
     {spaceError && <p className="login-error" role="alert">{spaceError}</p>}
-    <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read', 'Listen', 'Chat', 'My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setSelectedArticle(null); }}>{item}{item === 'Chat' && <span className="tab-demo">DEMO</span>}</button>)}</div>
+    <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read', 'Listen', 'Chat', 'My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setSelectedArticle(null); if (item === 'Chat') void loadConversations(); }}>{item}{item === 'Chat' && totalUnread > 0 && <span className="tab-count">{totalUnread}</span>}</button>)}</div>
 
     {tab === 'Read' && (drafting
       ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={articleSaveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftNow(); }} onCancel={() => { void closeArticleEditor(); }} onDelete={() => { void deleteFromEditor(); }} settings={postSettings} onSettingsChange={(patch) => setPostSettings((current) => ({ ...current, ...patch }))} onContinue={(event) => { void publishArticle(event); }} continueLabel="Publish to Space" />
@@ -655,7 +710,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
 
     {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open any post in Read.</p></div></div><div className="listen-list">{publishedArticles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
 
-    {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat preview</strong><small>Private messaging needs accounts, blocking, reporting, and moderation. This local demo is not sent to anyone.</small></span></div><div className="conversation-list"><span className="eyebrow">SAMPLE CONVERSATIONS</span>{['Mina Lee · Writer', 'Ari Flores · Essayist', 'Nina Okafor · Reader'].map((person, index) => <button type="button" className="conversation-row" key={person} onClick={() => setMessage(`Hello ${person.split(' ')[0]}! `)}><span className={`avatar chat-avatar chat-avatar-${index}`}>{person[0]}</span><span><strong>{person.split(' · ')[0]}</strong><small>{person.split(' · ')[1]} · sample profile</small></span><span className="conversation-arrow">↗</span></button>)}</div><div className="chat-messages">{messages.map((text, index) => <p className="chat-message" key={`${text}-${index}`}>{text}</p>)}</div><form className="chat-composer" onSubmit={sendMessage}><input aria-label="Demo message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a local demo message..." /><button className="button button-dark" type="submit">Send</button></form></div>}
+    {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat</strong><small>Send private messages to other ReadSphere users. Follow a writer to see their new posts and articles in the Following feed.</small></span></div><div className="chat-layout"><div className="conversation-list"><span className="eyebrow">CONVERSATIONS</span>{conversations.length ? conversations.map((conversation) => <button type="button" className={`conversation-row ${chatUser?.id === conversation.id ? 'active' : ''}`} key={conversation.id} onClick={() => void openChat({ id: conversation.id, name: conversation.name })}><span className="avatar chat-avatar">{conversation.name.charAt(0).toUpperCase()}</span><span><strong>{conversation.name}</strong><small>{conversation.lastMessage ? `${conversation.lastMessage.mine ? 'You: ' : ''}${conversation.lastMessage.body}` : 'No messages yet'}</small></span>{conversation.unreadCount > 0 && <span className="chat-unread">{conversation.unreadCount}</span>}</button>) : <p className="space-rail-empty">No messages yet. Choose a person below to say hello.</p>}<span className="eyebrow chat-people-label">PEOPLE</span>{writers.map((writer) => <button type="button" className={`conversation-row ${chatUser?.id === writer.id ? 'active' : ''}`} key={writer.id} onClick={() => void openChat({ id: writer.id, name: writer.name })}><span className="avatar chat-avatar">{writer.name.charAt(0).toUpperCase()}</span><span><strong>{writer.name}</strong><small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small></span></button>)}</div><div className="chat-thread">{chatUser ? <><div className="chat-thread-head"><strong>{chatUser.name}</strong><button type="button" className={`space-follow-mini ${(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'following' : ''}`} onClick={() => void toggleFollow(chatUser.id, chatUser.name)}>{(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'Following' : 'Follow'}</button></div>{chatError && <p className="login-error" role="alert">{chatError}</p>}{chatLoading ? <p>Loading messages…</p> : <div className="chat-messages">{chatMessages.length ? chatMessages.map((item) => <p className={`chat-message ${item.mine ? 'mine' : 'theirs'}`} key={item.id}>{item.body}</p>) : <p className="chat-empty">Say hello to {chatUser.name}.</p>}</div>}<div ref={chatEndRef} /><form className="chat-composer" onSubmit={(event) => void sendMessage(event)}><input aria-label="Message" value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} placeholder={`Message ${chatUser.name}...`} /><button className="button button-dark" type="submit" disabled={!chatDraft.trim()}>Send</button></form></> : <p className="chat-empty">Choose a person to start a conversation.</p>}</div></div></div>}
 
     {tab === 'My writing' && <div className="space-writing">
       <div className="space-writing-head">

@@ -260,14 +260,14 @@ export class SpaceService {
     const users = await this.prisma.user.findMany({
       where: {
         id: { not: viewerId },
-        articles: { some: { status: 'PUBLISHED' } },
+        isBlocked: false,
       },
       select: {
         id: true,
         email: true,
         profile: { select: { name: true } },
         followers: { where: { followerId: viewerId }, select: { id: true }, take: 1 },
-        _count: { select: { followers: true, articles: true } },
+        _count: { select: { followers: true, articles: { where: { status: 'PUBLISHED' } } } },
       },
       take: 50,
     });

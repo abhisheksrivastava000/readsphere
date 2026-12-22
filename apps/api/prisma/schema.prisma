@@ -47,6 +47,8 @@ model User {
   articleComments  ArticleComment[]
   following        AuthorFollow[]   @relation("Following")
   followers        AuthorFollow[]   @relation("Followers")
+  sentMessages     DirectMessage[]  @relation("SentMessages")
+  receivedMessages DirectMessage[]  @relation("ReceivedMessages")
   rentals          Rental[]
   subscription     Subscription?
 }
@@ -415,4 +417,18 @@ model AuthorFollow {
   author     User     @relation("Followers", fields: [authorId], references: [id], onDelete: Cascade)
 
   @@unique([followerId, authorId])
+}
+
+model DirectMessage {
+  id          String    @id @default(uuid())
+  senderId    String
+  recipientId String
+  body        String
+  createdAt   DateTime  @default(now())
+  readAt      DateTime?
+  sender      User      @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient   User      @relation("ReceivedMessages", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, recipientId, createdAt])
+  @@index([recipientId, readAt])
 }

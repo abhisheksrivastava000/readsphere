@@ -18,7 +18,7 @@ import {
 import BookCover from './components/BookCover';
 import { Icon, type IconName } from './components/Icon';
 import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
-import { books, genres, type Book } from './data/books';
+import type { Book } from './data/books';
 import './checkout.css';
 import {
   BookStudioPage,
@@ -162,7 +162,7 @@ function AppContent() {
   const [uploadedBooks, setUploadedBooks] = useState<Book[]>([]);
   const [catalogTick, setCatalogTick] = useState(0);
   const [catalogError, setCatalogError] = useState('');
-  const catalogBooks = useMemo(() => [...books, ...uploadedBooks], [uploadedBooks]);
+  const catalogBooks = useMemo(() => uploadedBooks, [uploadedBooks]);
   const [shelfIds, setShelfIds] = useState<string[]>(() => readIds('readsphere-shelf'));
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => readIds('readsphere-wishlist'));
   const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('readsphere-theme') === 'dark');
@@ -277,7 +277,7 @@ function AppContent() {
         setUploadedBooks(data.map(toCatalogBook));
         setCatalogError('');
       } catch {
-        if (active) setCatalogError('Live catalog unavailable. Showing sample titles only.');
+        if (active) setCatalogError('Live catalog unavailable. Try again in a moment.');
       }
     };
     void loadCatalog();
@@ -555,9 +555,15 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
   const recommendations = recentBook
     ? catalog.filter((book) => book.id !== recentBook.id && (book.genre === recentBook.genre || book.author === recentBook.author)).slice(0, 4)
     : catalog.filter((book) => book.rating >= 4.8).slice(0, 4);
+  if (!featured) return (
+    <div className="store-page">
+      {catalogError && <div className="catalog-status" role="status">{catalogError}</div>}
+      <div className="empty-state"><span className="empty-icon"><Icon name="book" size={24} /></span><h2>No books in the store yet</h2><p>Books uploaded by an admin will appear here.</p></div>
+    </div>
+  );
   return (
     <div className="store-page">
-      <div className="demo-banner"><span className="demo-pulse" /> Preview edition <span className="banner-divider">·</span> Browse sample titles and new library additions; uploaded ebooks support secure checkout.</div>
+      <div className="demo-banner"><span className="demo-pulse" /> Preview edition <span className="banner-divider">·</span> Browse books uploaded to the library; uploaded ebooks support secure checkout.</div>
       {catalogError && <div className="catalog-status" role="status">{catalogError}</div>}
       <section className="hero">
         <div className="hero-copy">
@@ -593,7 +599,7 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
       <section className="genre-section">
         <SectionHeading eyebrow="FOLLOW YOUR CURIOSITY" title="Browse by mood" />
         <div className="genre-grid">
-          {[...new Set([...genres, ...uploadedBooks.map((book) => book.genre)])].slice(0, 6).map((genre, index) => (
+          {[...new Set(uploadedBooks.map((book) => book.genre).filter(Boolean))].slice(0, 6).map((genre, index) => (
             <Link key={genre} to={`/search?genre=${encodeURIComponent(genre)}`} className={`genre-tile genre-${index + 1}`}>
               <span className="genre-number">0{index + 1}</span><span>{genre}</span><span className="genre-arrow">↗</span>
             </Link>
@@ -613,6 +619,7 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   const genre = params.get('genre') ?? '';
   const [mode, setMode] = useState<'title' | 'author' | 'genre' | 'story'>('title');
   const [sort, setSort] = useState('recommended');
+  const genreOptions = useMemo(() => [...new Set(catalog.map((book) => book.genre).filter(Boolean))], [catalog]);
   const results = useMemo(() => {
     const filtered = catalog.filter((book) => {
       const haystack = mode === 'author' ? book.author : mode === 'genre' ? book.genre : mode === 'story' ? `${book.description} ${book.tagline} ${book.genre}` : book.title;
@@ -632,7 +639,7 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
       <div className="filter-bar">
         <div className="filter-chips">
           <button className={`filter-chip ${!genre ? 'selected' : ''}`} onClick={() => setParams(query ? { q: query } : {})}>All books</button>
-          {genres.map((item) => <button key={item} className={`filter-chip ${genre === item ? 'selected' : ''}`} onClick={() => setParams({ ...(query ? { q: query } : {}), genre: item })}>{item}</button>)}
+          {genreOptions.map((item) => <button key={item} className={`filter-chip ${genre === item ? 'selected' : ''}`} onClick={() => setParams({ ...(query ? { q: query } : {}), genre: item })}>{item}</button>)}
         </div>
         <label className="sort-control">Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}><option value="recommended">Recommended</option><option value="rating">Top rated</option><option value="title">Title A–Z</option></select></label>
       </div>
