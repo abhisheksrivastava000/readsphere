@@ -115,7 +115,8 @@ Notes:
 - [x] Models: `Article` (title, subtitle, body Markdown, status draft/published, author), `ArticleLike`, `ArticleComment`, `AuthorFollow`. (`ArticleMedia` still open.)
 - [x] API: CRUD articles for the owner, publish status, list feed (all/mine/liked/following), like toggle, comments list/create/delete, own activity summary.
 - [x] API: follow/unfollow endpoints and suggested writers.
-- [ ] API: media upload to object storage (not data URLs), edit UI.
+- [ ] API: media upload to object storage (not data URLs).
+- [x] Draft management: Space articles auto-save as drafts, show under My writing, and publish from the editor or draft list.
 - [x] Space feed: one-liners, two-liners, paragraphs and articles from the API, with a feature card, mixed feed and writers rail.
 - [ ] Read tab: articles from the API with real media stored in S3/MinIO. (Text posts and small inline images now use the API; larger media uploads are still temporary.)
 - [ ] Home feed tab: latest published articles from followed authors and all readers.
@@ -154,9 +155,9 @@ Done when: each AI feature has a server endpoint, limits, and clear errors when 
 
 ## Phase 6 — Book Studio and publishing
 
-- [ ] Models: `BookProject` (owner, title, subtitle, authors, body Markdown, status), optional `BookProjectVersion`.
-- [ ] API: CRUD drafts, autosave, export Markdown.
-- [ ] Publish flow: owner submits a draft, admin reviews, and approved drafts create a catalog `Book` (with PDF/EPUB file and price).
+- [x] Models: `StudioProject` (owner, title, subtitle, authors, body Markdown, genre, description, draft/published, `bookId`). Version history is still open.
+- [x] API: CRUD drafts and autosave; Markdown export stays in the web editor.
+- [~] Publish flow: owner publishes a draft; API builds an EPUB, stores it, and creates or updates a free catalog `Book`. Admin review and pricing are still open.
 - [ ] Reader notes/goals automation: reminders, streak from `ReadingSession` data, goal progress by pages/minutes.
 
 Done when: a writer can draft, submit, and track a book, and an admin can publish it to the Store.

@@ -151,6 +151,15 @@ export class BooksService {
         }
       }
     }
+    if (!entitled && !book) {
+      book = await this.prisma.book.findUnique({
+        where: { id: bookId },
+        include: { files: true },
+      });
+    }
+    if (!entitled && book && book.priceCents === 0 && book.files.length > 0) {
+      entitled = true;
+    }
     if (!entitled || !book) {
       throw new NotFoundException('Purchase or active rental not found in your library.');
     }

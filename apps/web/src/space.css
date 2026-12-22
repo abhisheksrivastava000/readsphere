@@ -9,6 +9,9 @@
 .space-composer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
 .space-composer-head > div { display: grid; gap: 5px; }
 .space-composer-head strong { color: #3f483a; font-family: var(--serif); font-size: 19px; font-weight: 400; }
+.space-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.space-draft-link { padding: 6px 9px; border: 0; border-radius: 6px; background: #eef3e8; color: #66795c; font-size: 8px; font-weight: 600; cursor: pointer; }
+.space-draft-link:hover { background: #e4ecdc; }
 .space-article-button { min-height: 34px; gap: 6px; font-size: 9px; }
 .space-quick-form { display: grid; gap: 10px; }
 .space-format-tabs { display: inline-flex; width: fit-content; gap: 3px; padding: 3px; border: 1px solid #e4e8de; border-radius: 9px; background: #f1f3ec; }
@@ -94,7 +97,22 @@
 .space-post-actions .article-liked { color: #bd5960; }
 .space-post-actions .space-post-delete { margin-left: auto; color: #a58d86; }
 
+.space-writing { display: grid; gap: 18px; max-width: 1160px; }
+.space-writing-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid #e6e9e1; }
+.space-writing-head h2 { margin: 6px 0 5px; color: #3d4738; font-family: var(--serif); font-size: 26px; font-weight: 400; }
+.space-writing-head p { margin: 0; color: #8e9487; font-size: 10px; line-height: 1.65; }
+.space-writing-head .button { flex: 0 0 auto; gap: 6px; min-height: 34px; font-size: 9px; }
+.space-writing-section { display: grid; gap: 10px; }
+.space-writing-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.space-writing-card { display: grid; align-content: start; gap: 8px; padding: 16px; border: 1px solid #e3e7dd; border-radius: 11px; background: #fbfbf8; }
+.space-writing-card h3 { margin: 0; overflow-wrap: anywhere; color: #3f483a; font-family: var(--serif); font-size: 20px; font-weight: 400; line-height: 1.3; }
+.space-writing-card p { display: -webkit-box; overflow: hidden; margin: 0; color: #7f8677; font-family: var(--serif); font-size: 12px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.space-writing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.space-writing-actions .button { min-height: 31px; padding: 0 11px; font-size: 8px; }
+.space-writing-delete { margin-left: auto; padding: 0; border: 0; background: transparent; color: #a58d86; font-size: 8px; cursor: pointer; }
+.space-writing-delete:hover { color: #8d5f58; }
 .space-empty { display: grid; justify-items: center; gap: 8px; padding: 36px 20px; border: 1px dashed #dfe3d9; border-radius: 12px; background: #fbfbf8; text-align: center; }
+.space-empty .button { min-height: 34px; font-size: 9px; }
 .space-empty h2 { margin: 4px 0 0; color: #4b5445; font-family: var(--serif); font-size: 21px; font-weight: 400; }
 .space-empty p { max-width: 360px; margin: 0; color: #92978b; font-size: 10px; line-height: 1.65; }
 
@@ -136,6 +154,8 @@
   .space-composer { padding: 14px; }
   .space-composer-head { align-items: flex-start; flex-wrap: wrap; }
   .space-composer-head strong { font-size: 17px; }
+  .space-writing-head { align-items: flex-start; flex-wrap: wrap; }
+  .space-writing-grid { grid-template-columns: 1fr; }
   .space-featured > .space-author-row { padding: 12px 14px 10px; }
   .space-featured-copy { padding: 14px; }
   .space-card { padding: 12px 13px 11px; }
@@ -169,3 +189,8 @@
 .app-frame.theme-dark .space-page .space-post-actions button { color: #b4c2ac; }
 .app-frame.theme-dark .space-page .space-post-actions .article-liked { color: #d98088; }
 .app-frame.theme-dark .space-page .space-featured .space-post-actions { border-color: #3b433c; }
+.app-frame.theme-dark .space-page .space-draft-link { background: #333c34; color: #c8d4c2; }
+.app-frame.theme-dark .space-page .space-writing-head { border-color: #3b433c; }
+.app-frame.theme-dark .space-page .space-writing-card { border-color: #414a42; background: #292f2a; }
+.app-frame.theme-dark .space-page :is(.space-writing-head h2, .space-writing-card h3) { color: #e0e5dc; }
+.app-frame.theme-dark .space-page :is(.space-writing-head p, .space-writing-card p) { color: #9da69a; }

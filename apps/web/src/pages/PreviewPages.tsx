@@ -4,6 +4,7 @@ import { books } from '../data/books';
 import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
 import { apiJson } from '../utils/apiClient';
+import { useAutoSave } from '../utils/useAutoSave';
 
 type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
 export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
@@ -56,11 +57,15 @@ function downloadMarkdown(filename: string, content: string) {
 }
 
 function safeMarkdownUrl(url: string) {
-  return /^(https?:\/\/[^\s]+|mailto:[^\s]+|data:image\/(png|jpeg|gif|webp|avif);base64,[\da-z+/]+=*|data:audio\/(mpeg|wav|ogg|mp4|webm);base64,[\da-z+/]+=*|data:video\/(mp4|webm);base64,[\da-z+/]+=*|data:application\/(pdf|zip|octet-stream);base64,[\da-z+/]+=*|data:text\/(plain|csv);base64,[\da-z+/]+=*)$/i.test(url.trim());
+  return /^(https?:\/\/[^\s]+|\/(?!\/)[^\s)]*|mailto:[^\s]+|data:image\/(png|jpeg|gif|webp|avif);base64,[\da-z+/]+=*|data:audio\/(mpeg|mp3|x-mp3|wav|x-wav|aac|aiff|x-aiff|ogg|mp4|webm);base64,[\da-z+/]+=*|data:video\/(mp4|webm|quicktime|x-msvideo|avi|x-matroska|ogg);base64,[\da-z+/]+=*|data:application\/(pdf|zip|octet-stream);base64,[\da-z+/]+=*|data:text\/(plain|csv);base64,[\da-z+/]+=*)$/i.test(url.trim());
+}
+
+function normalizeEditorUrl(rawUrl: string) {
+  return rawUrl.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
 }
 
 function renderInlineMarkdown(text: string): ReactNode[] {
-  const pattern = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|`([^`]+)`|==(.+?)==|__([^_]+)__|\{\{color:(#[\da-f]{3,8})\|([^}]+)}}|\[\^([\da-z-]+)\]/gi;
+      const pattern = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*(.+?)\*\*|~~(.+?)~~|~([^~\n]+)~|\*(.+?)\*|`([^`]+)`|==(.+?)==|__([^_]+)__|\{\{color:(#[\da-f]{3,8})\|([^}]+)}}|\[\^([^\]\n]+)\]/gi;
   const result: ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -70,18 +75,20 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     if (match[1] !== undefined && safeMarkdownUrl(match[2])) {
       result.push(<img key={key} src={match[2]} alt={match[1]} />);
     } else if (match[3] !== undefined && safeMarkdownUrl(match[4])) {
-      if (match[3].startsWith('Audio: ') && match[4].startsWith('data:audio/')) result.push(<audio key={key} src={match[4]} controls aria-label={match[3]} />);
+      const audioMeta = /^Audio( narration)?( download)?: (.+)$/.exec(match[3]);
+      if (audioMeta && match[4].startsWith('data:audio/')) result.push(<span className="markdown-audio" key={key}><audio src={match[4]} controls aria-label={`Audio: ${audioMeta[3]}`} />{audioMeta[2] && <a href={match[4]} download={audioMeta[3]}>Download audio</a>}</span>);
       else if (match[3].startsWith('Video: ') && match[4].startsWith('data:video/')) result.push(<video key={key} src={match[4]} controls aria-label={match[3]} />);
       else if (match[3].startsWith('Button: ')) result.push(<a className="markdown-button" key={key} href={match[4]}>{match[3].slice(8)}</a>);
       else result.push(<a key={key} href={match[4]} download={match[3].startsWith('Attachment: ') ? match[3].slice(12) : undefined}>{match[3]}</a>);
     } else if (match[5] !== undefined) result.push(<strong key={key}>{match[5]}</strong>);
     else if (match[6] !== undefined) result.push(<del key={key}>{match[6]}</del>);
-    else if (match[7] !== undefined) result.push(<em key={key}>{match[7]}</em>);
-    else if (match[8] !== undefined) result.push(<code key={key}>{match[8]}</code>);
-    else if (match[9] !== undefined) result.push(<mark key={key}>{match[9]}</mark>);
-    else if (match[10] !== undefined) result.push(<u key={key}>{match[10]}</u>);
-    else if (match[11] !== undefined) result.push(<span key={key} style={{ color: match[11] }}>{match[12]}</span>);
-    else if (match[13] !== undefined) result.push(<sup key={key}>{match[13]}</sup>);
+    else if (match[7] !== undefined) result.push(<sub key={key}>{match[7]}</sub>);
+    else if (match[8] !== undefined) result.push(<em key={key}>{match[8]}</em>);
+    else if (match[9] !== undefined) result.push(<code key={key}>{match[9]}</code>);
+    else if (match[10] !== undefined) result.push(<mark key={key}>{match[10]}</mark>);
+    else if (match[11] !== undefined) result.push(<u key={key}>{match[11]}</u>);
+    else if (match[12] !== undefined) result.push(<span key={key} style={{ color: match[12] }}>{match[13]}</span>);
+    else if (match[14] !== undefined) result.push(<sup key={key}>{match[14]}</sup>);
     else result.push(match[0]);
     lastIndex = pattern.lastIndex;
   }
@@ -97,7 +104,7 @@ export function MarkdownBody({ body }: { body: string }) {
   while (index < lines.length) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
-    const widget = /^:::(poll|prediction|freewall|math|align)\s*(.*)$/.exec(line);
+    const widget = /^:::(poll|prediction|freewall|math|align|pullquote|callout)\s*(.*)$/.exec(line);
     if (widget) {
       const content: string[] = [];
       index += 1;
@@ -112,6 +119,10 @@ export function MarkdownBody({ body }: { body: string }) {
         blocks.push(<aside className="markdown-freewall" key={`freewall-${index}`}><strong>▢ Members-only content</strong><p>{content.join('\n')}</p><small>Access controls become available when memberships are connected.</small></aside>);
       } else if (widget[1] === 'align') {
         blocks.push(<div className={`markdown-aligned markdown-${widget[2] || 'left'}`} key={`align-${index}`}><MarkdownBody body={content.join('\n')} /></div>);
+      } else if (widget[1] === 'pullquote') {
+        blocks.push(<blockquote className="markdown-pullquote" key={`pullquote-${index}`}>{content.filter((text) => text.trim()).map((text, lineIndex) => <p key={lineIndex}>{renderInlineMarkdown(text)}</p>)}</blockquote>);
+      } else if (widget[1] === 'callout') {
+        blocks.push(<aside className="markdown-callout" key={`callout-${index}`}>{widget[2] && <strong>{widget[2]}</strong>}<MarkdownBody body={content.join('\n')} /></aside>);
       } else {
         blocks.push(<div className="markdown-equation" key={`math-${index}`}>{content.join('\n')}</div>);
       }
@@ -199,7 +210,42 @@ export function MarkdownBody({ body }: { body: string }) {
   return <>{blocks}</>;
 }
 
-type ToolbarIconName = 'undo' | 'redo' | 'link' | 'image' | 'audio' | 'video' | 'comment' | 'bullets' | 'align';
+type ToolbarIconName = 'undo' | 'redo' | 'link' | 'image' | 'gallery' | 'search' | 'sparkle' | 'audio' | 'video' | 'quote' | 'bullets' | 'align';
+
+type TextFormat = 'normal' | 'superscript' | 'subscript';
+const TEXT_FORMATS: { id: TextFormat; label: string }[] = [
+  { id: 'normal', label: 'Normal' },
+  { id: 'superscript', label: 'Superscript' },
+  { id: 'subscript', label: 'Subscript' },
+];
+
+const TAG_SUGGESTIONS = ['Essay', 'Fiction', 'Reading', 'Books', 'Ideas', 'Culture', 'Writing', 'Reviews'];
+
+type EditorButtonMenuItem = { label: string; text?: string; url?: string; caption?: boolean; custom?: boolean };
+
+const EDITOR_BUTTON_MENU: EditorButtonMenuItem[][] = [
+  [
+    { label: 'Subscribe', text: 'Subscribe', url: '/membership' },
+    { label: 'Subscribe w/ caption', text: 'Subscribe', url: '/membership', caption: true },
+  ],
+  [
+    { label: 'Share post', text: 'Share post', url: '/space' },
+    { label: 'Share post w/ caption', text: 'Share post', url: '/space', caption: true },
+    { label: 'Share publication', text: 'Share publication', url: '/space' },
+  ],
+  [
+    { label: 'Leave a comment', text: 'Leave a comment', url: '/space' },
+    { label: 'Send a message', text: 'Send a message', url: '/space' },
+  ],
+  [
+    { label: 'Custom...', custom: true },
+  ],
+  [
+    { label: 'Get the app', text: 'Get the app', url: '/' },
+    { label: 'Refer a writer', text: 'Refer a writer', url: '/space' },
+    { label: 'Link to survey', text: 'Link to survey', url: '/requests' },
+  ],
+];
 
 function ToolbarIcon({ name }: { name: ToolbarIconName }) {
   const paths: Record<ToolbarIconName, ReactNode> = {
@@ -207,9 +253,12 @@ function ToolbarIcon({ name }: { name: ToolbarIconName }) {
     redo: <><path d="m15 4 5 5-5 5" /><path d="M20 9H10a6 6 0 0 0 0 12h2" /></>,
     link: <><path d="m10 13.5 4-4" /><path d="M8.5 15 6 17.5a4 4 0 0 1-5.5-5.8l5-5a4 4 0 0 1 5.7 0" transform="translate(2 1)" /><path d="m15.5 9 2.5-2.5a4 4 0 0 1 5.5 5.8l-5 5a4 4 0 0 1-5.7 0" transform="translate(-2 -1)" /></>,
     image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></>,
+    gallery: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" /></>,
+    search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+    sparkle: <><path d="m4 20 9.5-9.5" /><path d="m15 4 1.1 2.9L19 8l-2.9 1.1L15 12l-1.1-2.9L11 8l2.9-1.1z" /><path d="M19 15v4m-2-2h4" /></>,
     audio: <><path d="M3 13v-2a9 9 0 0 1 18 0v2" /><path d="M3 13h4v7H5a2 2 0 0 1-2-2zm18 0h-4v7h2a2 2 0 0 0 2-2z" /></>,
     video: <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></>,
-    comment: <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.5 8.5 0 0 1-3.5-.8L4 20l1.2-3.5A7.1 7.1 0 0 1 4 12c0-4.1 3.6-7.5 8-7.5s8 3.1 8 7z" /><path d="M8 11h8m-8 3h5" /></>,
+    quote: <><path d="M10 11H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5v7z" /><path d="M21 11h-5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5v7z" /><path d="M3 11v2a5 5 0 0 0 5 5m8-7v2a5 5 0 0 0 5 5" /></>,
     bullets: <><path d="M9 6h12M9 12h12M9 18h12" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></>,
     align: <><path d="M4 6h16M4 12h10M4 18h16" /></>,
   };
@@ -229,6 +278,10 @@ export function RichEditor({
   onContinue,
   continueLabel,
   onExport,
+  saveStatus,
+  secondaryLabel,
+  onSecondary,
+  onDelete,
 }: {
   title: string;
   subtitle: string;
@@ -242,21 +295,82 @@ export function RichEditor({
   onContinue: (event: FormEvent) => void;
   continueLabel: string;
   onExport?: () => void;
+  saveStatus?: string;
+  secondaryLabel?: string;
+  onSecondary?: () => void;
+  onDelete?: () => void;
 }) {
   const [previewing, setPreviewing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [buttonMenuOpen, setButtonMenuOpen] = useState(false);
+  const [buttonMenuPos, setButtonMenuPos] = useState({ left: 0, top: 0 });
+  const [buttonDialogOpen, setButtonDialogOpen] = useState(false);
+  const [buttonText, setButtonText] = useState('');
+  const [buttonUrl, setButtonUrl] = useState('');
+  const [buttonError, setButtonError] = useState('');
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [linkText, setLinkText] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [textFormatOpen, setTextFormatOpen] = useState(false);
+  const [textFormatPos, setTextFormatPos] = useState({ left: 0, top: 0 });
+  const [textFormat, setTextFormat] = useState<TextFormat>('normal');
+  const [imageMenuOpen, setImageMenuOpen] = useState(false);
+  const [imageMenuPos, setImageMenuPos] = useState({ left: 0, top: 0 });
+  const [quoteMenuOpen, setQuoteMenuOpen] = useState(false);
+  const [quoteMenuPos, setQuoteMenuPos] = useState({ left: 0, top: 0 });
+  const [mediaDialog, setMediaDialog] = useState<'stock' | 'generate' | null>(null);
+  const [audioDialogOpen, setAudioDialogOpen] = useState(false);
+  const [audioFile, setAudioFile] = useState<{ name: string; url: string; size: number } | null>(null);
+  const [audioError, setAudioError] = useState('');
+  const [audioNarration, setAudioNarration] = useState(false);
+  const [audioDownload, setAudioDownload] = useState(false);
+  const [audioDragOver, setAudioDragOver] = useState(false);
+  const [audioRecording, setAudioRecording] = useState(false);
+  const [videoDialogOpen, setVideoDialogOpen] = useState(false);
+  const [videoFile, setVideoFile] = useState<{ name: string; url: string; size: number } | null>(null);
+  const [videoError, setVideoError] = useState('');
+  const [videoDragOver, setVideoDragOver] = useState(false);
+  const [videoRecording, setVideoRecording] = useState(false);
   const [alignmentOpen, setAlignmentOpen] = useState(false);
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [authorInputOpen, setAuthorInputOpen] = useState(false);
   const [authorInput, setAuthorInput] = useState('');
   const [textStyle, setTextStyle] = useState('Style');
   const [editorPanel, setEditorPanel] = useState<'info' | 'settings' | 'history' | null>(null);
-  const [fontSize, setFontSize] = useState(20);
+  const [fontSize] = useState(20);
+  const [visibility, setVisibility] = useState<'everyone' | 'subscribers' | 'paid'>('everyone');
+  const [commentPermission, setCommentPermission] = useState<'everyone' | 'subscribers' | 'none'>('everyone');
+  const [commentOrder, setCommentOrder] = useState<'top' | 'newest' | 'oldest'>('newest');
+  const [postTags, setPostTags] = useState<string[]>([]);
+  const [tagQuery, setTagQuery] = useState('');
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [testEmail, setTestEmail] = useState('');
+  const [settingsNotice, setSettingsNotice] = useState('');
+  const [draftToken, setDraftToken] = useState(() => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`));
+  const [socialTitle, setSocialTitle] = useState('');
+  const [socialDescription, setSocialDescription] = useState('');
+  const [socialEditing, setSocialEditing] = useState(false);
+  const [seoOpen, setSeoOpen] = useState(false);
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
   const [editorError, setEditorError] = useState('');
-  const [pendingMedia, setPendingMedia] = useState<'image' | 'audio' | 'video' | 'attachment'>('attachment');
+  const [pendingMedia, setPendingMedia] = useState<'image' | 'gallery' | 'audio' | 'video' | 'attachment'>('attachment');
   const textArea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const buttonTrigger = useRef<HTMLButtonElement>(null);
+  const textFormatTrigger = useRef<HTMLButtonElement>(null);
+  const imageTrigger = useRef<HTMLButtonElement>(null);
+  const quoteTrigger = useRef<HTMLButtonElement>(null);
+  const audioInput = useRef<HTMLInputElement>(null);
+  const audioRecorder = useRef<MediaRecorder | null>(null);
+  const audioStream = useRef<MediaStream | null>(null);
+  const audioChunks = useRef<Blob[]>([]);
+  const videoInput = useRef<HTMLInputElement>(null);
+  const videoRecorder = useRef<MediaRecorder | null>(null);
+  const videoStream = useRef<MediaStream | null>(null);
+  const videoChunks = useRef<Blob[]>([]);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const lastTypingAt = useRef(0);
@@ -352,54 +466,75 @@ export function RichEditor({
   const pickMedia = (kind: typeof pendingMedia) => {
     setPendingMedia(kind);
     if (fileInput.current) {
-      fileInput.current.accept = kind === 'image' ? 'image/*' : kind === 'audio' ? 'audio/*' : kind === 'video' ? 'video/*' : '*/*';
+      fileInput.current.multiple = kind === 'gallery';
+      fileInput.current.accept = kind === 'image' || kind === 'gallery' ? 'image/*' : kind === 'audio' ? 'audio/*' : kind === 'video' ? 'video/*' : '*/*';
       fileInput.current.click();
     }
   };
 
-  const attachFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const attachFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = '';
-    if (!file) return;
-    const supportedType = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(mpeg|wav|ogg|mp4|webm)|video\/(mp4|webm)|application\/(pdf|zip|octet-stream)|text\/(plain|csv))$/i.test(file.type);
-    if (!supportedType) {
-      setEditorError('Use a PNG, JPEG, GIF, WebP, AVIF, MP3, WAV, OGG, MP4, WebM, PDF, ZIP, CSV, or plain-text attachment.');
-      return;
-    }
-    if (pendingMedia !== 'attachment' && !file.type.startsWith(`${pendingMedia}/`)) {
-      setEditorError(`Choose a ${pendingMedia} file for this toolbar action.`);
-      return;
-    }
-    if (file.size > 256 * 1024) {
-      setEditorError('Attachments must be 256 KB or smaller so this local draft can be saved reliably.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') {
-        setEditorError('This file could not be read. Try another file.');
+    if (!files.length) return;
+    const kind = pendingMedia;
+    const supportedType = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(mpeg|mp3|x-mp3|wav|x-wav|aac|aiff|x-aiff|ogg|mp4|webm)|video\/(mp4|webm|quicktime|x-msvideo|avi|x-matroska|ogg)|application\/(pdf|zip|octet-stream)|text\/(plain|csv))$/i;
+    const imageType = /^image\/(png|jpeg|gif|webp|avif)$/i;
+    if (kind === 'gallery') {
+      if (!files.every((file) => imageType.test(file.type))) {
+        setEditorError('Use PNG, JPEG, GIF, WebP, or AVIF images for the gallery.');
         return;
       }
-      const url = reader.result;
-      const currentAttachmentSize = [...body.matchAll(/data:[^)]+/g)].reduce((total, match) => total + match[0].length, 0);
-      if (currentAttachmentSize + url.length > 1024 * 1024) {
-        setEditorError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
+    } else {
+      const file = files[0];
+      if (!supportedType.test(file.type)) {
+        setEditorError('Use a PNG, JPEG, GIF, WebP, AVIF, MP3, WAV, OGG, MP4, WebM, PDF, ZIP, CSV, or plain-text attachment.');
         return;
       }
-      const alt = file.name.replace(/[\])\n]/g, '');
-      if (pendingMedia === 'image' || (pendingMedia === 'attachment' && file.type.startsWith('image/'))) {
-        insertText(`![${alt}](${url})`);
-      } else if (pendingMedia === 'audio' || (pendingMedia === 'attachment' && file.type.startsWith('audio/'))) {
-        insertText(`[Audio: ${alt}](${url})`);
-      } else if (pendingMedia === 'video' || (pendingMedia === 'attachment' && file.type.startsWith('video/'))) {
-        insertText(`[Video: ${alt}](${url})`);
-      } else {
-        insertText(`[Attachment: ${alt}](${url})`);
+      if (kind !== 'attachment' && !file.type.startsWith(`${kind}/`)) {
+        setEditorError(`Choose a ${kind} file for this toolbar action.`);
+        return;
       }
-      setEditorError('');
-    };
-    reader.onerror = () => setEditorError('This file could not be read. Try another file.');
-    reader.readAsDataURL(file);
+    }
+    const selectedFiles = kind === 'gallery' ? files : [files[0]];
+    let currentAttachmentSize = [...body.matchAll(/data:[^)]+/g)].reduce((total, match) => total + match[0].length, 0);
+    const snippets: string[] = [];
+    try {
+      for (const file of selectedFiles) {
+        if (file.size > 256 * 1024) {
+          setEditorError('Attachments must be 256 KB or smaller so this local draft can be saved reliably.');
+          return;
+        }
+        const url = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error('read'));
+          };
+          reader.onerror = () => reject(new Error('read'));
+          reader.readAsDataURL(file);
+        });
+        if (currentAttachmentSize + url.length > 1024 * 1024) {
+          setEditorError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
+          return;
+        }
+        currentAttachmentSize += url.length;
+        const alt = file.name.replace(/[\])\n]/g, '');
+        if (kind === 'image' || kind === 'gallery' || (kind === 'attachment' && file.type.startsWith('image/'))) {
+          snippets.push(`![${alt}](${url})`);
+        } else if (kind === 'audio' || (kind === 'attachment' && file.type.startsWith('audio/'))) {
+          snippets.push(`[Audio: ${alt}](${url})`);
+        } else if (kind === 'video' || (kind === 'attachment' && file.type.startsWith('video/'))) {
+          snippets.push(`[Video: ${alt}](${url})`);
+        } else {
+          snippets.push(`[Attachment: ${alt}](${url})`);
+        }
+      }
+    } catch {
+      setEditorError('This file could not be read. Try another file.');
+      return;
+    }
+    insertText(snippets.join(kind === 'gallery' ? '\n\n' : ''));
+    setEditorError('');
   };
 
   const addSnippet = (snippet: string) => {
@@ -407,23 +542,517 @@ export function RichEditor({
     setMoreOpen(false);
   };
 
+  const addAudienceSnippet = (audience: string) => {
+    addSnippet(`:::audience ${audience}\nWrite content for ${audience === 'Custom' ? 'your custom audience' : audience.toLowerCase()} here.\n:::`);
+    setAudienceOpen(false);
+  };
+
   const applyAlignment = (alignment: 'left' | 'center' | 'right') => {
     insertMarkdown(`\n\n:::align ${alignment}\n`, '\n:::', 'Aligned text');
     setAlignmentOpen(false);
   };
 
-  const addLink = (isButton = false) => {
-    const label = window.prompt(isButton ? 'Button label' : 'Link text', isButton ? 'Read more' : 'Link text');
-    if (!label) return;
-    const url = window.prompt('Link URL');
-    if (!url) return;
-    if (!safeMarkdownUrl(url)) {
-      setEditorError('Enter a valid http(s) or mailto link.');
+  const openLinkDialog = () => {
+    const textarea = textArea.current;
+    setLinkText(textarea ? body.slice(textarea.selectionStart, textarea.selectionEnd) : '');
+    setLinkUrl('');
+    setLinkError('');
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setButtonMenuOpen(false);
+    setTextFormatOpen(false);
+    setImageMenuOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
+    setLinkDialogOpen(true);
+  };
+
+  const toggleImageMenu = () => {
+    if (imageMenuOpen) {
+      setImageMenuOpen(false);
       return;
     }
-    insertMarkdown(`[${isButton ? `Button: ${label}` : label}](`, ')', url);
-    setEditorError('');
+    const rect = imageTrigger.current?.getBoundingClientRect();
+    if (rect) setImageMenuPos({ left: Math.max(12, Math.min(rect.left, window.innerWidth - 250)), top: rect.bottom + 8 });
+    setImageMenuOpen(true);
+    setQuoteMenuOpen(false);
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setButtonMenuOpen(false);
+    setTextFormatOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
   };
+
+  const chooseImageAction = (action: 'image' | 'gallery' | 'stock' | 'generate') => {
+    setImageMenuOpen(false);
+    if (action === 'image' || action === 'gallery') {
+      pickMedia(action);
+      return;
+    }
+    setMediaDialog(action);
+  };
+
+  const toggleQuoteMenu = () => {
+    if (quoteMenuOpen) {
+      setQuoteMenuOpen(false);
+      return;
+    }
+    const rect = quoteTrigger.current?.getBoundingClientRect();
+    if (rect) setQuoteMenuPos({ left: Math.max(12, Math.min(rect.left, window.innerWidth - 262)), top: rect.bottom + 8 });
+    setQuoteMenuOpen(true);
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setButtonMenuOpen(false);
+    setTextFormatOpen(false);
+    setImageMenuOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
+  };
+
+  const applyQuoteBlock = (kind: 'block' | 'pull' | 'callout') => {
+    setQuoteMenuOpen(false);
+    if (kind === 'block') insertMarkdown('\n\n> ', '\n\n', 'Write a quote here');
+    else if (kind === 'pull') insertMarkdown('\n\n:::pullquote\n', '\n:::', 'Write a pull quote here');
+    else insertMarkdown('\n\n:::callout\n', '\n:::', 'Write a callout here');
+  };
+
+  const stopAudioTracks = () => {
+    const recorder = audioRecorder.current;
+    if (recorder) {
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    audioStream.current?.getTracks().forEach((track) => track.stop());
+    audioRecorder.current = null;
+    audioStream.current = null;
+    audioChunks.current = [];
+    setAudioRecording(false);
+  };
+
+  const openAudioDialog = () => {
+    stopAudioTracks();
+    setAudioFile(null);
+    setAudioError('');
+    setAudioNarration(false);
+    setAudioDownload(false);
+    setAudioDragOver(false);
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setButtonMenuOpen(false);
+    setTextFormatOpen(false);
+    setImageMenuOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
+    setAudioDialogOpen(true);
+  };
+
+  const closeAudioDialog = () => {
+    stopAudioTracks();
+    setAudioDialogOpen(false);
+    setAudioFile(null);
+    setAudioError('');
+    setAudioNarration(false);
+    setAudioDownload(false);
+    setAudioDragOver(false);
+  };
+
+  const loadAudioFile = async (file: File) => {
+    setAudioError('');
+    const audioType = /^audio\/(mpeg|mp3|x-mp3|wav|x-wav|aac|aiff|x-aiff|ogg|mp4|webm)$/i;
+    if (!audioType.test(file.type) && !/\.(mp3|aac|wav|aiff?|m4a|ogg|webm)$/i.test(file.name)) {
+      setAudioError('Use an MP3, AAC, WAV, AIFF, OGG, M4A, or WebM audio file.');
+      return;
+    }
+    if (file.size > 256 * 1024) {
+      setAudioError('Audio files must be 256 KB or smaller so this local draft can be saved reliably.');
+      return;
+    }
+    try {
+      const url = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('read'));
+        };
+        reader.onerror = () => reject(new Error('read'));
+        reader.readAsDataURL(file);
+      });
+      setAudioFile({ name: file.name.replace(/[\])\n]/g, ''), url, size: file.size });
+    } catch {
+      setAudioError('This audio file could not be read. Try another file.');
+    }
+  };
+
+  const startAudioRecording = async () => {
+    setAudioError('');
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAudioError('Audio recording is not available in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStream.current = stream;
+      const recorder = new MediaRecorder(stream);
+      audioRecorder.current = recorder;
+      audioChunks.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) audioChunks.current.push(event.data); };
+      recorder.onstop = () => {
+        const chunks = audioChunks.current;
+        audioChunks.current = [];
+        audioStream.current?.getTracks().forEach((track) => track.stop());
+        audioStream.current = null;
+        audioRecorder.current = null;
+        setAudioRecording(false);
+        if (!chunks.length) return;
+        const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
+        const ext = mime === 'audio/mp4' ? 'm4a' : mime === 'audio/mpeg' ? 'mp3' : mime === 'audio/ogg' ? 'ogg' : 'webm';
+        const blob = new Blob(chunks, { type: mime });
+        void loadAudioFile(new File([blob], `recording.${ext}`, { type: mime }));
+      };
+      recorder.start();
+      setAudioRecording(true);
+    } catch {
+      audioStream.current?.getTracks().forEach((track) => track.stop());
+      audioStream.current = null;
+      setAudioError('Microphone access was denied. Allow the microphone or choose an audio file.');
+    }
+  };
+
+  const stopAudioRecording = () => {
+    const recorder = audioRecorder.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  };
+
+  const insertAudio = () => {
+    if (!audioFile) return;
+    const currentAttachmentSize = [...body.matchAll(/data:[^)]+/g)].reduce((total, match) => total + match[0].length, 0);
+    if (currentAttachmentSize + audioFile.url.length > 1024 * 1024) {
+      setAudioError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
+      return;
+    }
+    const prefix = `Audio${audioNarration ? ' narration' : ''}${audioDownload ? ' download' : ''}: `;
+    const snippet = `[${prefix}${audioFile.name}](${audioFile.url})`;
+    if (audioNarration) {
+      updateBody(`${snippet}\n\n${body}`);
+      window.requestAnimationFrame(() => textArea.current?.focus());
+    } else {
+      insertText(snippet);
+    }
+    closeAudioDialog();
+  };
+
+  const createLink = () => {
+    const text = linkText.trim().replace(/[\[\]]/g, '');
+    if (!text) {
+      setLinkError('Enter link text.');
+      return;
+    }
+    const rawUrl = linkUrl.trim();
+    if (!rawUrl) {
+      setLinkError('Enter a link URL.');
+      return;
+    }
+    const url = normalizeEditorUrl(rawUrl);
+    if (!safeMarkdownUrl(url)) {
+      setLinkError('Enter a valid http(s), mailto, or page URL.');
+      return;
+    }
+    const textarea = textArea.current;
+    const start = textarea?.selectionStart ?? body.length;
+    const end = textarea?.selectionEnd ?? body.length;
+    textarea?.setSelectionRange(start, end);
+    insertText(`[${text}](${url})`);
+    setLinkError('');
+    setLinkDialogOpen(false);
+  };
+
+  const closeButtonMenu = () => setButtonMenuOpen(false);
+  const toggleButtonMenu = () => {
+    if (buttonMenuOpen) {
+      setButtonMenuOpen(false);
+      return;
+    }
+    const rect = buttonTrigger.current?.getBoundingClientRect();
+    if (rect) setButtonMenuPos({ left: Math.max(12, Math.min(rect.left, window.innerWidth - 250)), top: rect.bottom + 8 });
+    setButtonMenuOpen(true);
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setTextFormatOpen(false);
+    setImageMenuOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
+  };
+
+  const toggleTextFormatMenu = () => {
+    if (textFormatOpen) {
+      setTextFormatOpen(false);
+      return;
+    }
+    const textarea = textArea.current;
+    const start = textarea?.selectionStart ?? 0;
+    const end = textarea?.selectionEnd ?? 0;
+    const selected = body.slice(start, end);
+    const before = body.slice(0, start);
+    const after = body.slice(end);
+    let detected: TextFormat = 'normal';
+    if (/^\[\^[^\]\n]+\]$/.test(selected) || (/\[\^[^\]\n]*$/.test(before) && /^[^\]\n]*\]/.test(after))) detected = 'superscript';
+    else if (/^~[^~\n]+~$/.test(selected) || (/~[^~\n]*$/.test(before) && /^[^~\n]*~/.test(after))) detected = 'subscript';
+    setTextFormat(detected);
+    const rect = textFormatTrigger.current?.getBoundingClientRect();
+    if (rect) setTextFormatPos({ left: Math.max(12, Math.min(rect.left, window.innerWidth - 236)), top: rect.bottom + 8 });
+    setTextFormatOpen(true);
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setButtonMenuOpen(false);
+    setImageMenuOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
+  };
+
+  const applyTextFormat = (format: TextFormat) => {
+    setTextFormat(format);
+    setTextFormatOpen(false);
+    const textarea = textArea.current;
+    const start = textarea?.selectionStart ?? body.length;
+    const end = textarea?.selectionEnd ?? body.length;
+    if (format === 'normal') {
+      const selected = body.slice(start, end);
+      if (!selected) return;
+      const normalized = selected.replace(/\[\^([^\]\n]+)\]/g, '$1').replace(/~([^~\n]+)~/g, '$1');
+      if (normalized !== selected) {
+        updateBody(`${body.slice(0, start)}${normalized}${body.slice(end)}`);
+        restoreCaret(start + normalized.length);
+      }
+      return;
+    }
+    insertMarkdown(format === 'superscript' ? '[^' : '~', format === 'superscript' ? ']' : '~', 'text');
+  };
+
+  const insertButtonMarkdown = (label: string, url: string, caption = false) => {
+    const cleanLabel = label.replace(/[\[\]]/g, '').trim();
+    const textarea = textArea.current;
+    const end = textarea ? Math.max(textarea.selectionStart ?? body.length, textarea.selectionEnd ?? body.length) : body.length;
+    const before = body.slice(0, end);
+    const prefix = before.trim() && !before.endsWith('\n') ? '\n\n' : before.endsWith('\n') && !before.endsWith('\n\n') ? '\n' : '';
+    textarea?.setSelectionRange(end, end);
+    const markdown = `${prefix}[Button: ${cleanLabel}](${url})${caption ? '\n\nWrite a caption for this button.' : ''}`;
+    insertText(markdown);
+  };
+
+  const insertEditorButton = (label: string, url: string, caption = false) => {
+    insertButtonMarkdown(label, url, caption);
+    closeButtonMenu();
+  };
+
+  const stopVideoTracks = () => {
+    const recorder = videoRecorder.current;
+    if (recorder) {
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    videoStream.current?.getTracks().forEach((track) => track.stop());
+    videoRecorder.current = null;
+    videoStream.current = null;
+    videoChunks.current = [];
+    setVideoRecording(false);
+  };
+
+  const openVideoDialog = () => {
+    stopVideoTracks();
+    setVideoFile(null);
+    setVideoError('');
+    setVideoDragOver(false);
+    setMoreOpen(false);
+    setTemplateOpen(false);
+    setButtonMenuOpen(false);
+    setTextFormatOpen(false);
+    setImageMenuOpen(false);
+    setAlignmentOpen(false);
+    setAudienceOpen(false);
+    setVideoDialogOpen(true);
+  };
+
+  const closeVideoDialog = () => {
+    stopVideoTracks();
+    setVideoDialogOpen(false);
+    setVideoFile(null);
+    setVideoError('');
+    setVideoDragOver(false);
+  };
+
+  const loadVideoFile = async (file: File) => {
+    setVideoError('');
+    const videoType = /^video\/(mp4|webm|quicktime|x-msvideo|avi|x-matroska|ogg)$/i;
+    if (!videoType.test(file.type) && !/\.(mp4|webm|mov|avi|mkv|ogv)$/i.test(file.name)) {
+      setVideoError('Use an MP4, WebM, MOV, AVI, MKV, or OGV video file.');
+      return;
+    }
+    if (file.size > 256 * 1024) {
+      setVideoError('Video files must be 256 KB or smaller so this local draft can be saved reliably.');
+      return;
+    }
+    try {
+      const url = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('read'));
+        };
+        reader.onerror = () => reject(new Error('read'));
+        reader.readAsDataURL(file);
+      });
+      setVideoFile({ name: file.name.replace(/[\])\n]/g, ''), url, size: file.size });
+    } catch {
+      setVideoError('This video file could not be read. Try another file.');
+    }
+  };
+
+  const startVideoRecording = async () => {
+    setVideoError('');
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVideoError('Video recording is not available in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      videoStream.current = stream;
+      const recorder = new MediaRecorder(stream);
+      videoRecorder.current = recorder;
+      videoChunks.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) videoChunks.current.push(event.data); };
+      recorder.onstop = () => {
+        const chunks = videoChunks.current;
+        videoChunks.current = [];
+        videoStream.current?.getTracks().forEach((track) => track.stop());
+        videoStream.current = null;
+        videoRecorder.current = null;
+        setVideoRecording(false);
+        if (!chunks.length) return;
+        const mime = (recorder.mimeType || 'video/webm').split(';')[0];
+        const ext = mime === 'video/mp4' ? 'mp4' : mime === 'video/quicktime' ? 'mov' : 'webm';
+        const blob = new Blob(chunks, { type: mime });
+        void loadVideoFile(new File([blob], `recording.${ext}`, { type: mime }));
+      };
+      recorder.start();
+      setVideoRecording(true);
+    } catch {
+      videoStream.current?.getTracks().forEach((track) => track.stop());
+      videoStream.current = null;
+      setVideoError('Camera access was denied. Allow the camera or choose a video file.');
+    }
+  };
+
+  const stopVideoRecording = () => {
+    const recorder = videoRecorder.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  };
+
+  const insertVideo = () => {
+    if (!videoFile) return;
+    const currentAttachmentSize = [...body.matchAll(/data:[^)]+/g)].reduce((total, match) => total + match[0].length, 0);
+    if (currentAttachmentSize + videoFile.url.length > 1024 * 1024) {
+      setVideoError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
+      return;
+    }
+    insertText(`[Video: ${videoFile.name}](${videoFile.url})`);
+    closeVideoDialog();
+  };
+
+  const openCustomButton = () => {
+    setButtonText('');
+    setButtonUrl('');
+    setButtonError('');
+    setButtonMenuOpen(false);
+    setImageMenuOpen(false);
+    setButtonDialogOpen(true);
+  };
+
+  useEffect(() => {
+    if (editorPanel !== 'settings' || testEmail) return;
+    let active = true;
+    apiJson<{ email?: string }>('/me/profile')
+      .then((profile) => { if (active && profile.email) setTestEmail((current) => current || profile.email || ''); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [editorPanel, testEmail]);
+
+  const addPostTag = (raw: string) => {
+    const tag = raw.trim().replace(/^#/, '');
+    if (!tag) { setTagQuery(''); return; }
+    if (!postTags.some((item) => item.toLowerCase() === tag.toLowerCase())) setPostTags([...postTags, tag]);
+    setTagQuery('');
+    setTagsOpen(false);
+  };
+
+  const removePostTag = (tag: string) => setPostTags(postTags.filter((item) => item !== tag));
+
+  const copyDraftLink = () => {
+    const copyWithFallback = () => {
+      try {
+        const area = document.createElement('textarea');
+        area.value = draftLink;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(area);
+        setSettingsNotice(copied ? 'Draft link copied.' : 'Could not copy the draft link. Select the link and copy it.');
+      } catch {
+        setSettingsNotice('Could not copy the draft link. Select the link and copy it.');
+      }
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(draftLink).then(() => setSettingsNotice('Draft link copied.')).catch(copyWithFallback);
+    } else {
+      copyWithFallback();
+    }
+  };
+
+  const sendTestEmail = () => {
+    const email = testEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setSettingsNotice('Enter a valid email address.');
+      return;
+    }
+    setSettingsNotice('Test email sending is not connected in this preview. No email was sent.');
+  };
+
+  const deletePost = () => {
+    setEditorPanel(null);
+    if (onDelete) void onDelete();
+  };
+
+  const createCustomButton = () => {
+    const text = buttonText.trim().replace(/[\[\]]/g, '');
+    if (!text) {
+      setButtonError('Enter button text.');
+      return;
+    }
+    const rawUrl = buttonUrl.trim();
+    if (!rawUrl) {
+      setButtonError('Enter a button URL.');
+      return;
+    }
+    const url = normalizeEditorUrl(rawUrl);
+    if (!safeMarkdownUrl(url)) {
+      setButtonError('Enter a valid http(s), mailto, or page URL.');
+      return;
+    }
+    insertButtonMarkdown(text, url);
+    setButtonError('');
+    setButtonDialogOpen(false);
+  };
+
+  const draftLink = `${typeof window !== 'undefined' ? window.location.origin : 'https://readsphere.app'}/space/draft/${draftToken}`;
+  const previewDomain = typeof window !== 'undefined' ? window.location.host : 'readsphere.app';
+  const previewTitle = socialTitle.trim() || title.trim() || 'Untitled';
+  const previewDescription = socialDescription.trim() || subtitle.trim() || body.trim().replace(/\s+/g, ' ').slice(0, 140) || 'Add a subtitle or summary for social sharing.';
+  const tagCandidate = tagQuery.trim().replace(/^#/, '');
+  const filteredTags = TAG_SUGGESTIONS.filter((tag) => !postTags.some((item) => item.toLowerCase() === tag.toLowerCase()) && tag.toLowerCase().includes(tagCandidate.toLowerCase()));
+  const showCreateTag = Boolean(tagCandidate) && !postTags.some((item) => item.toLowerCase() === tagCandidate.toLowerCase()) && !TAG_SUGGESTIONS.some((tag) => tag.toLowerCase() === tagCandidate.toLowerCase());
 
   return (
     <form className="rich-editor-shell" onSubmit={onContinue}>
@@ -431,9 +1060,10 @@ export function RichEditor({
         <button type="button" className="rich-editor-back" aria-label="Close editor" onClick={onCancel}>
           <span>‹</span>
         </button>
-        <div className="rich-editor-save"><span /> Draft</div>
+        <div className="rich-editor-save"><span /> {saveStatus ?? 'Draft'}</div>
         <div className="rich-editor-actions">
           <button type="button" className={`rich-preview-button ${previewing ? 'active' : ''}`} onClick={() => setPreviewing((current) => !current)}>Preview</button>
+          {secondaryLabel && <button type="button" className="rich-secondary-button" onClick={onSecondary}>{secondaryLabel}</button>}
           <button type="submit" className="rich-continue-button">{continueLabel}</button>
         </div>
       </header>
@@ -460,15 +1090,43 @@ export function RichEditor({
           <button type="button" onClick={() => insertMarkdown('`', '`', 'code')} aria-label="Code" title="Code">&lt;/&gt;</button>
           <button type="button" onClick={() => insertMarkdown('{{color:#ed3d4e|', '}}', 'colored text')} aria-label="Red text" title="Red text"><span className="color-letter">T</span></button>
           <button type="button" onClick={() => insertMarkdown('==', '==', 'highlight')} aria-label="Highlight" title="Highlight"><span className="highlight-letter">A</span></button>
-          <button type="button" onClick={() => { const color = window.prompt('Text color (hex)', '#315caa'); if (!color) return; if (/^#[\da-f]{3}([\da-f]{3})?$/i.test(color)) insertMarkdown(`{{color:${color}|`, '}}', 'colored text'); else setEditorError('Enter a valid 3- or 6-digit hex color, such as #315caa.'); }} aria-label="Choose text color" title="Choose text color"><span className="text-color-letter">A</span><span className="toolbar-caret">⌄</span></button>
+          <div className="toolbar-more-wrap">
+            <button ref={textFormatTrigger} type="button" className="toolbar-text-format-trigger" aria-haspopup="menu" aria-expanded={textFormatOpen} aria-label="Text format" title="Text format" onClick={toggleTextFormatMenu}><span className="text-color-letter">A</span><span className="toolbar-caret">⌄</span></button>
+            {textFormatOpen && <div className="toolbar-more-menu toolbar-text-format-menu" role="menu" aria-label="Text format" style={textFormatPos}>
+              {TEXT_FORMATS.map((item) => <button key={item.id} type="button" role="menuitemradio" aria-checked={textFormat === item.id} onClick={() => applyTextFormat(item.id)}>
+                <span className={`text-format-icon text-format-icon-${item.id}`} aria-hidden="true">{item.id === 'normal' ? <u>A</u> : item.id === 'superscript' ? <><i>x</i><sup>2</sup></> : <><i>x</i><sub>2</sub></>}</span>
+                <span className="text-format-label">{item.label}</span>
+                {textFormat === item.id && <span className="text-format-check" aria-hidden="true">✓</span>}
+              </button>)}
+            </div>}
+          </div>
         </div>
         <span className="toolbar-divider" />
         <div className="toolbar-cluster toolbar-media">
-          <button type="button" onClick={() => addLink()} aria-label="Link" title="Add link"><ToolbarIcon name="link" /></button>
-          <button type="button" onClick={() => pickMedia('image')} aria-label="Image" title="Insert image"><ToolbarIcon name="image" /></button>
-          <button type="button" onClick={() => pickMedia('audio')} aria-label="Audio" title="Insert audio"><ToolbarIcon name="audio" /></button>
-          <button type="button" onClick={() => pickMedia('video')} aria-label="Video" title="Insert video"><ToolbarIcon name="video" /></button>
-          <button type="button" onClick={() => insertMarkdown('> **Comment:** ', '', 'Add editorial comment')} aria-label="Comment" title="Add editorial comment"><ToolbarIcon name="comment" /></button>
+          <button type="button" onClick={openLinkDialog} aria-label="Link" title="Add link"><ToolbarIcon name="link" /></button>
+          <div className="toolbar-more-wrap">
+            <button ref={imageTrigger} type="button" onClick={toggleImageMenu} aria-label="Image" title="Insert image" aria-haspopup="menu" aria-expanded={imageMenuOpen}><ToolbarIcon name="image" /></button>
+            {imageMenuOpen && <div className="toolbar-more-menu toolbar-image-menu" role="menu" aria-label="Image options" style={imageMenuPos}>
+              <div className="toolbar-menu-group" role="group">
+                <button type="button" role="menuitem" onClick={() => chooseImageAction('image')}><span className="image-menu-icon"><ToolbarIcon name="image" /></span>Image</button>
+                <button type="button" role="menuitem" onClick={() => chooseImageAction('gallery')}><span className="image-menu-icon"><ToolbarIcon name="gallery" /></span>Gallery</button>
+              </div>
+              <div className="toolbar-menu-group" role="group">
+                <button type="button" role="menuitem" onClick={() => chooseImageAction('stock')}><span className="image-menu-icon"><ToolbarIcon name="search" /></span>Stock photos</button>
+                <button type="button" role="menuitem" onClick={() => chooseImageAction('generate')}><span className="image-menu-icon"><ToolbarIcon name="sparkle" /></span>Generate image</button>
+              </div>
+            </div>}
+          </div>
+          <button type="button" onClick={openAudioDialog} aria-label="Audio" title="Insert audio"><ToolbarIcon name="audio" /></button>
+          <button type="button" onClick={openVideoDialog} aria-label="Video" title="Insert video"><ToolbarIcon name="video" /></button>
+          <div className="toolbar-more-wrap">
+            <button ref={quoteTrigger} type="button" onClick={toggleQuoteMenu} aria-label="Quote" title="Quote" aria-haspopup="menu" aria-expanded={quoteMenuOpen}><ToolbarIcon name="quote" /></button>
+            {quoteMenuOpen && <div className="toolbar-more-menu toolbar-quote-menu" role="menu" aria-label="Quote options" style={quoteMenuPos}>
+              <button type="button" role="menuitem" onClick={() => applyQuoteBlock('block')}>Block quote</button>
+              <button type="button" role="menuitem" onClick={() => applyQuoteBlock('pull')}>Pull quote</button>
+              <button type="button" role="menuitem" onClick={() => applyQuoteBlock('callout')}>Callout block</button>
+            </div>}
+          </div>
         </div>
         <span className="toolbar-divider" />
         <div className="toolbar-cluster toolbar-lists">
@@ -477,17 +1135,31 @@ export function RichEditor({
           <div className="toolbar-more-wrap"><button type="button" className="toolbar-alignment" aria-label="Alignment options" title="Alignment" aria-expanded={alignmentOpen} onClick={() => setAlignmentOpen((open) => !open)}><ToolbarIcon name="align" /><span className="toolbar-caret">⌄</span></button>{alignmentOpen && <div className="toolbar-more-menu toolbar-list-menu"><button type="button" onClick={() => applyAlignment('left')}>Align left</button><button type="button" onClick={() => applyAlignment('center')}>Align center</button><button type="button" onClick={() => applyAlignment('right')}>Align right</button><button type="button" onClick={() => { insertMarkdown('- [ ] ', '', 'Task'); setAlignmentOpen(false); }}>Checklist</button></div>}</div>
         </div>
         <span className="toolbar-divider" />
-        <button type="button" className="toolbar-select toolbar-button" onClick={() => addLink(true)}>Button <span>⌄</span></button>
+        <div className="toolbar-more-wrap">
+          <button ref={buttonTrigger} type="button" className="toolbar-select toolbar-button" aria-haspopup="menu" aria-expanded={buttonMenuOpen} onClick={toggleButtonMenu}>Button <span>⌄</span></button>
+          {buttonMenuOpen && <div className="toolbar-more-menu toolbar-button-menu" role="menu" aria-label="Button options" style={buttonMenuPos}>
+            {EDITOR_BUTTON_MENU.map((group, groupIndex) => <div className="toolbar-menu-group" role="group" key={groupIndex}>
+              {group.map((item) => item.custom
+                ? <button key={item.label} type="button" role="menuitem" onClick={openCustomButton}>{item.label}</button>
+                : <button key={item.label} type="button" role="menuitem" onClick={() => insertEditorButton(item.text ?? item.label, item.url ?? '/', item.caption)}>{item.label}</button>)}
+            </div>)}
+          </div>}
+        </div>
         <div className="toolbar-more-wrap"><button type="button" className="toolbar-select toolbar-template" aria-expanded={templateOpen} onClick={() => setTemplateOpen((open) => !open)}>Template <span>⌄</span></button>{templateOpen && <div className="toolbar-more-menu toolbar-template-menu"><button type="button" onClick={() => { addSnippet('## Introduction\n\n## Main idea\n\n## Conclusion'); setTemplateOpen(false); }}>Essay outline</button><button type="button" onClick={() => { addSnippet('## Chapter title\n\nBegin the scene...\n\n## Next chapter'); setTemplateOpen(false); }}>Book chapter</button><button type="button" onClick={() => { addSnippet('## What happened\n\n## What I noticed\n\n## What I will remember'); setTemplateOpen(false); }}>Reading journal</button></div>}</div>
         <div className="toolbar-more-wrap">
-          <button type="button" className="toolbar-select toolbar-more" aria-expanded={moreOpen} onClick={() => setMoreOpen((current) => !current)}>More <span>⌄</span></button>
-          {moreOpen && <div className="toolbar-more-menu toolbar-more-content">
+          <button type="button" className="toolbar-select toolbar-more" aria-expanded={moreOpen} onClick={() => { setAudienceOpen(false); setMoreOpen((current) => !current); }}>More <span>⌄</span></button>
+          {moreOpen && <div className={`toolbar-more-menu ${audienceOpen ? 'toolbar-audience-menu' : 'toolbar-more-content'}`}>
+            {audienceOpen ? <div className="toolbar-menu-group" role="group" aria-label="Audience options">
+              <button type="button" onClick={() => addAudienceSnippet('Free readers')}>Free readers</button>
+              <button type="button" onClick={() => addAudienceSnippet('Paid readers')}>Paid readers</button>
+              <button type="button" onClick={() => addAudienceSnippet('Custom')}>Custom</button>
+            </div> : <>
             <div className="toolbar-menu-group">
               <button type="button" onClick={() => addSnippet('---')}>—　Divider</button>
               <button type="button" onClick={() => addSnippet('Text[^1]\n\n[^1]: Add footnote text')}>＊　Footnote</button>
             </div>
             <div className="toolbar-menu-group">
-              <div className="toolbar-submenu-wrap"><button type="button" aria-expanded={audienceOpen} onClick={() => setAudienceOpen((open) => !open)}>◫　Audience-specific content <span>›</span></button>{audienceOpen && <div className="toolbar-audience-submenu"><button type="button" onClick={() => { addSnippet(':::audience Everyone\nWrite content for all readers here.\n:::'); setAudienceOpen(false); }}>Everyone</button><button type="button" onClick={() => { addSnippet(':::audience Subscribers\nWrite subscriber-only content here.\n:::'); setAudienceOpen(false); }}>Subscribers</button><button type="button" onClick={() => { addSnippet(':::audience Supporters\nWrite supporter-only content here.\n:::'); setAudienceOpen(false); }}>Supporters</button></div>}</div>
+              <button type="button" aria-expanded={audienceOpen} onClick={() => setAudienceOpen(true)}>◫　Audience-specific content <span>›</span></button>
               <button type="button" onClick={() => addSnippet(':::freewall\nMembers-only content\n:::')}>♙　Freewall</button>
             </div>
             <div className="toolbar-menu-group">
@@ -504,6 +1176,7 @@ export function RichEditor({
             <button type="button" onClick={() => { setMoreOpen(false); pickMedia('attachment'); }}>＋　Attachment…</button>
             {onExport && <button type="button" onClick={() => { onExport(); setMoreOpen(false); }}>↓　Export .md</button>}
             </div>
+            </>}
           </div>}
         </div>
       </div>
@@ -532,7 +1205,7 @@ export function RichEditor({
             <textarea ref={textArea} className="rich-editor-body" aria-label="Article body" placeholder="Start writing..." value={body} style={{ fontSize }} onChange={(event) => updateBody(event.target.value, true)} onKeyDown={handleBodyKeyDown} />
           </div>
         )}
-        <input ref={fileInput} className="editor-file-input" type="file" onChange={attachFile} />
+        <input ref={fileInput} className="editor-file-input" type="file" onChange={(event) => { void attachFile(event); }} />
         {editorError && <p className="editor-error" role="alert">{editorError}</p>}
       </main>
 
@@ -541,9 +1214,220 @@ export function RichEditor({
           <button type="button" aria-label="Version history" title="Version history" onClick={() => setEditorPanel(editorPanel === 'history' ? null : 'history')}>↶</button>
           <button type="button" aria-label="Editor information" title="Editor information" onClick={() => setEditorPanel(editorPanel === 'info' ? null : 'info')}>ⓘ</button>
         </div>
-        {editorPanel && <div className="editor-status-panel" role="status">{editorPanel === 'info' ? `${body.trim() ? body.trim().split(/\s+/).length : 0} words · ${body.length} characters` : editorPanel === 'history' ? `${undoStack.length} undo step${undoStack.length === 1 ? '' : 's'} available` : <label>Writing size <select value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))}><option value={18}>Small</option><option value={20}>Comfortable</option><option value={24}>Large</option></select></label>}</div>}
-        <button type="button" className="rich-editor-settings" onClick={() => setEditorPanel(editorPanel === 'settings' ? null : 'settings')}><span>⚙</span> Settings</button>
+        {editorPanel && editorPanel !== 'settings' && <div className="editor-status-panel" role="status">{editorPanel === 'info' ? `${body.trim() ? body.trim().split(/\s+/).length : 0} words · ${body.length} characters` : `${undoStack.length} undo step${undoStack.length === 1 ? '' : 's'} available`}</div>}
+        <button type="button" className="rich-editor-settings" aria-expanded={editorPanel === 'settings'} onClick={() => { setEditorPanel(editorPanel === 'settings' ? null : 'settings'); setSettingsNotice(''); }}><span>⚙</span> Settings</button>
       </footer>
+      {editorPanel === 'settings' && <div className="post-settings-overlay" role="dialog" aria-modal="true" aria-labelledby="post-settings-title" onKeyDown={(event) => { if (event.key === 'Escape') setEditorPanel(null); }}>
+        <div className="post-settings-header">
+          <h2 id="post-settings-title">Post settings</h2>
+          <button type="button" className="post-settings-done" onClick={() => setEditorPanel(null)}>Done</button>
+        </div>
+        <div className="post-settings-scroll">
+          <div className="post-settings-column">
+            <section className="post-settings-card">
+              <h3>Who can see your full post</h3>
+              <label className={`post-settings-option${visibility === 'everyone' ? ' selected' : ''}`}>
+                <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg></span>
+                <span className="post-settings-option-copy"><strong>Everyone</strong><small>Anyone who visits</small></span>
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Everyone" checked={visibility === 'everyone'} onChange={() => setVisibility('everyone')} />
+              </label>
+              <label className={`post-settings-option${visibility === 'subscribers' ? ' selected' : ''}`}>
+                <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5.5a3 3 0 0 1 0 5.5" /><path d="M19 20a5 5 0 0 0-3-4.5" /></svg></span>
+                <span className="post-settings-option-copy"><strong>Subscribers only</strong><small>Anyone who is subscribed to you, free or paid</small></span>
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Subscribers only" checked={visibility === 'subscribers'} onChange={() => setVisibility('subscribers')} />
+              </label>
+              <label className={`post-settings-option disabled${visibility === 'paid' ? ' selected' : ''}`}>
+                <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v18" /><path d="M16 7.5C15.3 5.5 13.7 5 12 5c-2.2 0-4 1.3-4 3.2 0 4 8 2 8 6 0 1.9-1.8 3.3-4 3.3-1.8 0-3.4-.7-4.2-2.5" /></svg></span>
+                <span className="post-settings-option-copy"><strong>Paid subscribers only</strong><button type="button" className="post-settings-link" onClick={(event) => { event.preventDefault(); setSettingsNotice('Paid subscriptions are not active in this preview.'); }}>Turn on paid subscriptions</button><small>Anyone who has a paid subscription to you</small></span>
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Paid subscribers only" disabled checked={visibility === 'paid'} onChange={() => setVisibility('paid')} />
+              </label>
+            </section>
+            <section className="post-settings-card">
+              <h3>Who can comment</h3>
+              <label className={`post-settings-option${commentPermission === 'everyone' ? ' selected' : ''}`}>
+                <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg></span>
+                <span className="post-settings-option-copy"><strong>Everyone</strong><small>Anyone who can read this post</small></span>
+                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="Comments by everyone" checked={commentPermission === 'everyone'} onChange={() => setCommentPermission('everyone')} />
+              </label>
+              <label className={`post-settings-option${commentPermission === 'subscribers' ? ' selected' : ''}`}>
+                <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5.5a3 3 0 0 1 0 5.5" /><path d="M19 20a5 5 0 0 0-3-4.5" /></svg></span>
+                <span className="post-settings-option-copy"><strong>Subscribers only</strong><small>Anyone who is subscribed to you</small></span>
+                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="Comments by subscribers only" checked={commentPermission === 'subscribers'} onChange={() => setCommentPermission('subscribers')} />
+              </label>
+              <label className={`post-settings-option${commentPermission === 'none' ? ' selected' : ''}`}>
+                <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.5 8.5 0 0 1-3.5-.8L4 20l1.2-3.5A7.1 7.1 0 0 1 4 12c0-4.1 3.6-7.5 8-7.5s8 3.1 8 7z" /><path d="m4 4 17 17" /></svg></span>
+                <span className="post-settings-option-copy"><strong>No one (disable comments)</strong><small>Comments are turned off for this post</small></span>
+                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="No one (disable comments)" checked={commentPermission === 'none'} onChange={() => setCommentPermission('none')} />
+              </label>
+              <div className="post-settings-order">
+                <h4>Order comments by...</h4>
+                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Top comments first" checked={commentOrder === 'top'} onChange={() => setCommentOrder('top')} />Top comments first</label>
+                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Newest comments first" checked={commentOrder === 'newest'} onChange={() => setCommentOrder('newest')} />Newest comments first</label>
+                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Oldest comments first" checked={commentOrder === 'oldest'} onChange={() => setCommentOrder('oldest')} />Oldest comments first</label>
+              </div>
+            </section>
+            <section className="post-settings-section">
+              <h3>Add tags</h3>
+              <div className="post-settings-tags">
+                <div className="post-settings-tags-control" onClick={() => { const input = document.getElementById('post-settings-tag-input') as HTMLInputElement | null; input?.focus(); setTagsOpen(true); }}>
+                  {postTags.map((tag) => <span className="post-settings-tag-chip" key={tag}>{tag}<button type="button" aria-label={`Remove ${tag}`} onClick={(event) => { event.stopPropagation(); removePostTag(tag); }}>×</button></span>)}
+                  <input id="post-settings-tag-input" aria-label="Add tags" placeholder={postTags.length ? '' : 'Select or create tags'} value={tagQuery} onFocus={() => setTagsOpen(true)} onBlur={() => window.setTimeout(() => setTagsOpen(false), 120)} onChange={(event) => { setTagQuery(event.target.value); setTagsOpen(true); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); event.stopPropagation(); addPostTag(tagQuery); } else if (event.key === 'Escape') setTagsOpen(false); }} />
+                  <span className="post-settings-tags-arrow" aria-hidden="true"><svg width="12" height="8" viewBox="0 0 12 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m1 1 5 5 5-5" /></svg></span>
+                </div>
+                {tagsOpen && (filteredTags.length > 0 || showCreateTag) && <div className="post-settings-tags-menu" role="listbox" aria-label="Tag suggestions">
+                  {showCreateTag && <button type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => addPostTag(tagCandidate)}>Create “{tagCandidate}”</button>}
+                  {filteredTags.map((tag) => <button type="button" role="option" key={tag} onMouseDown={(event) => event.preventDefault()} onClick={() => addPostTag(tag)}>{tag}</button>)}
+                </div>}
+              </div>
+            </section>
+            <section className="post-settings-section">
+              <h3>Send test email</h3>
+              <div className="post-settings-email-row">
+                <input type="email" aria-label="Test email address" placeholder="name@example.com" value={testEmail} onChange={(event) => { setTestEmail(event.target.value); setSettingsNotice(''); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} />
+                <button type="button" onClick={sendTestEmail}>Send</button>
+              </div>
+              <p className="post-settings-help">This will send two test emails: one with the version your free subscribers will receive and another with the version for paid subscribers.</p>
+            </section>
+            <section className="post-settings-section">
+              <h3>Secret draft link</h3>
+              <div className="post-settings-link-row">
+                <input aria-label="Secret draft link" readOnly value={draftLink} onFocus={(event) => event.target.select()} />
+                <button type="button" className="post-settings-copy-button" aria-label="Copy draft link" title="Copy draft link" onClick={copyDraftLink}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg></button>
+              </div>
+              <p className="post-settings-help">Anyone can view your draft using this link, even if it is not published. <button type="button" className="post-settings-link-button" onClick={() => { setDraftToken(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`); setSettingsNotice('Draft link reset.'); }}>Reset link</button></p>
+            </section>
+            {settingsNotice && <p className="post-settings-notice" role="status">{settingsNotice}</p>}
+            <section className="post-settings-section">
+              <h3>Social preview</h3>
+              <div className="post-settings-social-card">
+                {socialEditing ? <div className="post-settings-social-edit">
+                  <label>Title<input aria-label="Social preview title" value={socialTitle} onChange={(event) => setSocialTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} placeholder="Enter a title..." /></label>
+                  <label>Description<textarea aria-label="Social preview description" rows={3} value={socialDescription} onChange={(event) => setSocialDescription(event.target.value)} placeholder="Enter a description..." /></label>
+                  <div className="post-settings-social-actions"><button type="button" className="post-settings-save" onClick={() => setSocialEditing(false)}>Save</button><button type="button" className="post-settings-cancel" onClick={() => { setSocialTitle(''); setSocialDescription(''); setSocialEditing(false); }}>Cancel</button></div>
+                </div> : <>
+                  <div className="post-settings-social-copy"><strong>{previewTitle}</strong><p>{previewDescription}</p><span>{previewDomain}</span></div>
+                  <button type="button" className="post-settings-edit-button" onClick={() => { setSocialTitle(previewTitle); setSocialDescription(previewDescription); setSocialEditing(true); }}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg> Edit</button>
+                </>}
+              </div>
+            </section>
+            <section className="post-settings-seo">
+              <button type="button" className="post-settings-seo-toggle" aria-expanded={seoOpen} onClick={() => setSeoOpen((open) => !open)}>SEO Options<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={seoOpen ? 'm5 15 7-7 7 7' : 'm5 9 7 7 7-7'} /></svg></button>
+              {seoOpen && <div className="post-settings-seo-body">
+                <label>SEO title<input aria-label="SEO title" value={seoTitle} onChange={(event) => setSeoTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} placeholder={title || 'Enter an SEO title...'} /></label>
+                <label>SEO description<textarea aria-label="SEO description" rows={3} value={seoDescription} onChange={(event) => setSeoDescription(event.target.value)} placeholder={subtitle || 'Enter an SEO description...'} /></label>
+              </div>}
+            </section>
+            {onDelete && <section className="post-settings-danger">
+              <h3>Danger zone</h3>
+              <button type="button" className="post-settings-delete" onClick={deletePost}>Delete Post</button>
+            </section>}
+          </div>
+        </div>
+      </div>}
+      {buttonDialogOpen && <div className="editor-button-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setButtonDialogOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape') setButtonDialogOpen(false); if (event.key === 'Enter') { event.preventDefault(); createCustomButton(); } }}>
+        <div className="editor-button-dialog" role="dialog" aria-modal="true" aria-labelledby="create-button-title">
+          <h2 id="create-button-title">Create a button</h2>
+          <input autoFocus aria-label="Button text" placeholder="Enter text..." value={buttonText} onChange={(event) => setButtonText(event.target.value)} />
+          <input aria-label="Button URL" placeholder="Enter URL..." value={buttonUrl} onChange={(event) => setButtonUrl(event.target.value)} />
+          {buttonError && <p className="editor-button-dialog-error" role="alert">{buttonError}</p>}
+          <div className="editor-button-dialog-actions">
+            <button type="button" className="editor-button-dialog-ok" onClick={createCustomButton}>OK</button>
+            <button type="button" className="editor-button-dialog-cancel" onClick={() => setButtonDialogOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+      {linkDialogOpen && <div className="editor-button-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setLinkDialogOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape') setLinkDialogOpen(false); if (event.key === 'Enter') { event.preventDefault(); createLink(); } }}>
+        <div className="editor-button-dialog" role="dialog" aria-modal="true" aria-labelledby="create-link-title">
+          <h2 id="create-link-title">Create a link</h2>
+          <input autoFocus aria-label="Link text" placeholder="Enter text..." value={linkText} onChange={(event) => setLinkText(event.target.value)} />
+          <input aria-label="Link URL" placeholder="Enter URL..." value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} />
+          {linkError && <p className="editor-button-dialog-error" role="alert">{linkError}</p>}
+          <div className="editor-button-dialog-actions">
+            <button type="button" className="editor-button-dialog-ok" onClick={createLink}>Link</button>
+            <button type="button" className="editor-button-dialog-cancel" onClick={() => setLinkDialogOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+      {audioDialogOpen && <div className="editor-button-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeAudioDialog(); }} onKeyDown={(event) => { if (event.key === 'Escape') closeAudioDialog(); }}>
+        <div className="editor-button-dialog audio-dialog" role="dialog" aria-modal="true" aria-labelledby="add-audio-title">
+          <div className="audio-dialog-header">
+            <h2 id="add-audio-title">Add audio</h2>
+            <button type="button" className="audio-dialog-close" aria-label="Close audio dialog" onClick={closeAudioDialog}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+          </div>
+          <div className="audio-dialog-body">
+            <div className={`audio-dropzone${audioDragOver ? ' dragging' : ''}`} role="button" tabIndex={0} onClick={() => audioInput.current?.click()} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); audioInput.current?.click(); } }} onDragOver={(event) => { event.preventDefault(); setAudioDragOver(true); }} onDragLeave={(event) => { event.preventDefault(); setAudioDragOver(false); }} onDrop={(event) => { event.preventDefault(); setAudioDragOver(false); const file = event.dataTransfer.files?.[0]; if (file) void loadAudioFile(file); }}>
+              <input ref={audioInput} className="editor-file-input" type="file" accept="audio/*,.mp3,.aac,.wav,.aiff,.aif,.m4a,.ogg" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadAudioFile(file); }} />
+              {audioFile ? <div className="audio-selected" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                <audio controls src={audioFile.url} aria-label={`Selected audio: ${audioFile.name}`} />
+                <strong>{audioFile.name}</strong>
+                <span>{Math.max(1, Math.round(audioFile.size / 1024))} KB · Click the box to choose another file.</span>
+              </div> : <>
+                <span className="audio-upload-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6.5 6.5 0 0 1 19 10.5a3.75 3.75 0 0 1-.25 7.5" /><path d="M12 12v8m0-8-3 3m3-3 3 3" /></svg></span>
+                <strong className="audio-drop-title">Drop your audio file here or click to browse</strong>
+                <span className="audio-drop-hint">MP3, AAC, WAV, AIFF, etc.</span>
+                <div className="audio-dialog-or"><span>OR</span></div>
+                <button type="button" className={`audio-record-button${audioRecording ? ' recording' : ''}`} onClick={(event) => { event.stopPropagation(); if (audioRecording) stopAudioRecording(); else void startAudioRecording(); }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" /></svg>
+                  {audioRecording ? 'Stop recording' : 'Record audio'}
+                </button>
+              </>}
+            </div>
+            {audioError && <p className="audio-dialog-error" role="alert">{audioError}</p>}
+            <div className="audio-dialog-settings">
+              <label className="audio-setting">
+                <span><strong>This is my narration of the post</strong><small>Subscribers will see an optional play button at the top of the post.</small></span>
+                <input type="checkbox" className="audio-toggle" checked={audioNarration} onChange={(event) => setAudioNarration(event.target.checked)} />
+              </label>
+              <label className="audio-setting">
+                <span><strong>Include download button on web</strong><small>This is only applicable for audio embeds.</small></span>
+                <input type="checkbox" className="audio-toggle" checked={audioDownload} onChange={(event) => setAudioDownload(event.target.checked)} />
+              </label>
+            </div>
+          </div>
+          <div className="audio-dialog-footer">
+            <button type="button" className="audio-dialog-cancel" onClick={closeAudioDialog}>Cancel</button>
+            <button type="button" className="audio-dialog-insert" disabled={!audioFile} onClick={insertAudio}>Insert</button>
+          </div>
+        </div>
+      </div>}
+      {videoDialogOpen && <div className="editor-button-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeVideoDialog(); }} onKeyDown={(event) => { if (event.key === 'Escape') closeVideoDialog(); }}>
+        <div className="editor-button-dialog video-dialog" role="dialog" aria-modal="true" aria-labelledby="embed-video-title">
+          <div className="audio-dialog-header">
+            <h2 id="embed-video-title">Embed video</h2>
+            <button type="button" className="audio-dialog-close" aria-label="Close video dialog" onClick={closeVideoDialog}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+          </div>
+          <div className="audio-dialog-body">
+            <div className={`audio-dropzone${videoDragOver ? ' dragging' : ''}`} role="button" tabIndex={0} onClick={() => videoInput.current?.click()} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); videoInput.current?.click(); } }} onDragOver={(event) => { event.preventDefault(); setVideoDragOver(true); }} onDragLeave={(event) => { event.preventDefault(); setVideoDragOver(false); }} onDrop={(event) => { event.preventDefault(); setVideoDragOver(false); const file = event.dataTransfer.files?.[0]; if (file) void loadVideoFile(file); }}>
+              <input ref={videoInput} className="editor-file-input" type="file" accept="video/*,.mp4,.webm,.mov,.avi,.mkv" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadVideoFile(file); }} />
+              {videoFile ? <div className="audio-selected" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                <video controls src={videoFile.url} aria-label={`Selected video: ${videoFile.name}`} />
+                <strong>{videoFile.name}</strong>
+                <span>{Math.max(1, Math.round(videoFile.size / 1024))} KB · Click the box to choose another file.</span>
+              </div> : <>
+                <span className="audio-upload-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6.5 6.5 0 0 1 19 10.5a3.75 3.75 0 0 1-.25 7.5" /><path d="M12 12v8m0-8-3 3m3-3 3 3" /></svg></span>
+                <strong className="audio-drop-title">Drop your video file here or click to browse</strong>
+                <span className="audio-drop-hint">MP4, WebM, MOV, AVI, etc.</span>
+                <div className="audio-dialog-or"><span>OR</span></div>
+                <button type="button" className={`audio-record-button${videoRecording ? ' recording' : ''}`} onClick={(event) => { event.stopPropagation(); if (videoRecording) stopVideoRecording(); else void startVideoRecording(); }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" /></svg>
+                  {videoRecording ? 'Stop recording' : 'Record video'}
+                </button>
+              </>}
+            </div>
+            {videoError && <p className="audio-dialog-error" role="alert">{videoError}</p>}
+            <button type="button" className="video-dialog-insert" disabled={!videoFile} onClick={insertVideo}>Insert</button>
+          </div>
+        </div>
+      </div>}
+      {mediaDialog && <div className="editor-button-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setMediaDialog(null); }} onKeyDown={(event) => { if (event.key === 'Escape') setMediaDialog(null); }}>
+        <div className="editor-button-dialog" role="dialog" aria-modal="true" aria-labelledby="media-dialog-title">
+          <h2 id="media-dialog-title">{mediaDialog === 'stock' ? 'Stock photos' : 'Generate image'}</h2>
+          <p className="editor-button-dialog-note">{mediaDialog === 'stock' ? 'Stock photo search is not connected in this preview. Use Image or Gallery to add your own photo.' : 'Image generation is not connected in this preview. Use Image or Gallery to add your own image.'}</p>
+          <div className="editor-button-dialog-actions">
+            <button type="button" className="editor-button-dialog-cancel" onClick={() => setMediaDialog(null)}>Close</button>
+          </div>
+        </div>
+      </div>}
     </form>
   );
 }
@@ -642,6 +1526,7 @@ export function NotepadPage() {
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
   const [authors, setAuthors] = useState<string[]>([]);
+  const activeIdRef = useRef<string | null>(null);
   useEffect(() => {
     let mounted = true;
     apiJson<NoteEntry[]>('/me/notes')
@@ -650,28 +1535,46 @@ export function NotepadPage() {
       .finally(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; };
   }, []);
-  const openNew = () => { setActive('new'); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); };
-  const openNote = (note: NoteEntry) => { setActive(note.id); setTitle(note.title); setSubtitle(note.subtitle ?? ''); setBody(note.body); setAuthors(note.authors ?? []); };
+  const resetEditor = () => { setActive(null); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); activeIdRef.current = null; };
+  const openNew = () => { activeIdRef.current = null; setActive('new'); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); };
+  const openNote = (note: NoteEntry) => { activeIdRef.current = note.id; setActive(note.id); setTitle(note.title); setSubtitle(note.subtitle ?? ''); setBody(note.body); setAuthors(note.authors ?? []); };
+  const persistNote = async () => {
+    if (!title.trim() && !subtitle.trim() && !body.trim()) return;
+    const saved = await apiJson<NoteEntry>('/me/notes', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(activeIdRef.current ? { id: activeIdRef.current } : {}),
+        title: title.trim() || 'Untitled note',
+        subtitle: subtitle.trim(),
+        body,
+        authors,
+      }),
+    });
+    activeIdRef.current = saved.id;
+    setNotes((current) => [saved, ...current.filter((note) => note.id !== saved.id)]);
+    setError('');
+  };
+  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body, authors }), active !== null, persistNote);
+  const saveStatus = autosave.status === 'saving' ? 'Saving…' : autosave.status === 'saved' ? 'Saved to notepad' : autosave.status === 'error' ? 'Draft not saved' : 'Draft';
+  const closeEditor = async () => {
+    const saved = await autosave.flush();
+    if (!saved) {
+      setError('Could not save this note. Check your connection and try again.');
+      return;
+    }
+    autosave.cancel();
+    resetEditor();
+  };
   const saveNote = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() && !body.trim()) return;
-    try {
-      const saved = await apiJson<NoteEntry>('/me/notes', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...(active && active !== 'new' ? { id: active } : {}),
-          title: title.trim() || 'Untitled note',
-          subtitle: subtitle.trim(),
-          body,
-          authors,
-        }),
-      });
-      setNotes((current) => [saved, ...current.filter((note) => note.id !== saved.id)]);
-      setActive(null); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
-      setError('');
-    } catch (cause) {
-      setError(errorText(cause, 'Could not save the note.'));
+    const saved = await autosave.flush();
+    if (!saved) {
+      setError('Could not save this note. Check your connection and try again.');
+      return;
     }
+    autosave.cancel();
+    resetEditor();
   };
   const removeNote = async (id: string) => {
     if (!window.confirm('Delete this note?')) return;
@@ -682,34 +1585,138 @@ export function NotepadPage() {
       setError(errorText(cause, 'Could not delete the note.'));
     }
   };
-  return <div className="listing-page feature-page"><PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private drafts and ideas, saved as simple Markdown to your account." />
+  return <div className="listing-page feature-page"><PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private drafts and ideas, saved as simple Markdown to your account. Half-written notes are kept as drafts automatically." />
     {error && <p className="login-error" role="alert">{error}</p>}
-    {active !== null ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setActive(null); setSubtitle(''); }} onContinue={saveNote} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" /> : loading ? <p>Loading your notes…</p> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note) => <article className="note-card" key={note.id}><button className="note-card-open" onClick={() => openNote(note)}><span className="eyebrow">MARKDOWN NOTE · {new Date(note.updatedAt).toLocaleDateString()}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}${note.subtitle ? `\n\n${note.subtitle}` : ''}\n\n${note.body}`)}>Export .md</button><button className="note-export" onClick={() => void removeNote(note.id)}>Delete</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
+    {active !== null ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} onCancel={() => { void closeEditor(); }} onContinue={(event) => { void saveNote(event); }} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" /> : loading ? <p>Loading your notes…</p> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note) => <article className="note-card" key={note.id}><button className="note-card-open" onClick={() => openNote(note)}><span className="eyebrow">MARKDOWN NOTE · {new Date(note.updatedAt).toLocaleDateString()}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}${note.subtitle ? `\n\n${note.subtitle}` : ''}\n\n${note.body}`)}>Export .md</button><button className="note-export" onClick={() => void removeNote(note.id)}>Delete</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
   </div>;
 }
 
-export function BookStudioPage() {
-  const [projects, setProjects] = useState<{ title: string; subtitle?: string; body: string; authors?: string[] }[]>(() => stored('readsphere-projects', []));
+type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; status: 'DRAFT' | 'PUBLISHED'; bookId: string | null; createdAt: string; updatedAt: string };
+
+export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message: string) => void; onPublished?: () => void }) {
+  const [projects, setProjects] = useState<StudioProject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [writing, setWriting] = useState(false);
-  const [activeProject, setActiveProject] = useState<number | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
   const [authors, setAuthors] = useState<string[]>([]);
-  const startNew = () => { setActiveProject(null); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setWriting(true); };
-  const openProject = (index: number) => {
-    const project = projects[index];
-    setActiveProject(index); setTitle(project.title); setSubtitle(project.subtitle ?? ''); setBody(project.body); setAuthors(project.authors ?? []); setWriting(true);
+  const activeIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        let list = await apiJson<StudioProject[]>('/me/studio/projects');
+        const localProjects = stored<{ title: string; subtitle?: string; body: string; authors?: string[] }[]>('readsphere-projects', []);
+        if (localProjects.length) {
+          let migrated = true;
+          for (const project of localProjects) {
+            try {
+              const saved = await apiJson<StudioProject>('/me/studio/projects', { method: 'POST', body: JSON.stringify({ title: project.title, subtitle: project.subtitle ?? '', body: project.body, authors: project.authors ?? [] }) });
+              list = [saved, ...list];
+            } catch {
+              migrated = false;
+              break;
+            }
+          }
+          if (migrated) window.localStorage.removeItem('readsphere-projects');
+        }
+        if (mounted) { setProjects(list); setError(''); }
+      } catch (cause: unknown) {
+        if (mounted) setError(errorText(cause, 'Could not load your writing projects.'));
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+    void load();
+    return () => { mounted = false; };
+  }, []);
+  const persistProject = async () => {
+    if (!title.trim() && !subtitle.trim() && !body.trim() && !authors.length) return;
+    const saved = await apiJson<StudioProject>('/me/studio/projects', {
+      method: 'POST',
+      body: JSON.stringify({ ...(activeIdRef.current ? { id: activeIdRef.current } : {}), title: title.trim() || 'Untitled book', subtitle: subtitle.trim(), body, authors }),
+    });
+    activeIdRef.current = saved.id;
+    setProjects((current) => [saved, ...current.filter((project) => project.id !== saved.id)]);
+    setError('');
   };
-  const create = (event: FormEvent) => {
+  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body, authors }), writing, persistProject);
+  const saveStatus = autosave.status === 'saving' ? 'Saving…' : autosave.status === 'saved' ? 'Draft saved' : autosave.status === 'error' ? 'Draft not saved' : 'Draft';
+  const startNew = () => { activeIdRef.current = null; setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setWriting(true); };
+  const openProject = (project: StudioProject) => {
+    activeIdRef.current = project.id; setTitle(project.title); setSubtitle(project.subtitle ?? ''); setBody(project.body); setAuthors(project.authors ?? []); setWriting(true);
+  };
+  const saveDraftAndClose = async () => {
+    const saved = await autosave.flush();
+    if (!saved) {
+      const text = 'Could not save this draft. Check your connection and try again.';
+      setError(text); onNotify?.(text);
+      return;
+    }
+    autosave.cancel();
+    setWriting(false); activeIdRef.current = null; setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+  };
+  const publishProject = async (id: string) => {
+    if (publishing) return false;
+    setPublishing(true);
+    try {
+      const published = await apiJson<StudioProject>(`/me/studio/projects/${encodeURIComponent(id)}/publish`, { method: 'POST' });
+      setProjects((current) => [published, ...current.filter((project) => project.id !== published.id)]);
+      setError('');
+      onPublished?.();
+      onNotify?.(`“${published.title}” is now live in the store.`);
+      return true;
+    } catch (cause) {
+      const text = errorText(cause, 'Could not publish this book.');
+      setError(text);
+      onNotify?.(text);
+      return false;
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const publishFromEditor = async (event: FormEvent) => {
     event.preventDefault();
-    const project = { title: title.trim() || 'Untitled book', subtitle: subtitle.trim(), body, authors };
-    const next = [...projects];
-    if (activeProject === null) next.unshift(project); else next[activeProject] = project;
-    setProjects(next); save('readsphere-projects', next); setWriting(false); setActiveProject(null); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+    if (!title.trim() || !body.trim()) {
+      onNotify?.('Add a title and some text before publishing.');
+      return;
+    }
+    const saved = await autosave.flush();
+    if (!saved) {
+      onNotify?.('Could not save this draft. Check your connection and try again.');
+      return;
+    }
+    autosave.cancel();
+    const id = activeIdRef.current;
+    if (!id) return;
+    const ok = await publishProject(id);
+    if (ok) {
+      setWriting(false); activeIdRef.current = null; setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+    }
   };
-  return <div className="listing-page feature-page"><PageIntro label="YOUR WRITING DESK" title="Book Studio" description="Start a manuscript, draft in Markdown, and keep your ideas in one place." /><DemoLabel />
-    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => { setWriting(false); setActiveProject(null); }} onContinue={create} onExport={() => downloadMarkdown(title || 'manuscript', `# ${title || 'Untitled book'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save draft" /> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={`${project.title}-${index}`}><span className="eyebrow">MANUSCRIPT · DRAFT</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<button className="note-export" onClick={() => openProject(index)}>Continue writing</button><button className="note-export" onClick={() => downloadMarkdown(project.title, `# ${project.title}${project.subtitle ? `\n\n${project.subtitle}` : ''}\n\n${project.body}`)}>Export .md</button></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Make a new project and write at your own pace. Publishing and EPUB export will come in a later edition.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
+  const publishFromList = (project: StudioProject) => {
+    if (!project.title.trim() || project.title.trim() === 'Untitled book' || !project.body.trim()) {
+      onNotify?.('Open this draft and add a title and some text before publishing.');
+      return;
+    }
+    void publishProject(project.id);
+  };
+  const removeProject = async (project: StudioProject) => {
+    if (!window.confirm('Delete this draft?')) return;
+    try {
+      await apiJson(`/me/studio/projects/${encodeURIComponent(project.id)}`, { method: 'DELETE' });
+      setProjects((current) => current.filter((item) => item.id !== project.id));
+      setError('');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not delete this draft.'));
+    }
+  };
+  return <div className="listing-page feature-page"><PageIntro label="YOUR WRITING DESK" title="Book Studio" description="Write a manuscript, keep drafts saved as you go, and publish it to the store when it is ready." />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onContinue={(event) => { void publishFromEditor(event); }} onExport={() => downloadMarkdown(title || 'manuscript', `# ${title || 'Untitled book'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Publish to store" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">MANUSCRIPT · {project.status}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => publishFromList(project)}>{publishing ? 'Publishing…' : 'Publish to store'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link><button className="note-export" disabled={publishing} onClick={() => publishFromList(project)}>{publishing ? 'Publishing…' : 'Publish changes'}</button></>}<button className="note-export" onClick={() => downloadMarkdown(project.title, `# ${project.title}${project.subtitle ? `\n\n${project.subtitle}` : ''}\n\n${project.body}`)}>Export .md</button>{project.status === 'DRAFT' && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start a manuscript. Your draft saves as you write, and you can publish it to the store when it is ready.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
   </div>;
 }
 

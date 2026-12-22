@@ -77,6 +77,7 @@ curl "http://localhost:3000/books?skip=0&take=10"
 All `/space` endpoints require a bearer access token. Posts use the `Article` model.
 `category` is the post format: `One-liner`, `Two-liner`, `Paragraph`, or `Article`.
 Short posts can omit `title`; the API derives one from the text.
+Drafts (`status: "DRAFT"`) can be saved with an empty or partial body. Publishing requires text.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -92,6 +93,18 @@ Short posts can omit `title`; the API derives one from the text.
 | `GET` | `/space/authors` | Suggested writers with post count, follower count, and `following`. |
 | `POST` | `/space/authors/:id/follow` | Toggle follow. Returns `{ following, followerCount }`. |
 | `GET` | `/space/me/activity` | Own posts, liked posts, comments, followers, and following counts. |
+
+## Book Studio (Protected)
+
+All `/me/studio` endpoints require a bearer access token. Projects store private book drafts.
+Publishing builds an EPUB file, stores it in the book bucket, and creates or updates a free catalog book.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/me/studio/projects` | List own writing projects, newest first. |
+| `POST` | `/me/studio/projects` | Create or update a draft project. Body: `{ "id"?: string, "title"?: string, "subtitle"?: string, "body"?: string, "authors"?: string[], "genre"?: string, "description"?: string }`. |
+| `DELETE` | `/me/studio/projects/:id` | Delete a draft project. Published projects stay linked to the store book. |
+| `POST` | `/me/studio/projects/:id/publish` | Publish the project to the store. Requires a title and body. Returns the project with `status: "PUBLISHED"` and `bookId`. |
 
 ## Audiobooks (Protected)
 

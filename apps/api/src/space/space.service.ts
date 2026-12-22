@@ -74,9 +74,13 @@ export class SpaceService {
   }
 
   async createArticle(viewerId: string, dto: CreateArticleDto) {
-    const body = dto.body.trim();
-    if (!body) throw new BadRequestException('Write something before posting');
-    const title = dto.title?.trim() || deriveTitle(body);
+    const status = (dto.status ?? 'PUBLISHED') as ArticleStatus;
+    const rawBody = dto.body ?? '';
+    const body = rawBody.trim();
+    if (status !== 'DRAFT' && !body) {
+      throw new BadRequestException('Write something before posting');
+    }
+    const title = dto.title?.trim() || (status === 'DRAFT' ? '' : deriveTitle(body));
     const category = dto.category?.trim() || 'Article';
     if (!SHORT_CATEGORIES.includes(category) && category.length > 100) {
       throw new BadRequestException('Category is too long');
@@ -87,8 +91,8 @@ export class SpaceService {
         title,
         subtitle: dto.subtitle?.trim() ?? '',
         category,
-        body: dto.body,
-        status: (dto.status ?? 'PUBLISHED') as ArticleStatus,
+        body: rawBody,
+        status,
       },
       include: this.articleInclude(viewerId),
     });
@@ -99,12 +103,21 @@ export class SpaceService {
     const existing = await this.prisma.article.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Article not found');
     if (existing.authorId !== viewerId) throw new ForbiddenException('You can only edit your own articles');
+    const nextStatus = (dto.status ?? existing.status) as ArticleStatus;
+    const nextBody = dto.body ?? existing.body;
+    if (nextStatus === 'PUBLISHED' && !nextBody.trim()) {
+      throw new BadRequestException('Write something before publishing');
+    }
     const data: Prisma.ArticleUpdateInput = {};
-    if (dto.title !== undefined) data.title = dto.title.trim() || existing.title;
+    if (dto.title !== undefined) {
+      data.title = dto.title.trim() || (nextStatus === 'PUBLISHED' ? deriveTitle(nextBody) : '');
+    } else if (nextStatus === 'PUBLISHED' && existing.status !== 'PUBLISHED' && !existing.title.trim()) {
+      data.title = deriveTitle(nextBody);
+    }
     if (dto.subtitle !== undefined) data.subtitle = dto.subtitle.trim();
     if (dto.category !== undefined) data.category = dto.category.trim() || 'Article';
     if (dto.body !== undefined) data.body = dto.body;
-    if (dto.status !== undefined) data.status = dto.status as ArticleStatus;
+    if (dto.status !== undefined) data.status = nextStatus;
     const article = await this.prisma.article.update({
       where: { id },
       data,

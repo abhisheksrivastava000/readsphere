@@ -16,10 +16,10 @@ export class CreateArticleDto {
   @MaxLength(100)
   category?: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(200000)
-  body: string;
+  body?: string;
 
   @IsOptional()
   @IsIn(['DRAFT', 'PUBLISHED'])
@@ -44,7 +44,6 @@ export class UpdateArticleDto {
 
   @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(200000)
   body?: string;
 

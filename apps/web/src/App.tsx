@@ -160,6 +160,7 @@ function readIds(key: string) {
 
 function AppContent() {
   const [uploadedBooks, setUploadedBooks] = useState<Book[]>([]);
+  const [catalogTick, setCatalogTick] = useState(0);
   const [catalogError, setCatalogError] = useState('');
   const catalogBooks = useMemo(() => [...books, ...uploadedBooks], [uploadedBooks]);
   const [shelfIds, setShelfIds] = useState<string[]>(() => readIds('readsphere-shelf'));
@@ -285,7 +286,7 @@ function AppContent() {
       active = false;
       window.removeEventListener('focus', loadCatalog);
     };
-  }, []);
+  }, [catalogTick]);
 
   useEffect(() => {
     if (!toast) return;
@@ -392,7 +393,7 @@ function AppContent() {
     if (book?.uploaded) {
       const owned = entitlements.items[id];
       const rented = entitlements.rentals.some((rental) => rental.bookId === id);
-      const canRead = Boolean(owned?.hasEbook || owned?.hasAudio) || rented || Boolean(entitlements.subscription);
+      const canRead = Boolean(owned?.hasEbook || owned?.hasAudio || (book.price === 0 && book.formats?.length)) || rented || Boolean(entitlements.subscription);
       if (canRead) {
         navigate(`/reader/${id}`);
       } else {
@@ -483,7 +484,7 @@ function AppContent() {
             <Route path="/saved" element={<SavedPage />} />
             <Route path="/goals" element={<GoalsPage />} />
             <Route path="/notepad" element={<NotepadPage />} />
-            <Route path="/studio" element={<BookStudioPage />} />
+            <Route path="/studio" element={<BookStudioPage onNotify={notify} onPublished={() => setCatalogTick((tick) => tick + 1)} />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/membership" element={<SubscriptionPage onCheckout={setCheckoutRequest} />} />
             <Route path="/login" element={<Navigate to="/" replace />} />
@@ -656,7 +657,8 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
   const subscribed = Boolean(entitlements.subscription);
   const ebookRental = entitlements.rentals.find((rental) => rental.bookId === book.id && rental.kind === 'EBOOK');
   const audioRental = entitlements.rentals.find((rental) => rental.bookId === book.id && rental.kind === 'AUDIO');
-  const ownsEbook = Boolean(ownedItem?.hasEbook) || subscribed || Boolean(ebookRental);
+  const freeBook = book.uploaded && book.price === 0 && Boolean(book.formats?.length);
+  const ownsEbook = Boolean(ownedItem?.hasEbook) || subscribed || Boolean(ebookRental) || freeBook;
   const ownsAudio = Boolean(ownedItem?.hasAudio) || subscribed || Boolean(audioRental);
   const canRead = book.uploaded ? Boolean(isOnShelf || ownsEbook || ownsAudio) : true;
   const [rating, setRating] = useState(0);
@@ -764,13 +766,14 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
             <button className={`button button-outline ${wishlistIds.includes(book.id) ? 'wishlisted' : ''}`} onClick={() => onToggleWishlist(book.id)}><Icon name="heart" size={17} /> {wishlistIds.includes(book.id) ? 'Saved' : 'Add to read-list'}</button>
           </div>
           {book.uploaded && !canRead && <p className="catalog-preview-note">Buy or rent this ebook to read it in your library.</p>}
-          {book.uploaded && canRead && !ownedItem && <p className="catalog-preview-note">{subscribed ? 'Included with your active membership.' : `Access ends ${new Date((ebookRental ?? audioRental)!.expiresAt).toLocaleDateString()}.`}</p>}
+          {book.uploaded && canRead && !ownedItem && (subscribed || ebookRental || audioRental) && <p className="catalog-preview-note">{subscribed ? 'Included with your active membership.' : `Access ends ${new Date((ebookRental ?? audioRental)!.expiresAt).toLocaleDateString()}.`}</p>}
+          {freeBook && !ownedItem && <p className="catalog-preview-note">Free edition published from Book Studio.</p>}
           <div className="purchase-options">
             {book.uploaded ? (
               !ownsEbook
                 ? <button onClick={() => onCheckout({ kind: 'EBOOK', book, title: book.title, priceCents: Math.round(book.price * 100), currency: book.currency || 'USD' })}><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>{formatBookPrice(book)}</small></span></button>
-                : ownedItem?.hasEbook || ebookRental
-                  ? <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>{ebookRental && !ownedItem?.hasEbook ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Owned · PDF / EPUB'}</small></span></button>
+                : ownedItem?.hasEbook || ebookRental || freeBook
+                  ? <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>{freeBook && !ownedItem?.hasEbook ? 'Free edition · EPUB' : ebookRental && !ownedItem?.hasEbook ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Owned · PDF / EPUB'}</small></span></button>
                   : <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>Included with membership</small></span></button>
             ) : <button disabled><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>Checkout unavailable for preview titles</small></span></button>}
             {book.uploaded && !ownsEbook && book.price > 0 && <button onClick={() => { setRentalType('ebook'); setRentalOpen((open) => !open); }}><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>{ebookRental ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Price based on length'}</small></span></button>}

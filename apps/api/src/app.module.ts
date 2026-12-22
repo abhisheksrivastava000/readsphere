@@ -6,6 +6,7 @@ import { BooksModule } from './books/books.module';
 import { MeModule } from './me/me.module';
 import { LibraryModule } from './library/library.module';
 import { SpaceModule } from './space/space.module';
+import { StudioModule } from './studio/studio.module';
 import { AudiobooksModule } from './audiobooks/audiobooks.module';
 import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -19,6 +20,7 @@ import { AiModule } from './ai/ai.module';
     MeModule,
     LibraryModule,
     SpaceModule,
+    StudioModule,
     BooksModule,
     AudiobooksModule,
     AdminModule,

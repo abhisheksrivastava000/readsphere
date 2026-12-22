@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { apiJson } from '../utils/apiClient';
+import { useAutoSave } from '../utils/useAutoSave';
 import { DemoLabel, MarkdownBody, PageIntro, RichEditor, errorText, save, stored, type ApiArticle, type ApiComment } from './PreviewPages';
 import '../space.css';
 
-type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string };
+type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; updatedAt: string };
 type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
 type PostFormat = 'one-liner' | 'two-liner' | 'paragraph' | 'article';
@@ -43,6 +44,7 @@ function toSpaceArticle(article: ApiArticle): SpaceArticle {
     subtitle: article.subtitle,
     category: article.category,
     body: article.body,
+    status: article.status,
     author: article.author.name,
     authorId: article.author.id,
     authorFollowing: Boolean(article.author.following),
@@ -51,6 +53,7 @@ function toSpaceArticle(article: ApiArticle): SpaceArticle {
     commentCount: article.commentCount,
     mine: article.mine,
     createdAt: article.createdAt,
+    updatedAt: article.updatedAt,
   };
 }
 
@@ -125,6 +128,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const [focusTick, setFocusTick] = useState(0);
   const quickImageInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const draftIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -160,6 +164,20 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     narrationRef.current = null;
   }, []);
+
+  const persistArticleDraft = async () => {
+    if (!title.trim() && !subtitle.trim() && !body.trim()) return;
+    const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'DRAFT' as const };
+    const saved = draftIdRef.current
+      ? await apiJson<ApiArticle>(`/space/articles/${encodeURIComponent(draftIdRef.current)}`, { method: 'PATCH', body: JSON.stringify(payload) })
+      : await apiJson<ApiArticle>('/space/articles', { method: 'POST', body: JSON.stringify(payload) });
+    draftIdRef.current = saved.id;
+    const mapped = toSpaceArticle(saved);
+    setArticles((current) => [mapped, ...current.filter((item) => item.id !== mapped.id)]);
+    setSpaceError('');
+  };
+  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body }), drafting, persistArticleDraft);
+  const articleSaveStatus = autosave.status === 'saving' ? 'Saving…' : autosave.status === 'saved' ? 'Draft saved' : autosave.status === 'error' ? 'Draft not saved' : 'Draft';
 
   const openArticle = (article: SpaceArticle) => {
     setSelectedArticle(article);
@@ -200,23 +218,114 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     onNotify('Playing browser narration. Generated audiobook files are not available in this preview.');
   };
 
-  const submitArticle = async (event: FormEvent) => {
+  const openDraft = (article: SpaceArticle) => {
+    draftIdRef.current = article.id;
+    setTitle(article.title);
+    setSubtitle(article.subtitle);
+    setBody(article.body);
+    setAuthors([]);
+    setSelectedArticle(null);
+    setTab('Read');
+    setDrafting(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const startNewArticle = () => {
+    draftIdRef.current = null;
+    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+    setSelectedArticle(null);
+    setTab('Read');
+    setDrafting(true);
+  };
+
+  const publishArticle = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !body.trim()) {
       onNotify('Add a title and some text to publish your article.');
       return;
     }
+    const draftSaved = await autosave.flush();
+    if (!draftSaved) {
+      onNotify('Could not save your draft. Check your connection and try again.');
+      return;
+    }
+    autosave.cancel();
     try {
-      const created = toSpaceArticle(await apiJson<ApiArticle>('/space/articles', {
-        method: 'POST',
-        body: JSON.stringify({ title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article' }),
-      }));
-      setArticles((current) => [created, ...current]);
-      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false); setSelectedArticle(created); setFeedFilter('all'); setTab('Read');
+      const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'PUBLISHED' as const };
+      const saved = draftIdRef.current
+        ? await apiJson<ApiArticle>(`/space/articles/${encodeURIComponent(draftIdRef.current)}`, { method: 'PATCH', body: JSON.stringify(payload) })
+        : await apiJson<ApiArticle>('/space/articles', { method: 'POST', body: JSON.stringify(payload) });
+      const published = toSpaceArticle(saved);
+      setArticles((current) => [published, ...current.filter((item) => item.id !== published.id)]);
+      draftIdRef.current = null;
+      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false); setSelectedArticle(null); setFeedFilter('all'); setTab('Read');
       setSpaceError('');
-      onNotify('Your article was published.');
+      onNotify('Your article was published to Space.');
     } catch (cause) {
-      onNotify(cause instanceof Error ? cause.message : 'Could not publish your article.');
+      onNotify(errorText(cause, 'Could not publish your article.'));
+    }
+  };
+
+  const saveDraftNow = async () => {
+    if (!title.trim() && !subtitle.trim() && !body.trim()) {
+      onNotify('Write something to save a draft.');
+      return;
+    }
+    const saved = await autosave.flush();
+    if (!saved) {
+      onNotify('Could not save your draft. Check your connection and try again.');
+      return;
+    }
+    autosave.cancel();
+    onNotify('Draft saved. Find it in My writing.');
+  };
+
+  const closeArticleEditor = async () => {
+    const saved = await autosave.flush();
+    if (!saved) {
+      onNotify('Could not save this draft. Check your connection and try again.');
+      return;
+    }
+    autosave.cancel();
+    draftIdRef.current = null;
+    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false);
+  };
+
+  const deleteFromEditor = async () => {
+    autosave.cancel();
+    const id = draftIdRef.current;
+    draftIdRef.current = null;
+    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false);
+    if (!id) return;
+    try {
+      await apiJson(`/space/articles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setArticles((current) => current.filter((item) => item.id !== id));
+      if (selectedArticle?.id === id) setSelectedArticle(null);
+      onNotify('The post was deleted.');
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not delete the post.');
+    }
+  };
+
+  const publishDraft = async (article: SpaceArticle) => {
+    if (!article.body.trim()) {
+      onNotify('Open this draft and write some text before publishing.');
+      return;
+    }
+    try {
+      const saved = toSpaceArticle(await apiJson<ApiArticle>(`/space/articles/${encodeURIComponent(article.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'PUBLISHED' }),
+      }));
+      setArticles((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
+      setFeedFilter('all');
+      setSelectedArticle(null);
+      setTab('Read');
+      setSpaceError('');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      onNotify('Your article was published to Space.');
+    } catch (cause) {
+      onNotify(errorText(cause, 'Could not publish this draft.'));
     }
   };
 
@@ -298,6 +407,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       await apiJson(`/space/articles/${encodeURIComponent(article.id)}`, { method: 'DELETE' });
       setArticles((current) => current.filter((item) => item.id !== article.id));
       if (selectedArticle?.id === article.id) setSelectedArticle(null);
+      if (draftIdRef.current === article.id) draftIdRef.current = null;
       onNotify('The post was deleted.');
     } catch (cause) {
       onNotify(cause instanceof Error ? cause.message : 'Could not delete the post.');
@@ -338,16 +448,19 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   };
   const dailyPrompt = SPACE_PROMPTS[Math.floor(Date.now() / 86400000) % SPACE_PROMPTS.length];
 
+  const publishedArticles = articles.filter((article) => article.status === 'PUBLISHED');
+  const myDrafts = articles.filter((article) => article.status === 'DRAFT' && article.mine);
+  const myPublished = publishedArticles.filter((article) => article.mine);
   const quickOption = QUICK_FORMATS.find((item) => item.id === quickFormat) ?? QUICK_FORMATS[0];
-  const filteredArticles = articles.filter((article) => {
+  const filteredArticles = publishedArticles.filter((article) => {
     if (feedFilter === 'all') return true;
     if (feedFilter === 'following') return article.authorFollowing;
     return postFormat(article.category) === feedFilter;
   });
   const featured = feedFilter === 'all' ? filteredArticles[0] ?? null : null;
   const feed = featured ? filteredArticles.slice(1) : filteredArticles;
-  const formatCounts = FORMAT_FILTERS.map((item) => ({ ...item, count: articles.filter((article) => postFormat(article.category) === item.id).length }));
-  const followingCount = articles.filter((article) => article.authorFollowing).length;
+  const formatCounts = FORMAT_FILTERS.map((item) => ({ ...item, count: publishedArticles.filter((article) => postFormat(article.category) === item.id).length }));
+  const followingCount = publishedArticles.filter((article) => article.authorFollowing).length;
 
   const renderAuthorRow = (article: SpaceArticle) => <div className="space-author-row">
     <span className="avatar space-avatar">{article.author.charAt(0).toUpperCase()}</span>
@@ -405,7 +518,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read', 'Listen', 'Chat', 'My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setSelectedArticle(null); }}>{item}{item === 'Chat' && <span className="tab-demo">DEMO</span>}</button>)}</div>
 
     {tab === 'Read' && (drafting
-      ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} onCancel={() => setDrafting(false)} onContinue={submitArticle} continueLabel="Publish article" />
+      ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={articleSaveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftNow(); }} onCancel={() => { void closeArticleEditor(); }} onDelete={() => { void deleteFromEditor(); }} onContinue={(event) => { void publishArticle(event); }} continueLabel="Publish to Space" />
       : selectedArticle
         ? <article className="article-reading-view space-reading-view">
           <button type="button" className="article-back-button" onClick={() => setSelectedArticle(null)}>← Back to Space</button>
@@ -431,7 +544,10 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
             <section className="space-composer">
               <div className="space-composer-head">
                 <div><span className="eyebrow">WRITE IN SPACE</span><strong>Share a line, a thought, or a story.</strong></div>
-                <button type="button" className="button button-outline space-article-button" onClick={() => setDrafting(true)}><Icon name="pen" size={15} /> Full article</button>
+                <div className="space-composer-actions">
+                  {myDrafts.length > 0 && <button type="button" className="space-draft-link" onClick={() => { setTab('My writing'); setSelectedArticle(null); }}>{myDrafts.length} {myDrafts.length === 1 ? 'draft' : 'drafts'} saved</button>}
+                  <button type="button" className="button button-outline space-article-button" onClick={startNewArticle}><Icon name="pen" size={15} /> Full article</button>
+                </div>
               </div>
               <form className="space-quick-form" onSubmit={(event) => void submitQuickPost(event)}>
                 <div className="space-format-tabs" role="tablist" aria-label="Post length">
@@ -490,7 +606,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
             <section className="space-rail-card">
               <span className="eyebrow">BROWSE</span>
               <div className="space-browse-list">
-                <button type="button" className={feedFilter === 'all' ? 'active' : ''} onClick={() => { setFeedFilter('all'); setSelectedArticle(null); }}><span>All posts</span><strong>{articles.length}</strong></button>
+                <button type="button" className={feedFilter === 'all' ? 'active' : ''} onClick={() => { setFeedFilter('all'); setSelectedArticle(null); }}><span>All posts</span><strong>{publishedArticles.length}</strong></button>
                 {formatCounts.map((item) => <button key={item.id} type="button" className={feedFilter === item.id ? 'active' : ''} onClick={() => { setFeedFilter(item.id); setSelectedArticle(null); }}><span>{item.label}</span><strong>{item.count}</strong></button>)}
                 <button type="button" className={feedFilter === 'following' ? 'active' : ''} onClick={() => { setFeedFilter('following'); setSelectedArticle(null); }}><span>Following</span><strong>{followingCount}</strong></button>
               </div>
@@ -508,10 +624,46 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
           </aside>
         </div>)}
 
-    {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open any post in Read.</p></div></div><div className="listen-list">{articles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
+    {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open any post in Read.</p></div></div><div className="listen-list">{publishedArticles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
 
     {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat preview</strong><small>Private messaging needs accounts, blocking, reporting, and moderation. This local demo is not sent to anyone.</small></span></div><div className="conversation-list"><span className="eyebrow">SAMPLE CONVERSATIONS</span>{['Mina Lee · Writer', 'Ari Flores · Essayist', 'Nina Okafor · Reader'].map((person, index) => <button type="button" className="conversation-row" key={person} onClick={() => setMessage(`Hello ${person.split(' ')[0]}! `)}><span className={`avatar chat-avatar chat-avatar-${index}`}>{person[0]}</span><span><strong>{person.split(' · ')[0]}</strong><small>{person.split(' · ')[1]} · sample profile</small></span><span className="conversation-arrow">↗</span></button>)}</div><div className="chat-messages">{messages.map((text, index) => <p className="chat-message" key={`${text}-${index}`}>{text}</p>)}</div><form className="chat-composer" onSubmit={sendMessage}><input aria-label="Demo message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Write a local demo message..." /><button className="button button-dark" type="submit">Send</button></form></div>}
 
-    {tab === 'My writing' && <div className="writing-home"><span className="studio-decoration"><Icon name="pen" size={30} /></span><h2>Every good post starts somewhere.</h2><p>Share a one-liner, a short thought, or open the full editor for a longer article.</p><button type="button" className="button button-dark" onClick={() => { setTab('Read'); setSelectedArticle(null); }}>Start writing <span>↗</span></button></div>}
+    {tab === 'My writing' && <div className="space-writing">
+      <div className="space-writing-head">
+        <div><span className="eyebrow">YOUR WRITING</span><h2>Drafts and published posts</h2><p>Half-written articles save here automatically. Open a draft to keep writing.</p></div>
+        <button type="button" className="button button-dark" onClick={startNewArticle}><Icon name="pen" size={15} /> New article</button>
+      </div>
+      {myDrafts.length > 0 && <section className="space-writing-section">
+        <div className="space-feed-head"><h2>Drafts</h2><span>{myDrafts.length} {myDrafts.length === 1 ? 'draft' : 'drafts'}</span></div>
+        <div className="space-writing-grid">{myDrafts.map((article) => <article className="space-writing-card" key={article.id}>
+          <span className="eyebrow">DRAFT · {timeAgo(article.updatedAt)}</span>
+          <h3>{article.title.trim() || 'Untitled draft'}</h3>
+          <p>{plainText(article.body).slice(0, 180) || 'No text yet. Open this draft to start writing.'}</p>
+          <div className="space-writing-actions">
+            <button type="button" className="button button-dark" onClick={() => openDraft(article)}>Continue writing</button>
+            <button type="button" className="button button-outline" onClick={() => void publishDraft(article)}>Publish</button>
+            <button type="button" className="space-writing-delete" onClick={() => void deleteArticle(article)}>Delete</button>
+          </div>
+        </article>)}</div>
+      </section>}
+      {myPublished.length > 0 && <section className="space-writing-section">
+        <div className="space-feed-head"><h2>Published</h2><span>{myPublished.length} {myPublished.length === 1 ? 'post' : 'posts'}</span></div>
+        <div className="space-writing-grid">{myPublished.map((article) => <article className="space-writing-card" key={article.id}>
+          <span className="eyebrow">PUBLISHED · {formatLabel(article.category).toUpperCase()} · {timeAgo(article.createdAt)}</span>
+          <h3>{article.title.trim() || plainText(article.body).slice(0, 60) || 'Post'}</h3>
+          <p>{plainText(article.body, postFormat(article.category) === 'two-liner').slice(0, 180)}</p>
+          <div className="space-writing-actions">
+            <button type="button" className="button button-outline" onClick={() => openArticle(article)}>Read</button>
+            <button type="button" className="space-writing-delete" onClick={() => void deleteArticle(article)}>Delete</button>
+          </div>
+        </article>)}</div>
+      </section>}
+      {!myDrafts.length && !myPublished.length && <div className="space-empty">
+        <span className="empty-icon"><Icon name="pen" size={24} /></span>
+        <h2>Every good post starts somewhere</h2>
+        <p>Start a full article. It saves as a draft while you write, then you can publish it to Space.</p>
+        <button type="button" className="button button-dark" onClick={startNewArticle}>Start writing <span>↗</span></button>
+      </div>}
+    </div>}
   </div>;
 }
