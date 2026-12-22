@@ -33,7 +33,7 @@ import {
   SettingsPage,
   SubscriptionPage,
 } from './pages/PreviewPages';
-import { SpacePage } from './pages/SpacePage';
+import { PublicDraftPage, SpacePage } from './pages/SpacePage';
 
 type CatalogBook = {
   id: string;
@@ -414,6 +414,7 @@ function AppContent() {
       <div className="login-shell">
         <Routes>
           <Route path="/login" element={<LoginPage onAuthenticated={() => setAuthenticated(true)} onNotify={notify} />} />
+          <Route path="/space/draft/:token" element={<PublicDraftPage />} />
           <Route path="*" element={<Navigate to="/login" replace state={{ from: location }} />} />
         </Routes>
         {toast && <div className="toast" role="status">{toast}</div>}
@@ -492,6 +493,7 @@ function AppContent() {
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
             <Route path="/space" element={<SpacePage onNotify={notify} />} />
+            <Route path="/space/draft/:token" element={<PublicDraftPage />} />
             <Route path="/checkout/success" element={<CheckoutSuccessPage onCompleted={completeCheckout} />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

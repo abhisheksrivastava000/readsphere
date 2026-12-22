@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ArticleStatus, Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateArticleCommentDto, CreateArticleDto, UpdateArticleDto } from './dto/space.dto';
 
@@ -33,6 +34,20 @@ function deriveTitle(body: string) {
   const line = body.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
   if (!line) return 'Untitled';
   return line.length > 70 ? `${line.slice(0, 67).trimEnd()}…` : line;
+}
+
+function sanitizeTags(tags: string[] | undefined) {
+  if (!tags) return [];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of tags) {
+    const tag = raw.trim().replace(/^#/, '').trim();
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    cleaned.push(tag);
+    if (cleaned.length >= 20) break;
+  }
+  return cleaned;
 }
 
 @Injectable()
@@ -93,6 +108,15 @@ export class SpaceService {
         category,
         body: rawBody,
         status,
+        visibility: dto.visibility ?? 'everyone',
+        commentPermission: dto.commentPermission ?? 'everyone',
+        commentOrder: dto.commentOrder ?? 'newest',
+        tags: sanitizeTags(dto.tags),
+        draftToken: dto.draftToken?.trim() || randomUUID(),
+        socialTitle: dto.socialTitle?.trim() ?? '',
+        socialDescription: dto.socialDescription?.trim() ?? '',
+        seoTitle: dto.seoTitle?.trim() ?? '',
+        seoDescription: dto.seoDescription?.trim() ?? '',
       },
       include: this.articleInclude(viewerId),
     });
@@ -118,12 +142,39 @@ export class SpaceService {
     if (dto.category !== undefined) data.category = dto.category.trim() || 'Article';
     if (dto.body !== undefined) data.body = dto.body;
     if (dto.status !== undefined) data.status = nextStatus;
+    if (dto.visibility !== undefined) data.visibility = dto.visibility;
+    if (dto.commentPermission !== undefined) data.commentPermission = dto.commentPermission;
+    if (dto.commentOrder !== undefined) data.commentOrder = dto.commentOrder;
+    if (dto.tags !== undefined) data.tags = sanitizeTags(dto.tags);
+    if (dto.draftToken !== undefined && dto.draftToken.trim()) data.draftToken = dto.draftToken.trim();
+    if (dto.socialTitle !== undefined) data.socialTitle = dto.socialTitle.trim();
+    if (dto.socialDescription !== undefined) data.socialDescription = dto.socialDescription.trim();
+    if (dto.seoTitle !== undefined) data.seoTitle = dto.seoTitle.trim();
+    if (dto.seoDescription !== undefined) data.seoDescription = dto.seoDescription.trim();
     const article = await this.prisma.article.update({
       where: { id },
       data,
       include: this.articleInclude(viewerId),
     });
     return this.toArticleView(article, viewerId);
+  }
+
+  async getPublicDraft(token: string) {
+    const trimmed = token.trim();
+    if (!trimmed) throw new NotFoundException('Draft not found');
+    const article = await this.prisma.article.findUnique({
+      where: { draftToken: trimmed },
+      include: { author: { select: authorSelect } },
+    });
+    if (!article) throw new NotFoundException('Draft not found');
+    return {
+      title: article.title,
+      subtitle: article.subtitle,
+      body: article.body,
+      status: article.status,
+      updatedAt: article.updatedAt,
+      author: { name: authorName(article.author) },
+    };
   }
 
   async deleteArticle(viewerId: string, role: string, id: string) {
@@ -327,6 +378,15 @@ export class SpaceService {
       category: string;
       body: string;
       status: ArticleStatus;
+      visibility: string;
+      commentPermission: string;
+      commentOrder: string;
+      tags: string[];
+      draftToken: string;
+      socialTitle: string;
+      socialDescription: string;
+      seoTitle: string;
+      seoDescription: string;
       createdAt: Date;
       updatedAt: Date;
       author: AuthorRow;
@@ -342,6 +402,15 @@ export class SpaceService {
       category: article.category,
       body: article.body,
       status: article.status,
+      visibility: article.visibility,
+      commentPermission: article.commentPermission,
+      commentOrder: article.commentOrder,
+      tags: article.tags,
+      draftToken: article.draftToken,
+      socialTitle: article.socialTitle,
+      socialDescription: article.socialDescription,
+      seoTitle: article.seoTitle,
+      seoDescription: article.seoDescription,
       createdAt: article.createdAt,
       updatedAt: article.updatedAt,
       author: {

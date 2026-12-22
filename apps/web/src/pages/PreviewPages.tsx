@@ -7,7 +7,10 @@ import { apiJson } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 
 type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
-export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
+export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
+export type PostSettings = { visibility: 'everyone' | 'subscribers' | 'paid'; commentPermission: 'everyone' | 'subscribers' | 'none'; commentOrder: 'top' | 'newest' | 'oldest'; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string };
+export function newDraftToken() { return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; }
+export function defaultPostSettings(): PostSettings { return { visibility: 'everyone', commentPermission: 'everyone', commentOrder: 'newest', tags: [], draftToken: newDraftToken(), socialTitle: '', socialDescription: '', seoTitle: '', seoDescription: '' }; }
 export type ApiComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
 type ApiActivity = {
   posts: ApiArticle[];
@@ -282,6 +285,8 @@ export function RichEditor({
   secondaryLabel,
   onSecondary,
   onDelete,
+  settings: settingsProp,
+  onSettingsChange,
 }: {
   title: string;
   subtitle: string;
@@ -299,6 +304,8 @@ export function RichEditor({
   secondaryLabel?: string;
   onSecondary?: () => void;
   onDelete?: () => void;
+  settings?: PostSettings;
+  onSettingsChange?: (patch: Partial<PostSettings>) => void;
 }) {
   const [previewing, setPreviewing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -340,21 +347,19 @@ export function RichEditor({
   const [textStyle, setTextStyle] = useState('Style');
   const [editorPanel, setEditorPanel] = useState<'info' | 'settings' | 'history' | null>(null);
   const [fontSize] = useState(20);
-  const [visibility, setVisibility] = useState<'everyone' | 'subscribers' | 'paid'>('everyone');
-  const [commentPermission, setCommentPermission] = useState<'everyone' | 'subscribers' | 'none'>('everyone');
-  const [commentOrder, setCommentOrder] = useState<'top' | 'newest' | 'oldest'>('newest');
-  const [postTags, setPostTags] = useState<string[]>([]);
+  const [localSettings, setLocalSettings] = useState<PostSettings>(() => defaultPostSettings());
+  const postSettings = settingsProp ?? localSettings;
+  const updatePostSettings = (patch: Partial<PostSettings>) => {
+    if (onSettingsChange) onSettingsChange(patch);
+    else setLocalSettings((current) => ({ ...current, ...patch }));
+  };
+  const { visibility, commentPermission, commentOrder, tags: postTags, draftToken, socialTitle, socialDescription, seoTitle, seoDescription } = postSettings;
   const [tagQuery, setTagQuery] = useState('');
   const [tagsOpen, setTagsOpen] = useState(false);
   const [testEmail, setTestEmail] = useState('');
   const [settingsNotice, setSettingsNotice] = useState('');
-  const [draftToken, setDraftToken] = useState(() => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`));
-  const [socialTitle, setSocialTitle] = useState('');
-  const [socialDescription, setSocialDescription] = useState('');
   const [socialEditing, setSocialEditing] = useState(false);
   const [seoOpen, setSeoOpen] = useState(false);
-  const [seoTitle, setSeoTitle] = useState('');
-  const [seoDescription, setSeoDescription] = useState('');
   const [editorError, setEditorError] = useState('');
   const [pendingMedia, setPendingMedia] = useState<'image' | 'gallery' | 'audio' | 'video' | 'attachment'>('attachment');
   const textArea = useRef<HTMLTextAreaElement>(null);
@@ -980,12 +985,12 @@ export function RichEditor({
   const addPostTag = (raw: string) => {
     const tag = raw.trim().replace(/^#/, '');
     if (!tag) { setTagQuery(''); return; }
-    if (!postTags.some((item) => item.toLowerCase() === tag.toLowerCase())) setPostTags([...postTags, tag]);
+    if (!postTags.some((item) => item.toLowerCase() === tag.toLowerCase())) updatePostSettings({ tags: [...postTags, tag] });
     setTagQuery('');
     setTagsOpen(false);
   };
 
-  const removePostTag = (tag: string) => setPostTags(postTags.filter((item) => item !== tag));
+  const removePostTag = (tag: string) => updatePostSettings({ tags: postTags.filter((item) => item !== tag) });
 
   const copyDraftLink = () => {
     const copyWithFallback = () => {
@@ -1229,17 +1234,17 @@ export function RichEditor({
               <label className={`post-settings-option${visibility === 'everyone' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg></span>
                 <span className="post-settings-option-copy"><strong>Everyone</strong><small>Anyone who visits</small></span>
-                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Everyone" checked={visibility === 'everyone'} onChange={() => setVisibility('everyone')} />
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Everyone" checked={visibility === 'everyone'} onChange={() => updatePostSettings({ visibility: 'everyone' })} />
               </label>
               <label className={`post-settings-option${visibility === 'subscribers' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5.5a3 3 0 0 1 0 5.5" /><path d="M19 20a5 5 0 0 0-3-4.5" /></svg></span>
                 <span className="post-settings-option-copy"><strong>Subscribers only</strong><small>Anyone who is subscribed to you, free or paid</small></span>
-                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Subscribers only" checked={visibility === 'subscribers'} onChange={() => setVisibility('subscribers')} />
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Subscribers only" checked={visibility === 'subscribers'} onChange={() => updatePostSettings({ visibility: 'subscribers' })} />
               </label>
               <label className={`post-settings-option disabled${visibility === 'paid' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v18" /><path d="M16 7.5C15.3 5.5 13.7 5 12 5c-2.2 0-4 1.3-4 3.2 0 4 8 2 8 6 0 1.9-1.8 3.3-4 3.3-1.8 0-3.4-.7-4.2-2.5" /></svg></span>
                 <span className="post-settings-option-copy"><strong>Paid subscribers only</strong><button type="button" className="post-settings-link" onClick={(event) => { event.preventDefault(); setSettingsNotice('Paid subscriptions are not active in this preview.'); }}>Turn on paid subscriptions</button><small>Anyone who has a paid subscription to you</small></span>
-                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Paid subscribers only" disabled checked={visibility === 'paid'} onChange={() => setVisibility('paid')} />
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Paid subscribers only" disabled checked={visibility === 'paid'} onChange={() => updatePostSettings({ visibility: 'paid' })} />
               </label>
             </section>
             <section className="post-settings-card">
@@ -1247,23 +1252,23 @@ export function RichEditor({
               <label className={`post-settings-option${commentPermission === 'everyone' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg></span>
                 <span className="post-settings-option-copy"><strong>Everyone</strong><small>Anyone who can read this post</small></span>
-                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="Comments by everyone" checked={commentPermission === 'everyone'} onChange={() => setCommentPermission('everyone')} />
+                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="Comments by everyone" checked={commentPermission === 'everyone'} onChange={() => updatePostSettings({ commentPermission: 'everyone' })} />
               </label>
               <label className={`post-settings-option${commentPermission === 'subscribers' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5.5a3 3 0 0 1 0 5.5" /><path d="M19 20a5 5 0 0 0-3-4.5" /></svg></span>
                 <span className="post-settings-option-copy"><strong>Subscribers only</strong><small>Anyone who is subscribed to you</small></span>
-                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="Comments by subscribers only" checked={commentPermission === 'subscribers'} onChange={() => setCommentPermission('subscribers')} />
+                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="Comments by subscribers only" checked={commentPermission === 'subscribers'} onChange={() => updatePostSettings({ commentPermission: 'subscribers' })} />
               </label>
               <label className={`post-settings-option${commentPermission === 'none' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.5 8.5 0 0 1-3.5-.8L4 20l1.2-3.5A7.1 7.1 0 0 1 4 12c0-4.1 3.6-7.5 8-7.5s8 3.1 8 7z" /><path d="m4 4 17 17" /></svg></span>
                 <span className="post-settings-option-copy"><strong>No one (disable comments)</strong><small>Comments are turned off for this post</small></span>
-                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="No one (disable comments)" checked={commentPermission === 'none'} onChange={() => setCommentPermission('none')} />
+                <input type="radio" className="post-settings-radio" name="post-comment-permission" aria-label="No one (disable comments)" checked={commentPermission === 'none'} onChange={() => updatePostSettings({ commentPermission: 'none' })} />
               </label>
               <div className="post-settings-order">
                 <h4>Order comments by...</h4>
-                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Top comments first" checked={commentOrder === 'top'} onChange={() => setCommentOrder('top')} />Top comments first</label>
-                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Newest comments first" checked={commentOrder === 'newest'} onChange={() => setCommentOrder('newest')} />Newest comments first</label>
-                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Oldest comments first" checked={commentOrder === 'oldest'} onChange={() => setCommentOrder('oldest')} />Oldest comments first</label>
+                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Top comments first" checked={commentOrder === 'top'} onChange={() => updatePostSettings({ commentOrder: 'top' })} />Top comments first</label>
+                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Newest comments first" checked={commentOrder === 'newest'} onChange={() => updatePostSettings({ commentOrder: 'newest' })} />Newest comments first</label>
+                <label className="post-settings-order-option"><input type="radio" className="post-settings-radio small" name="post-comment-order" aria-label="Oldest comments first" checked={commentOrder === 'oldest'} onChange={() => updatePostSettings({ commentOrder: 'oldest' })} />Oldest comments first</label>
               </div>
             </section>
             <section className="post-settings-section">
@@ -1294,27 +1299,27 @@ export function RichEditor({
                 <input aria-label="Secret draft link" readOnly value={draftLink} onFocus={(event) => event.target.select()} />
                 <button type="button" className="post-settings-copy-button" aria-label="Copy draft link" title="Copy draft link" onClick={copyDraftLink}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg></button>
               </div>
-              <p className="post-settings-help">Anyone can view your draft using this link, even if it is not published. <button type="button" className="post-settings-link-button" onClick={() => { setDraftToken(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`); setSettingsNotice('Draft link reset.'); }}>Reset link</button></p>
+              <p className="post-settings-help">Anyone can view your draft using this link, even if it is not published. <button type="button" className="post-settings-link-button" onClick={() => { updatePostSettings({ draftToken: newDraftToken() }); setSettingsNotice('Draft link reset.'); }}>Reset link</button></p>
             </section>
             {settingsNotice && <p className="post-settings-notice" role="status">{settingsNotice}</p>}
             <section className="post-settings-section">
               <h3>Social preview</h3>
               <div className="post-settings-social-card">
                 {socialEditing ? <div className="post-settings-social-edit">
-                  <label>Title<input aria-label="Social preview title" value={socialTitle} onChange={(event) => setSocialTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} placeholder="Enter a title..." /></label>
-                  <label>Description<textarea aria-label="Social preview description" rows={3} value={socialDescription} onChange={(event) => setSocialDescription(event.target.value)} placeholder="Enter a description..." /></label>
-                  <div className="post-settings-social-actions"><button type="button" className="post-settings-save" onClick={() => setSocialEditing(false)}>Save</button><button type="button" className="post-settings-cancel" onClick={() => { setSocialTitle(''); setSocialDescription(''); setSocialEditing(false); }}>Cancel</button></div>
+                  <label>Title<input aria-label="Social preview title" value={socialTitle} onChange={(event) => updatePostSettings({ socialTitle: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} placeholder="Enter a title..." /></label>
+                  <label>Description<textarea aria-label="Social preview description" rows={3} value={socialDescription} onChange={(event) => updatePostSettings({ socialDescription: event.target.value })} placeholder="Enter a description..." /></label>
+                  <div className="post-settings-social-actions"><button type="button" className="post-settings-save" onClick={() => setSocialEditing(false)}>Save</button><button type="button" className="post-settings-cancel" onClick={() => { updatePostSettings({ socialTitle: '', socialDescription: '' }); setSocialEditing(false); }}>Cancel</button></div>
                 </div> : <>
                   <div className="post-settings-social-copy"><strong>{previewTitle}</strong><p>{previewDescription}</p><span>{previewDomain}</span></div>
-                  <button type="button" className="post-settings-edit-button" onClick={() => { setSocialTitle(previewTitle); setSocialDescription(previewDescription); setSocialEditing(true); }}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg> Edit</button>
+                  <button type="button" className="post-settings-edit-button" onClick={() => { updatePostSettings({ socialTitle: previewTitle, socialDescription: previewDescription }); setSocialEditing(true); }}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg> Edit</button>
                 </>}
               </div>
             </section>
             <section className="post-settings-seo">
               <button type="button" className="post-settings-seo-toggle" aria-expanded={seoOpen} onClick={() => setSeoOpen((open) => !open)}>SEO Options<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={seoOpen ? 'm5 15 7-7 7 7' : 'm5 9 7 7 7-7'} /></svg></button>
               {seoOpen && <div className="post-settings-seo-body">
-                <label>SEO title<input aria-label="SEO title" value={seoTitle} onChange={(event) => setSeoTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} placeholder={title || 'Enter an SEO title...'} /></label>
-                <label>SEO description<textarea aria-label="SEO description" rows={3} value={seoDescription} onChange={(event) => setSeoDescription(event.target.value)} placeholder={subtitle || 'Enter an SEO description...'} /></label>
+                <label>SEO title<input aria-label="SEO title" value={seoTitle} onChange={(event) => updatePostSettings({ seoTitle: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} placeholder={title || 'Enter an SEO title...'} /></label>
+                <label>SEO description<textarea aria-label="SEO description" rows={3} value={seoDescription} onChange={(event) => updatePostSettings({ seoDescription: event.target.value })} placeholder={subtitle || 'Enter an SEO description...'} /></label>
               </div>}
             </section>
             {onDelete && <section className="post-settings-danger">

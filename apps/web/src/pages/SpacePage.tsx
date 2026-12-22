@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { apiJson } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
-import { DemoLabel, MarkdownBody, PageIntro, RichEditor, errorText, save, stored, type ApiArticle, type ApiComment } from './PreviewPages';
+import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, save, stored, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
 import '../space.css';
 
-type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; updatedAt: string };
+type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; updatedAt: string };
 type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
 type PostFormat = 'one-liner' | 'two-liner' | 'paragraph' | 'article';
@@ -45,6 +46,15 @@ function toSpaceArticle(article: ApiArticle): SpaceArticle {
     category: article.category,
     body: article.body,
     status: article.status,
+    visibility: article.visibility,
+    commentPermission: article.commentPermission,
+    commentOrder: article.commentOrder,
+    tags: article.tags,
+    draftToken: article.draftToken,
+    socialTitle: article.socialTitle,
+    socialDescription: article.socialDescription,
+    seoTitle: article.seoTitle,
+    seoDescription: article.seoDescription,
     author: article.author.name,
     authorId: article.author.id,
     authorFollowing: Boolean(article.author.following),
@@ -54,6 +64,20 @@ function toSpaceArticle(article: ApiArticle): SpaceArticle {
     mine: article.mine,
     createdAt: article.createdAt,
     updatedAt: article.updatedAt,
+  };
+}
+
+function settingsFromArticle(article: SpaceArticle): PostSettings {
+  return {
+    visibility: article.visibility === 'subscribers' || article.visibility === 'paid' ? article.visibility : 'everyone',
+    commentPermission: article.commentPermission === 'subscribers' || article.commentPermission === 'none' ? article.commentPermission : 'everyone',
+    commentOrder: article.commentOrder === 'top' || article.commentOrder === 'oldest' ? article.commentOrder : 'newest',
+    tags: article.tags ?? [],
+    draftToken: article.draftToken || newDraftToken(),
+    socialTitle: article.socialTitle ?? '',
+    socialDescription: article.socialDescription ?? '',
+    seoTitle: article.seoTitle ?? '',
+    seoDescription: article.seoDescription ?? '',
   };
 }
 
@@ -113,6 +137,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
   const [authors, setAuthors] = useState<string[]>([]);
+  const [postSettings, setPostSettings] = useState<PostSettings>(() => defaultPostSettings());
   const [playing, setPlaying] = useState<string | null>(null);
   const [selectedArticle, setSelectedArticle] = useState<SpaceArticle | null>(null);
   const [message, setMessage] = useState('');
@@ -166,8 +191,10 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   }, []);
 
   const persistArticleDraft = async () => {
-    if (!title.trim() && !subtitle.trim() && !body.trim()) return;
-    const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'DRAFT' as const };
+    const hasText = Boolean(title.trim() || subtitle.trim() || body.trim());
+    const settingsChanged = postSettings.visibility !== 'everyone' || postSettings.commentPermission !== 'everyone' || postSettings.commentOrder !== 'newest' || postSettings.tags.length > 0 || Boolean(postSettings.socialTitle.trim() || postSettings.socialDescription.trim() || postSettings.seoTitle.trim() || postSettings.seoDescription.trim());
+    if (!draftIdRef.current && !hasText && !settingsChanged) return;
+    const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'DRAFT' as const, ...postSettings };
     const saved = draftIdRef.current
       ? await apiJson<ApiArticle>(`/space/articles/${encodeURIComponent(draftIdRef.current)}`, { method: 'PATCH', body: JSON.stringify(payload) })
       : await apiJson<ApiArticle>('/space/articles', { method: 'POST', body: JSON.stringify(payload) });
@@ -176,7 +203,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     setArticles((current) => [mapped, ...current.filter((item) => item.id !== mapped.id)]);
     setSpaceError('');
   };
-  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body }), drafting, persistArticleDraft);
+  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body, settings: postSettings }), drafting, persistArticleDraft);
   const articleSaveStatus = autosave.status === 'saving' ? 'Saving…' : autosave.status === 'saved' ? 'Draft saved' : autosave.status === 'error' ? 'Draft not saved' : 'Draft';
 
   const openArticle = (article: SpaceArticle) => {
@@ -224,6 +251,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     setSubtitle(article.subtitle);
     setBody(article.body);
     setAuthors([]);
+    setPostSettings(settingsFromArticle(article));
     setSelectedArticle(null);
     setTab('Read');
     setDrafting(true);
@@ -233,6 +261,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const startNewArticle = () => {
     draftIdRef.current = null;
     setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+    setPostSettings(defaultPostSettings());
     setSelectedArticle(null);
     setTab('Read');
     setDrafting(true);
@@ -251,14 +280,14 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     }
     autosave.cancel();
     try {
-      const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'PUBLISHED' as const };
+      const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'PUBLISHED' as const, ...postSettings };
       const saved = draftIdRef.current
         ? await apiJson<ApiArticle>(`/space/articles/${encodeURIComponent(draftIdRef.current)}`, { method: 'PATCH', body: JSON.stringify(payload) })
         : await apiJson<ApiArticle>('/space/articles', { method: 'POST', body: JSON.stringify(payload) });
       const published = toSpaceArticle(saved);
       setArticles((current) => [published, ...current.filter((item) => item.id !== published.id)]);
       draftIdRef.current = null;
-      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false); setSelectedArticle(null); setFeedFilter('all'); setTab('Read');
+      setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setPostSettings(defaultPostSettings()); setDrafting(false); setSelectedArticle(null); setFeedFilter('all'); setTab('Read');
       setSpaceError('');
       onNotify('Your article was published to Space.');
     } catch (cause) {
@@ -288,14 +317,14 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     }
     autosave.cancel();
     draftIdRef.current = null;
-    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false);
+    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setPostSettings(defaultPostSettings()); setDrafting(false);
   };
 
   const deleteFromEditor = async () => {
     autosave.cancel();
     const id = draftIdRef.current;
     draftIdRef.current = null;
-    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setDrafting(false);
+    setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setPostSettings(defaultPostSettings()); setDrafting(false);
     if (!id) return;
     try {
       await apiJson(`/space/articles/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -518,7 +547,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read', 'Listen', 'Chat', 'My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setSelectedArticle(null); }}>{item}{item === 'Chat' && <span className="tab-demo">DEMO</span>}</button>)}</div>
 
     {tab === 'Read' && (drafting
-      ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={articleSaveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftNow(); }} onCancel={() => { void closeArticleEditor(); }} onDelete={() => { void deleteFromEditor(); }} onContinue={(event) => { void publishArticle(event); }} continueLabel="Publish to Space" />
+      ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={articleSaveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftNow(); }} onCancel={() => { void closeArticleEditor(); }} onDelete={() => { void deleteFromEditor(); }} settings={postSettings} onSettingsChange={(patch) => setPostSettings((current) => ({ ...current, ...patch }))} onContinue={(event) => { void publishArticle(event); }} continueLabel="Publish to Space" />
       : selectedArticle
         ? <article className="article-reading-view space-reading-view">
           <button type="button" className="article-back-button" onClick={() => setSelectedArticle(null)}>← Back to Space</button>
@@ -665,5 +694,33 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
         <button type="button" className="button button-dark" onClick={startNewArticle}>Start writing <span>↗</span></button>
       </div>}
     </div>}
+  </div>;
+}
+
+type PublicDraft = { title: string; subtitle: string; body: string; status: 'DRAFT' | 'PUBLISHED'; updatedAt: string; author: { name: string } };
+
+export function PublicDraftPage() {
+  const { token = '' } = useParams();
+  const [draft, setDraft] = useState<PublicDraft | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    apiJson<PublicDraft>(`/space/drafts/${encodeURIComponent(token)}`)
+      .then((result) => { if (active) { setDraft(result); setError(''); } })
+      .catch((cause: unknown) => { if (active) { setDraft(null); setError(errorText(cause, 'This draft link is not valid.')); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [token]);
+  return <div className="listing-page feature-page space-page">
+    <PageIntro label={draft?.status === 'PUBLISHED' ? 'SPACE POST' : 'SECRET DRAFT LINK'} title={draft ? (draft.title.trim() || 'Untitled draft') : loading ? 'Loading draft…' : 'Draft not found'} description={draft?.status === 'PUBLISHED' ? 'This post is published on Space.' : 'This is an unpublished draft. Anyone with this link can read it.'} />
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {loading && <p>Loading draft…</p>}
+    {draft && <article className="article-reading-view space-reading-view">
+      <span className="eyebrow space-reading-eyebrow">{draft.status === 'PUBLISHED' ? 'PUBLISHED' : 'UNPUBLISHED DRAFT'} · {draft.author.name.toUpperCase()}</span>
+      {draft.subtitle && <p className="article-reading-subtitle">{draft.subtitle}</p>}
+      <div className="article-reading-body"><MarkdownBody body={draft.body || 'This draft has no text yet.'} /></div>
+    </article>}
   </div>;
 }

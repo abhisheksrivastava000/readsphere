@@ -338,8 +338,17 @@ model Article {
   title     String
   subtitle  String            @default("")
   category  String            @default("Your writing")
-  body      String
-  status    ArticleStatus     @default(PUBLISHED)
+  body              String
+  status            ArticleStatus     @default(PUBLISHED)
+  visibility        String            @default("everyone")
+  commentPermission String            @default("everyone")
+  commentOrder      String            @default("newest")
+  tags              String[]          @default([])
+  draftToken        String            @unique @default(uuid())
+  socialTitle       String            @default("")
+  socialDescription String            @default("")
+  seoTitle          String            @default("")
+  seoDescription    String            @default("")
   createdAt DateTime          @default(now())
   updatedAt DateTime          @updatedAt
   author    User              @relation(fields: [authorId], references: [id], onDelete: Cascade)

@@ -1,4 +1,4 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateArticleDto {
   @IsOptional()
@@ -24,33 +24,53 @@ export class CreateArticleDto {
   @IsOptional()
   @IsIn(['DRAFT', 'PUBLISHED'])
   status?: 'DRAFT' | 'PUBLISHED';
-}
-
-export class UpdateArticleDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(300)
-  title?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  subtitle?: string;
+  @IsIn(['everyone', 'subscribers', 'paid'])
+  visibility?: string;
+
+  @IsOptional()
+  @IsIn(['everyone', 'subscribers', 'none'])
+  commentPermission?: string;
+
+  @IsOptional()
+  @IsIn(['top', 'newest', 'oldest'])
+  commentOrder?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(50, { each: true })
+  tags?: string[];
 
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  category?: string;
+  draftToken?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(200000)
-  body?: string;
+  @MaxLength(300)
+  socialTitle?: string;
 
   @IsOptional()
-  @IsIn(['DRAFT', 'PUBLISHED'])
-  status?: 'DRAFT' | 'PUBLISHED';
+  @IsString()
+  @MaxLength(1000)
+  socialDescription?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  seoTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  seoDescription?: string;
 }
+
+export class UpdateArticleDto extends CreateArticleDto {}
 
 export class CreateArticleCommentDto {
   @IsString()
