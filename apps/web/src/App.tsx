@@ -115,6 +115,22 @@ const coverStyles = [
   ['cover-pink', 'heart'],
 ];
 
+const MOODS: { id: string; label: string; hint: string; keywords: string[] }[] = [
+  { id: 'cosy', label: 'Cosy & comforting', hint: 'Warm, gentle reads', keywords: ['warm', 'comfort', 'gentle', 'home', 'kitchen', 'garden', 'friend', 'everyday', 'slow', 'ritual', 'recipe', 'joy', 'tender'] },
+  { id: 'thrilling', label: 'Thrilling & tense', hint: 'Secrets and suspense', keywords: ['mystery', 'secret', 'impossible', 'danger', 'suspense', 'crime', 'murder', 'thriller', 'detective', 'distopian', 'dystopian'] },
+  { id: 'mind-expanding', label: 'Mind-expanding', hint: 'Big ideas and other worlds', keywords: ['science', 'space', 'universe', 'future', 'artificial', 'philosophy', 'idea', 'technology', 'engineer', 'planet', 'ship', 'orbit'] },
+  { id: 'reflective', label: 'Reflective & quiet', hint: 'Slow, thoughtful reads', keywords: ['memory', 'quiet', 'belonging', 'essay', 'thoughtful', 'reflect', 'grief', 'family', 'observant', 'intentional', 'mind', 'attention'] },
+  { id: 'adventurous', label: 'Adventurous', hint: 'Journeys and discoveries', keywords: ['adventure', 'journey', 'quest', 'map', 'discover', 'city', 'island', 'explore', 'voyage', 'magic', 'seed', 'find'] },
+  { id: 'hopeful', label: 'Hopeful', hint: 'Stories that lift you', keywords: ['hope', 'bright', 'begin', 'courage', 'grow', 'light', 'kind', 'care', 'start', 'bloom', 'possibility', 'progress'] },
+];
+
+function matchesMood(book: Book, moodId: string) {
+  const mood = MOODS.find((item) => item.id === moodId);
+  if (!mood) return false;
+  const text = `${book.title} ${book.genre} ${book.tagline} ${book.description}`.toLowerCase();
+  return mood.keywords.some((keyword) => text.includes(keyword));
+}
+
 function toCatalogBook(book: CatalogBook, index: number): Book {
   const [cover, accent] = coverStyles[index % coverStyles.length];
   const formats = book.files.map((file) => file.format);
@@ -555,6 +571,9 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
   const recommendations = recentBook
     ? catalog.filter((book) => book.id !== recentBook.id && (book.genre === recentBook.genre || book.author === recentBook.author)).slice(0, 4)
     : catalog.filter((book) => book.rating >= 4.8).slice(0, 4);
+  const moodTiles = MOODS
+    .map((mood) => ({ ...mood, count: uploadedBooks.filter((book) => matchesMood(book, mood.id)).length }))
+    .filter((mood) => mood.count > 0);
   if (!featured) return (
     <div className="store-page">
       {catalogError && <div className="catalog-status" role="status">{catalogError}</div>}
@@ -596,16 +615,16 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
       <BookRow eyebrow="PICKED FOR YOU" title="A good place to begin" items={catalog.slice(0, 4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} action={<Link className="text-link" to="/search">See all books <span>↗</span></Link>} />
       <BookRow eyebrow={recentBook ? `BECAUSE YOU READ ${recentBook.title.toUpperCase()}` : 'READER FAVORITES'} title={recentBook ? 'A few more in that spirit' : 'Readers are loving these'} items={recommendations.length ? recommendations : catalog.filter((book) => book.id !== recentBook?.id).slice(0, 4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />
 
-      <section className="genre-section">
+      {moodTiles.length > 0 && <section className="genre-section">
         <SectionHeading eyebrow="FOLLOW YOUR CURIOSITY" title="Browse by mood" />
         <div className="genre-grid">
-          {[...new Set(uploadedBooks.map((book) => book.genre).filter(Boolean))].slice(0, 6).map((genre, index) => (
-            <Link key={genre} to={`/search?genre=${encodeURIComponent(genre)}`} className={`genre-tile genre-${index + 1}`}>
-              <span className="genre-number">0{index + 1}</span><span>{genre}</span><span className="genre-arrow">↗</span>
+          {moodTiles.slice(0, 6).map((mood, index) => (
+            <Link key={mood.id} to={`/search?mood=${encodeURIComponent(mood.id)}`} className={`genre-tile genre-${index + 1}`}>
+              <span className="genre-number">0{index + 1}</span><span>{mood.label}<small className="genre-count">{mood.count} {mood.count === 1 ? 'book' : 'books'}</small></span><span className="genre-arrow">↗</span>
             </Link>
           ))}
         </div>
-      </section>
+      </section>}
 
       <BookRow eyebrow="A LITTLE SOMETHING DIFFERENT" title="Stories for the in-between" items={catalog.filter((book) => !book.featured).slice(4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />
       <footer className="page-footer"><span>readsphere<span className="brand-period">.</span></span><span>Read something that matters to you.</span><span>Preview edition · 2026</span></footer>
@@ -617,6 +636,7 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
   const genre = params.get('genre') ?? '';
+  const mood = MOODS.find((item) => item.id === params.get('mood')) ?? null;
   const [mode, setMode] = useState<'title' | 'author' | 'genre' | 'story'>('title');
   const [sort, setSort] = useState('recommended');
   const genreOptions = useMemo(() => [...new Set(catalog.map((book) => book.genre).filter(Boolean))], [catalog]);
@@ -625,20 +645,22 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
       const haystack = mode === 'author' ? book.author : mode === 'genre' ? book.genre : mode === 'story' ? `${book.description} ${book.tagline} ${book.genre}` : book.title;
       const matchesQuery = !query || haystack.toLowerCase().includes(query.toLowerCase());
       const matchesGenre = !genre || book.genre === genre;
-      return matchesQuery && matchesGenre;
+      const matchesMoodFilter = !mood || matchesMood(book, mood.id);
+      return matchesQuery && matchesGenre && matchesMoodFilter;
     });
     if (sort === 'rating') return filtered.sort((a, b) => b.rating - a.rating);
     if (sort === 'title') return filtered.sort((a, b) => a.title.localeCompare(b.title));
     return filtered;
-  }, [catalog, query, genre, sort, mode]);
+  }, [catalog, query, genre, mood, sort, mode]);
   return (
     <div className="listing-page">
-      <div className="page-intro"><span className="eyebrow">THE BOOKSHELF</span><h1>{genre || (query ? 'Search results' : 'Explore the collection')}</h1><p>Good books for wherever your mind wants to wander.</p></div>
+      <div className="page-intro"><span className="eyebrow">THE BOOKSHELF</span><h1>{mood ? mood.label : genre || (query ? 'Search results' : 'Explore the collection')}</h1><p>{mood ? `${mood.hint}. Books that fit this mood.` : 'Good books for wherever your mind wants to wander.'}</p></div>
       <div className="search-modes" role="tablist" aria-label="Search type">{([{ id: 'title', label: 'Title' }, { id: 'author', label: 'Author' }, { id: 'genre', label: 'Genre' }, { id: 'story', label: 'AI story search' }] as const).map((item) => <button key={item.id} role="tab" aria-selected={mode === item.id} className={mode === item.id ? 'active' : ''} onClick={() => setMode(item.id)}>{item.label}</button>)}</div>
       {mode === 'story' && <div className="ai-preview-note"><Icon name="sparkle" size={16} /> Story matching is a local catalogue preview. AI search will be connected to the book catalogue later.</div>}
       <div className="filter-bar">
         <div className="filter-chips">
-          <button className={`filter-chip ${!genre ? 'selected' : ''}`} onClick={() => setParams(query ? { q: query } : {})}>All books</button>
+          <button className={`filter-chip ${!genre && !mood ? 'selected' : ''}`} onClick={() => setParams(query ? { q: query } : {})}>All books</button>
+          {mood && <button className="filter-chip selected" onClick={() => setParams(query ? { q: query } : {})}>{mood.label} ✕</button>}
           {genreOptions.map((item) => <button key={item} className={`filter-chip ${genre === item ? 'selected' : ''}`} onClick={() => setParams({ ...(query ? { q: query } : {}), genre: item })}>{item}</button>)}
         </div>
         <label className="sort-control">Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}><option value="recommended">Recommended</option><option value="rating">Top rated</option><option value="title">Title A–Z</option></select></label>

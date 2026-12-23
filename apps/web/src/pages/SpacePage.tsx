@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
-import { apiJson } from '../utils/apiClient';
+import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
 import '../space.css';
@@ -11,6 +11,16 @@ type SpaceComment = { id: string; body: string; createdAt: string; author: strin
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
 type ChatConversation = { id: string; name: string; following: boolean; unreadCount: number; lastMessage: { body: string; createdAt: string; mine: boolean } | null };
 type ChatMessage = { id: string; body: string; createdAt: string; mine: boolean };
+type NarrationStatus = { status: 'NONE' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED'; ready: boolean; configured: boolean; audioUrl: string | null; error: string | null; jobId: string | null };
+type AudioPlayerState = { articleId: string; title: string; duration: number; currentTime: number; rate: number; paused: boolean };
+const AUDIO_RATES = [0.75, 1, 1.25, 1.5, 2];
+
+function formatAudioTime(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.floor(seconds % 60);
+  return `${minutes}:${String(rest).padStart(2, '0')}`;
+}
 type PostFormat = 'one-liner' | 'two-liner' | 'paragraph' | 'article';
 type QuickFormat = Exclude<PostFormat, 'article'>;
 type FeedFilter = 'all' | 'following' | PostFormat;
@@ -157,6 +167,11 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const [writers, setWriters] = useState<SpaceAuthor[]>([]);
   const [writersError, setWritersError] = useState('');
   const narrationRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const narrationRequestRef = useRef(0);
+  const [audioPlayer, setAudioPlayer] = useState<AudioPlayerState | null>(null);
+  const [narrationLoadingFor, setNarrationLoadingFor] = useState<string | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const quickImageInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -202,6 +217,10 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   useEffect(() => () => {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     narrationRef.current = null;
+    audioRef.current?.pause();
+    audioRef.current = null;
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
   }, []);
 
   const loadConversations = async () => {
@@ -235,15 +254,29 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const toggleNarration = (article: SpaceArticle) => {
+  const stopNarration = () => {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    narrationRef.current = null;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.onended = null;
+      audio.ontimeupdate = null;
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+      audio.onplay = null;
+      audio.onpause = null;
+    }
+    audioRef.current = null;
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
+    setAudioPlayer(null);
+    setPlaying(null);
+  };
+
+  const speakWithBrowser = (article: SpaceArticle) => {
     if (!('speechSynthesis' in window)) {
       onNotify('Your browser does not support audio narration.');
-      return;
-    }
-    if (playing === article.id) {
-      window.speechSynthesis.cancel();
-      narrationRef.current = null;
-      setPlaying(null);
       return;
     }
     window.speechSynthesis.cancel();
@@ -265,7 +298,115 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     };
     window.speechSynthesis.speak(narration);
     setPlaying(article.id);
-    onNotify('Playing browser narration. Generated audiobook files are not available in this preview.');
+    onNotify('Playing browser narration. Stored audio is created when narration generation is configured.');
+  };
+
+  const playStoredAudio = async (article: SpaceArticle, requestId: number) => {
+    const response = await authenticatedFetch(`/narration/articles/${encodeURIComponent(article.id)}/audio`);
+    if (!response.ok) throw new Error(await responseError(response));
+    const blob = await response.blob();
+    if (narrationRequestRef.current !== requestId) return;
+    stopNarration();
+    const url = URL.createObjectURL(blob);
+    audioUrlRef.current = url;
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    const savedRate = Number(window.localStorage.getItem('readsphere-narration-rate')) || 1;
+    const rate = AUDIO_RATES.includes(savedRate) ? savedRate : 1;
+    audio.playbackRate = rate;
+    const positionKey = `readsphere-narration-pos-${article.id}`;
+    setAudioPlayer({ articleId: article.id, title: article.title.trim() || plainText(article.body).slice(0, 60) || 'Post narration', duration: 0, currentTime: 0, rate, paused: false });
+    setPlaying(article.id);
+    audio.onloadedmetadata = () => {
+      const savedPosition = Number(window.localStorage.getItem(positionKey)) || 0;
+      if (savedPosition > 0 && savedPosition < audio.duration - 2) audio.currentTime = savedPosition;
+      setAudioPlayer((current) => current && current.articleId === article.id ? { ...current, duration: audio.duration || 0 } : current);
+    };
+    audio.ontimeupdate = () => {
+      window.localStorage.setItem(positionKey, String(audio.currentTime));
+      setAudioPlayer((current) => current && current.articleId === article.id ? { ...current, currentTime: audio.currentTime, duration: audio.duration || current.duration } : current);
+    };
+    audio.onplay = () => setAudioPlayer((current) => current && current.articleId === article.id ? { ...current, paused: false } : current);
+    audio.onpause = () => setAudioPlayer((current) => current && current.articleId === article.id ? { ...current, paused: true } : current);
+    audio.onended = () => {
+      window.localStorage.removeItem(positionKey);
+      if (audioRef.current === audio) stopNarration();
+    };
+    audio.onerror = () => {
+      if (audioRef.current === audio) stopNarration();
+      onNotify('Stored narration could not be played.');
+    };
+    try {
+      await audio.play();
+      onNotify('Playing stored narration.');
+    } catch {
+      if (audioRef.current === audio) stopNarration();
+      onNotify('The browser blocked playback. Press Listen again to start.');
+    }
+  };
+
+  const toggleNarration = async (article: SpaceArticle) => {
+    if (playing === article.id) {
+      stopNarration();
+      return;
+    }
+    stopNarration();
+    const requestId = ++narrationRequestRef.current;
+    setNarrationLoadingFor(article.id);
+    try {
+      let status = await apiJson<NarrationStatus>(`/narration/articles/${encodeURIComponent(article.id)}`);
+      if (!status.ready && status.configured) {
+        status = await apiJson<NarrationStatus>(`/narration/articles/${encodeURIComponent(article.id)}`, { method: 'POST' });
+        for (let attempt = 0; attempt < 20 && (status.status === 'QUEUED' || status.status === 'PROCESSING'); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          if (narrationRequestRef.current !== requestId) return;
+          status = await apiJson<NarrationStatus>(`/narration/articles/${encodeURIComponent(article.id)}`);
+        }
+      }
+      if (narrationRequestRef.current !== requestId) return;
+      if (status.ready) {
+        await playStoredAudio(article, requestId);
+        return;
+      }
+      if (status.status === 'FAILED' && status.error) onNotify(`Stored narration failed: ${status.error}`);
+      speakWithBrowser(article);
+    } catch {
+      if (narrationRequestRef.current !== requestId) return;
+      speakWithBrowser(article);
+    } finally {
+      if (narrationRequestRef.current === requestId) setNarrationLoadingFor(null);
+    }
+  };
+
+  const toggleAudioPlay = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().catch(() => onNotify('The browser blocked playback. Press play again.'));
+    else audio.pause();
+  };
+
+  const seekAudio = (seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const next = Math.min(Math.max(0, audio.currentTime + seconds), audio.duration || Number.MAX_VALUE);
+    audio.currentTime = next;
+    setAudioPlayer((current) => current ? { ...current, currentTime: next } : current);
+  };
+
+  const setAudioPosition = (seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = seconds;
+    setAudioPlayer((current) => current ? { ...current, currentTime: seconds } : current);
+  };
+
+  const cycleAudioRate = () => {
+    const audio = audioRef.current;
+    const currentRate = audioPlayer?.rate ?? 1;
+    const nextRate = AUDIO_RATES[(AUDIO_RATES.indexOf(currentRate) + 1) % AUDIO_RATES.length];
+    if (audio) audio.playbackRate = nextRate;
+    window.localStorage.setItem('readsphere-narration-rate', String(nextRate));
+    setAudioPlayer((current) => current ? { ...current, rate: nextRate } : current);
   };
 
   const openDraft = (article: SpaceArticle) => {
@@ -555,7 +696,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const renderActions = (article: SpaceArticle) => <div className="space-post-actions">
     <button type="button" className={article.liked ? 'article-liked' : ''} aria-pressed={article.liked} onClick={() => void toggleArticleLike(article)}>{article.liked ? '♥' : '♡'} {article.likeCount}</button>
     <button type="button" onClick={() => openArticle(article)}><Icon name="message" size={14} /> {article.commentCount}</button>
-    <button type="button" onClick={() => toggleNarration(article)}>{playing === article.id ? '■ Stop' : '▶ Listen'}</button>
+    <button type="button" onClick={() => void toggleNarration(article)}>{narrationLoadingFor === article.id ? 'Preparing…' : playing === article.id ? '■ Stop' : '▶ Listen'}</button>
     {article.mine && <button type="button" className="space-post-delete" onClick={() => void deleteArticle(article)}>Delete</button>}
   </div>;
 
@@ -613,7 +754,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
           <div className={`article-reading-body ${postFormat(selectedArticle.category) !== 'article' ? `space-reading-${postFormat(selectedArticle.category)}` : ''}`}><MarkdownBody body={selectedArticle.body} /></div>
           <div className="article-reading-actions">
             <button type="button" className={`button button-outline ${selectedArticle.liked ? 'article-liked' : ''}`} aria-pressed={selectedArticle.liked} onClick={() => void toggleArticleLike(selectedArticle)}>{selectedArticle.liked ? '♥ Liked' : '♡ Like'} · {selectedArticle.likeCount}</button>
-            <button type="button" className="button button-outline" onClick={() => toggleNarration(selectedArticle)}>{playing === selectedArticle.id ? 'Stop narration' : 'Listen'}</button>
+            <button type="button" className="button button-outline" onClick={() => void toggleNarration(selectedArticle)}>{narrationLoadingFor === selectedArticle.id ? 'Preparing audio…' : playing === selectedArticle.id ? 'Stop narration' : 'Listen'}</button>
             {selectedArticle.mine && <button type="button" className="button button-outline" onClick={() => void deleteArticle(selectedArticle)}>Delete post</button>}
           </div>
           <section className="article-comments">
@@ -621,7 +762,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
             {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
             <form className="article-comment-form" onSubmit={(event) => void submitArticleComment(event)}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
           </section>
-          <p className="article-narration-note">Listen uses your browser’s voice. Generated audio editions are not connected in this preview.</p>
+          <p className="article-narration-note">Listen plays stored audio when it is ready. Otherwise it uses your browser’s voice.</p>
         </article>
         : <div className="space-layout">
           <div className="space-main">
@@ -708,7 +849,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
           </aside>
         </div>)}
 
-    {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen with your browser’s voice or open any post in Read.</p></div></div><div className="listen-list">{publishedArticles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => toggleNarration(article)}>{playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Browser narration · No audio file generated</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
+    {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen to stored narration, or use your browser’s voice. Open any post in Read.</p></div></div><div className="listen-list">{publishedArticles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => void toggleNarration(article)}>{narrationLoadingFor === article.id ? '…' : playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Stored narration when ready · browser voice otherwise</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
 
     {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat</strong><small>Send private messages to other ReadSphere users. Follow a writer to see their new posts and articles in the Following feed.</small></span></div><div className="chat-layout"><div className="conversation-list"><span className="eyebrow">CONVERSATIONS</span>{conversations.length ? conversations.map((conversation) => <button type="button" className={`conversation-row ${chatUser?.id === conversation.id ? 'active' : ''}`} key={conversation.id} onClick={() => void openChat({ id: conversation.id, name: conversation.name })}><span className="avatar chat-avatar">{conversation.name.charAt(0).toUpperCase()}</span><span><strong>{conversation.name}</strong><small>{conversation.lastMessage ? `${conversation.lastMessage.mine ? 'You: ' : ''}${conversation.lastMessage.body}` : 'No messages yet'}</small></span>{conversation.unreadCount > 0 && <span className="chat-unread">{conversation.unreadCount}</span>}</button>) : <p className="space-rail-empty">No messages yet. Choose a person below to say hello.</p>}<span className="eyebrow chat-people-label">PEOPLE</span>{writers.map((writer) => <button type="button" className={`conversation-row ${chatUser?.id === writer.id ? 'active' : ''}`} key={writer.id} onClick={() => void openChat({ id: writer.id, name: writer.name })}><span className="avatar chat-avatar">{writer.name.charAt(0).toUpperCase()}</span><span><strong>{writer.name}</strong><small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small></span></button>)}</div><div className="chat-thread">{chatUser ? <><div className="chat-thread-head"><strong>{chatUser.name}</strong><button type="button" className={`space-follow-mini ${(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'following' : ''}`} onClick={() => void toggleFollow(chatUser.id, chatUser.name)}>{(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'Following' : 'Follow'}</button></div>{chatError && <p className="login-error" role="alert">{chatError}</p>}{chatLoading ? <p>Loading messages…</p> : <div className="chat-messages">{chatMessages.length ? chatMessages.map((item) => <p className={`chat-message ${item.mine ? 'mine' : 'theirs'}`} key={item.id}>{item.body}</p>) : <p className="chat-empty">Say hello to {chatUser.name}.</p>}</div>}<div ref={chatEndRef} /><form className="chat-composer" onSubmit={(event) => void sendMessage(event)}><input aria-label="Message" value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} placeholder={`Message ${chatUser.name}...`} /><button className="button button-dark" type="submit" disabled={!chatDraft.trim()}>Send</button></form></> : <p className="chat-empty">Choose a person to start a conversation.</p>}</div></div></div>}
 
@@ -748,6 +889,18 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
         <p>Start a full article. It saves as a draft while you write, then you can publish it to Space.</p>
         <button type="button" className="button button-dark" onClick={startNewArticle}>Start writing <span>↗</span></button>
       </div>}
+    </div>}
+    {audioPlayer && <div className="narration-player" role="region" aria-label="Narration player">
+      <button type="button" className="narration-play" aria-label={audioPlayer.paused ? 'Play' : 'Pause'} onClick={toggleAudioPlay}>{audioPlayer.paused ? '▶' : '❚❚'}</button>
+      <span className="narration-title">{audioPlayer.title}</span>
+      <div className="narration-controls">
+        <button type="button" className="narration-skip" onClick={() => seekAudio(-15)} aria-label="Back 15 seconds">−15s</button>
+        <input className="narration-seek" type="range" min={0} max={audioPlayer.duration || 0} step={0.1} value={Math.min(audioPlayer.currentTime, audioPlayer.duration || 0)} aria-label="Audio position" onChange={(event) => setAudioPosition(Number(event.target.value))} />
+        <span className="narration-time">{formatAudioTime(audioPlayer.currentTime)} / {formatAudioTime(audioPlayer.duration)}</span>
+        <button type="button" className="narration-skip" onClick={() => seekAudio(15)} aria-label="Forward 15 seconds">+15s</button>
+        <button type="button" className="narration-rate" onClick={cycleAudioRate} aria-label="Playback speed">{audioPlayer.rate}×</button>
+        <button type="button" className="narration-close" onClick={stopNarration} aria-label="Close player">✕</button>
+      </div>
     </div>}
   </div>;
 }

@@ -1196,8 +1196,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .app-frame.theme-dark .page-content > :not(.reader-page) :is(input, textarea, select)::placeholder { color: #929d90; }
 .app-frame.theme-dark .page-content > :not(.reader-page) :is(.button-outline, .filter-chip, .dictionary-hint-card button) { color: #c8d4c2; }
 .app-frame.theme-dark .page-content > :not(.reader-page) .filter-chip { border-color: #414a42; color: #b4bdb1; }
-.app-frame.theme-dark .page-content > :not(.reader-page) .genre-tile { color: #e1e6dc; }
-.app-frame.theme-dark .page-content > :not(.reader-page) .genre-number { color: #b0b9ab; }
+.app-frame.theme-dark .page-content > :not(.reader-page) .genre-tile { color: #34392f; }
+.app-frame.theme-dark .page-content > :not(.reader-page) .genre-number { color: rgba(62, 70, 56, .55); }
+.app-frame.theme-dark .page-content > :not(.reader-page) .genre-tile .genre-arrow { color: #6b7263; }
+.app-frame.theme-dark .page-content > :not(.reader-page) .genre-tile .genre-count { color: rgba(62, 70, 56, .68); }
 .app-frame.theme-dark .page-content > :not(.reader-page) .button-dark { background: #60755f; color: #fff; }
 .app-frame.theme-dark .page-content > :not(.reader-page) .button-dark:hover { background: #6e846c; }
 .app-frame.theme-dark .page-content > :not(.reader-page) .rich-editor-shell { background: #202521; color: #e5e9e1; }
@@ -1332,3 +1334,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .catalog-status, .catalog-preview-note { padding: 10px 12px; border: 1px solid #e7e9df; border-radius: 6px; background: #f2f4ed; color: #717968; font-size: 10px; line-height: 1.5; }
 .catalog-status { margin: 0 0 16px; }
 .catalog-preview-note { margin: 11px 0 0; }
+
+/* Mood tiles */
+.genre-tile .genre-count { display: block; margin-top: 2px; color: rgba(62, 70, 56, .6); font-family: var(--sans, sans-serif); font-size: 9px; letter-spacing: .2px; }
+.genre-tile > span:not(.genre-number):not(.genre-arrow) { padding-right: 18px; }
+html[data-theme='dark'] .genre-tile .genre-count { color: rgba(62, 70, 56, .68); }

@@ -113,6 +113,7 @@ model Book {
   libraryItems          LibraryItem[]
   paymentOrders         PaymentOrder[]
   rentals               Rental[]
+  audioJobs             AudioJob[]
 }
 
 model BookFile {
@@ -356,6 +357,7 @@ model Article {
   author    User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
   likes     ArticleLike[]
   comments  ArticleComment[]
+  audioJobs AudioJob[]
 
   @@index([status, createdAt])
   @@index([authorId, createdAt])
@@ -417,6 +419,31 @@ model AuthorFollow {
   author     User     @relation("Followers", fields: [authorId], references: [id], onDelete: Cascade)
 
   @@unique([followerId, authorId])
+}
+
+enum AudioJobStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+model AudioJob {
+  id         String         @id @default(uuid())
+  articleId  String?
+  bookId     String?
+  voice      String         @default("default")
+  status     AudioJobStatus @default(QUEUED)
+  storageKey String?
+  error      String?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  article    Article?       @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  book       Book?          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@index([articleId, status])
+  @@index([bookId, status])
+  @@index([status, createdAt])
 }
 
 model DirectMessage {

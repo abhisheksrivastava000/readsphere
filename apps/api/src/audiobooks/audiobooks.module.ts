@@ -7,5 +7,6 @@ import { AudiobooksService } from './audiobooks.service';
   imports: [AuthModule],
   controllers: [AudiobooksController],
   providers: [AudiobooksService],
+  exports: [AudiobooksService],
 })
 export class AudiobooksModule {}

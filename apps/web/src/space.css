@@ -218,3 +218,128 @@
 .app-frame.theme-dark .space-page .chat-thread-head strong { color: #e0e5dc; }
 .app-frame.theme-dark .space-page :is(.chat-layout .conversation-row.active, .chat-thread .chat-message.theirs) { background: #333c34; }
 .app-frame.theme-dark .space-page .chat-message.mine { background: #3d4a3f; color: #dbe3d6; }
+
+/* Stored narration player */
+.narration-player {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 32px));
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #e2ddd2);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(20, 20, 20, 0.14);
+  flex-wrap: wrap;
+}
+
+.narration-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .narration-player {
+    bottom: 76px;
+    width: calc(100vw - 20px);
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .narration-title {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .narration-controls {
+    flex: 1 1 100%;
+    gap: 6px;
+  }
+
+  .narration-controls .narration-seek {
+    flex: 1 1 40px;
+    min-width: 40px;
+  }
+
+  .narration-controls .narration-skip,
+  .narration-controls .narration-rate,
+  .narration-controls .narration-close {
+    padding: 7px 8px;
+    font-size: 11px;
+  }
+
+  .narration-controls .narration-time {
+    font-size: 11px;
+  }
+}
+
+.narration-play,
+.narration-skip,
+.narration-rate,
+.narration-close {
+  border: 1px solid var(--line, #e2ddd2);
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+}
+
+.narration-play {
+  width: 36px;
+  height: 36px;
+  font-size: 14px;
+}
+
+.narration-skip,
+.narration-rate,
+.narration-close {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.narration-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.narration-seek {
+  flex: 1 1 auto;
+  min-width: 100px;
+  accent-color: #2f5d50;
+}
+
+.narration-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app-frame.theme-dark .narration-player {
+  background: #292f2a;
+  border-color: #414a42;
+  color: #e0e5dc;
+}
+
+.app-frame.theme-dark .narration-play,
+.app-frame.theme-dark .narration-skip,
+.app-frame.theme-dark .narration-rate,
+.app-frame.theme-dark .narration-close {
+  border-color: #465047;
+  color: #d6ddd2;
+}

@@ -63,20 +63,51 @@ export class BookStorageService {
   }
 
   async read(storageKey: string): Promise<Buffer> {
+    return this.readObject(storageKey, 'The purchased book file is temporarily unavailable.');
+  }
+
+  async readAudio(storageKey: string): Promise<Buffer> {
+    return this.readObject(storageKey, 'The narration audio is temporarily unavailable.');
+  }
+
+  async putAudio(storageKey: string, buffer: Buffer): Promise<void> {
+    const client = this.getClient();
+    const bucket = this.getBucket();
+    try {
+      await this.ensureBucket(client, bucket);
+      await client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: storageKey,
+          Body: buffer,
+          ContentLength: buffer.length,
+          ContentType: 'audio/mpeg',
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        'Could not store narration audio in S3-compatible storage',
+        error instanceof Error ? error.stack : undefined,
+      );
+      throw new ServiceUnavailableException('Audio storage is unavailable or rejected the upload.');
+    }
+  }
+
+  private async readObject(storageKey: string, message: string): Promise<Buffer> {
     try {
       const object = await this.getClient().send(
         new GetObjectCommand({ Bucket: this.getBucket(), Key: storageKey }),
       );
       if (!object.Body) {
-        throw new Error('Stored book file has no content.');
+        throw new Error('Stored file has no content.');
       }
       return Buffer.from(await object.Body.transformToByteArray());
     } catch (error) {
       this.logger.error(
-        'Could not retrieve book file from S3-compatible storage',
+        'Could not retrieve file from S3-compatible storage',
         error instanceof Error ? error.stack : undefined,
       );
-      throw new ServiceUnavailableException('The purchased book file is temporarily unavailable.');
+      throw new ServiceUnavailableException(message);
     }
   }
 

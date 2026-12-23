@@ -9,6 +9,7 @@ import { SpaceModule } from './space/space.module';
 import { ChatModule } from './chat/chat.module';
 import { StudioModule } from './studio/studio.module';
 import { AudiobooksModule } from './audiobooks/audiobooks.module';
+import { NarrationModule } from './narration/narration.module';
 import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
 import { AiModule } from './ai/ai.module';
@@ -25,6 +26,7 @@ import { AiModule } from './ai/ai.module';
     StudioModule,
     BooksModule,
     AudiobooksModule,
+    NarrationModule,
     AdminModule,
     PaymentsModule,
     AiModule,

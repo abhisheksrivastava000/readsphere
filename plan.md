@@ -121,8 +121,8 @@ Notes:
 - [ ] Read tab: articles from the API with real media stored in S3/MinIO. (Text posts and small inline images now use the API; larger media uploads are still temporary.)
 - [ ] Home feed tab: latest published articles from followed authors and all readers.
 - [x] Profile tabs: Posts, Likes, Comments come from articles, likes, article comments and book comments.
-- [ ] Direct messages: `Conversation` + `Message` models, list conversations, send message, block/report a user, unread count.
-- [ ] Chat tab uses the API. Add a "new message" flow from an author profile.
+- [x] Direct messages: `DirectMessage` model, list conversations, send message, unread count. (Block/report is still open.)
+- [x] Chat tab uses the API. Message button on each author opens a chat.
 
 Done when: two accounts can publish, read, like, comment, follow and message each other, and the data survives reload.
 
@@ -130,14 +130,20 @@ Done when: two accounts can publish, read, like, comment, follow and message eac
 
 ## Phase 4 — Audio and speech
 
-- [ ] Article narration ("Listen") uses stored audio when available, else browser speech.
-- [ ] `AudioJob` model: bookId or articleId, voice, status (queued/processing/ready/failed), storage key, error.
-- [ ] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage.
-- [ ] Player: play/pause, seek, speed, chapter skip, resume position.
-- [ ] Access control: audio only for the owner or entitled users.
+- [x] Article narration ("Listen") uses stored audio when available, else browser speech.
+- [x] `AudioJob` model: bookId or articleId, voice, status (queued/processing/ready/failed), storage key, error.
+- [~] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage. (Worker polls `AudioJob`, claims jobs and stores MP3 in S3/MinIO. Needs `ELEVENLABS_API_KEY` to generate real audio; deep link: `audio/articles/<jobId>.mp3`.)
+- [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio; chapter skip needs book audio jobs.)
+- [~] Access control: article audio only for the owner or signed-in readers of a published post. Book audio entitlements are not built yet.
 - [ ] Podcast and video podcast feeds: `Podcast` and `Episode` models, media storage, list and play pages.
 
 Done when: generated audio is stored once, reused on play, and only served to allowed users.
+
+Notes:
+- Migration `20261223000000_audio_jobs` adds `AudioJob`.
+- New API module `apps/api/src/narration`: `GET /narration/articles/:id`, `POST /narration/articles/:id`, `GET /narration/articles/:id/audio`.
+- When `ELEVENLABS_API_KEY` is empty, `POST /narration/articles/:id` returns 503 and the web app falls back to browser speech.
+- Narration position and playback speed are stored in `localStorage` (device preference).
 
 ---
 
