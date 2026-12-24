@@ -4,7 +4,7 @@ const config: CapacitorConfig = {
   appId: 'com.readsphere.app',
   appName: 'ReadSphere',
   webDir: 'dist',
-  backgroundColor: '#f8f8f4',
+  backgroundColor: '#ffffff',
 };
 
 export default config;

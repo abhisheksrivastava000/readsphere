@@ -1,0 +1,1189 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import BookCover from '../components/BookCover';
+import { Icon } from '../components/Icon';
+import type { Book } from '../data/books';
+import { MarkdownBody } from '../pages/PreviewPages';
+import { apiJson, apiPath, authenticatedFetch, responseError } from '../utils/apiClient';
+import './mobile.css';
+
+type MArticle = {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  body: string;
+  status: 'DRAFT' | 'PUBLISHED';
+  createdAt: string;
+  author: { id: string; name: string; following?: boolean };
+  likeCount: number;
+  commentCount: number;
+  liked: boolean;
+  mine: boolean;
+};
+type MWriter = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
+type MComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
+type MBook = {
+  id: string;
+  title: string;
+  author: string;
+  genre: string;
+  description: string | null;
+  tagline: string | null;
+  priceCents: number;
+  audiobookPriceCents: number | null;
+  currency: string;
+  files: { id: string; format: string }[];
+};
+type MConversation = {
+  id: string;
+  name: string;
+  following: boolean;
+  unreadCount: number;
+  lastMessage: { body: string; createdAt: string; mine: boolean } | null;
+};
+type MMessage = { id: string; body: string; createdAt: string; mine: boolean };
+type MProfile = {
+  id: string;
+  email: string;
+  role: string;
+  profile: { name: string | null; bio: string | null; avatarUrl: string | null } | null;
+};
+type MActivity = {
+  posts: MArticle[];
+  liked: MArticle[];
+  comments: { id: string; kind: 'ARTICLE' | 'BOOK'; body: string; createdAt: string; article?: { id: string; title: string }; bookId?: string }[];
+  followers: number;
+  following: number;
+};
+
+type NarrationStatus = { status?: string; ready: boolean; configured?: boolean; error?: string | null };
+type MTab = 'home' | 'listen' | 'library' | 'chat' | 'activity' | 'search';
+type ComposeFormat = 'One-liner' | 'Two-liner' | 'Paragraph' | 'Article';
+type ActivityTab = 'posts' | 'liked' | 'comments';
+
+const COVER_STYLES: [string, string][] = [
+  ['cover-rose', 'island'],
+  ['cover-sage', 'sun'],
+  ['cover-blue', 'moon'],
+  ['cover-yellow', 'flower'],
+  ['cover-violet', 'orbit'],
+  ['cover-orange', 'harvest'],
+  ['cover-green', 'leaves'],
+  ['cover-pink', 'heart'],
+];
+const WRITER_TILE_CLASSES = ['m-tile-1', 'm-tile-2', 'm-tile-3', 'm-tile-4', 'm-tile-5', 'm-tile-6', 'm-tile-7', 'm-tile-8'];
+const AVATAR_TINTS = ['#f4c7a1', '#b8d4c2', '#c9c3e6', '#f2b8b5', '#b9d6e8', '#e8d59d'];
+const COMPOSE_FORMATS: { id: ComposeFormat; label: string; max: number }[] = [
+  { id: 'One-liner', label: 'One-liner', max: 180 },
+  { id: 'Two-liner', label: 'Two-liner', max: 320 },
+  { id: 'Paragraph', label: 'Paragraph', max: 1400 },
+  { id: 'Article', label: 'Article', max: 200000 },
+];
+const NAV_ITEMS: { id: MTab; label: string; icon: 'home' | 'library' | 'message' | 'bell' }[] = [
+  { id: 'home', label: 'Home', icon: 'home' },
+  { id: 'library', label: 'Library', icon: 'library' },
+  { id: 'chat', label: 'Chat', icon: 'message' },
+  { id: 'activity', label: 'Activity', icon: 'bell' },
+];
+const BODY_IMAGE_PATTERN = /!\[([^\]]*)\]\(((?:https?:\/\/[^\s)]+|data:image\/(?:png|jpeg|gif|webp|avif);base64,[\da-z+/]+=*))\)/i;
+const LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)]+)/g;
+
+function errorText(cause: unknown, fallback: string) {
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+function initial(name: string) {
+  return (name.trim().charAt(0) || 'R').toUpperCase();
+}
+
+function avatarTint(name: string) {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return AVATAR_TINTS[hash % AVATAR_TINTS.length];
+}
+
+function postDate(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return 'Today';
+  return date.toLocaleDateString(undefined, date.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function extractBodyImage(body: string) {
+  const match = BODY_IMAGE_PATTERN.exec(body);
+  return match ? { alt: match[1] || 'Post image', url: match[2] } : null;
+}
+
+function displayText(body: string) {
+  return body
+    .replace(BODY_IMAGE_PATTERN, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/^:::[^\n]*$/gm, ' ')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function excerptText(body: string, max = 110) {
+  const text = displayText(body);
+  return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
+}
+
+function RichText({ text }: { text: string }) {
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  LINK_PATTERN.lastIndex = 0;
+  while ((match = LINK_PATTERN.exec(text))) {
+    if (match.index > last) nodes.push(text.slice(last, match.index));
+    const label = match[1] ?? match[3];
+    const url = match[2] ?? match[3];
+    nodes.push(<a key={`${match.index}-${url}`} className="m-link" href={url} target="_blank" rel="noreferrer">{label}</a>);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return <>{nodes}</>;
+}
+
+function formatPrice(priceCents: number, currency: string) {
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: currency || 'USD',
+    maximumFractionDigits: priceCents % 100 === 0 ? 0 : 2,
+  }).format(priceCents / 100);
+}
+
+function toMobileBook(book: MBook, index: number): Book {
+  const [cover, accent] = COVER_STYLES[index % COVER_STYLES.length];
+  const formats = book.files.map((file) => file.format);
+  return {
+    id: book.id,
+    title: book.title,
+    author: book.author,
+    genre: book.genre,
+    description: book.description || book.tagline || 'More details coming soon.',
+    tagline: book.tagline || `Discover ${book.title}.`,
+    rating: 0,
+    ratingCount: 0,
+    readTime: formats.length ? `${formats.join(' / ')} edition` : 'New title',
+    wordCount: 0,
+    price: book.priceCents / 100,
+    currency: book.currency,
+    audiobookPrice: book.audiobookPriceCents === null ? null : book.audiobookPriceCents / 100,
+    formats,
+    uploaded: true,
+    cover,
+    accent,
+  };
+}
+
+function PostCard({
+  article,
+  onLike,
+  onOpen,
+  onFollow,
+  onDismiss,
+  onMenu,
+  onShare,
+}: {
+  article: MArticle;
+  onLike: (article: MArticle) => void;
+  onOpen: (article: MArticle) => void;
+  onFollow: (authorId: string, name: string) => void;
+  onDismiss: (id: string) => void;
+  onMenu: (article: MArticle) => void;
+  onShare: (article: MArticle) => void;
+}) {
+  const isArticle = article.category.toLowerCase() === 'article';
+  const image = extractBodyImage(article.body);
+  const bodyText = displayText(article.body);
+  const limit = isArticle ? 200 : 260;
+  const truncated = bodyText.length > limit;
+  const shown = truncated ? `${bodyText.slice(0, limit).trimEnd()}…` : bodyText;
+  return (
+    <article className="m-post">
+      {(article.liked || article.likeCount > 0) && (
+        <div className="m-liked-line">
+          <Icon name="heart" size={14} filled />
+          {article.liked ? 'You liked' : `${article.likeCount} ${article.likeCount === 1 ? 'reader' : 'readers'} liked`}
+        </div>
+      )}
+      <div className="m-author-row">
+        <button type="button" className="m-post-avatar" style={{ background: avatarTint(article.author.name) }} onClick={() => onOpen(article)} aria-label={article.author.name}>
+          {initial(article.author.name)}
+        </button>
+        <div className="m-author-copy">
+          <strong>{article.author.name}</strong>
+          <span>
+            {postDate(article.createdAt)}
+            {article.mine ? <em> · Your post</em> : article.author.following ? <em> · Following</em> : <><em> · </em><button type="button" className="m-follow-link" onClick={() => onFollow(article.author.id, article.author.name)}>Subscribe</button></>}
+          </span>
+        </div>
+        <button type="button" className="m-icon-button m-more" aria-label="More options" onClick={() => onMenu(article)}>···</button>
+        <button type="button" className="m-icon-button" aria-label="Hide post" onClick={() => onDismiss(article.id)}><Icon name="close" size={19} /></button>
+      </div>
+      {isArticle && article.title && <h2 className="m-post-title"><button type="button" onClick={() => onOpen(article)}>{article.title}</button></h2>}
+      {isArticle && article.subtitle && <p className="m-post-subtitle">{article.subtitle}</p>}
+      {shown && <p className="m-post-text"><RichText text={shown} /></p>}
+      {truncated && <button type="button" className="m-see-more" onClick={() => onOpen(article)}>See more</button>}
+      {image && <button type="button" className="m-post-image-button" onClick={() => onOpen(article)}><img className="m-post-image" src={image.url} alt={image.alt} /></button>}
+      <div className="m-post-actions">
+        <button type="button" className={`m-action ${article.liked ? 'liked' : ''}`} onClick={() => onLike(article)} aria-label={article.liked ? 'Unlike' : 'Like'} aria-pressed={article.liked}>
+          <Icon name="heart" size={21} filled={article.liked} /><span>{article.likeCount}</span>
+        </button>
+        <button type="button" className="m-action" onClick={() => onOpen(article)} aria-label="Comments">
+          <Icon name="message" size={21} /><span>{article.commentCount}</span>
+        </button>
+        <button type="button" className="m-action" onClick={() => onShare(article)} aria-label="Share">
+          <Icon name="share" size={21} />
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch(apiPath(`/auth/${mode}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const tokens = await response.json() as { accessToken?: string; refreshToken?: string };
+      if (!tokens.accessToken || !tokens.refreshToken) throw new Error('The server returned an invalid sign-in response.');
+      window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
+      window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
+      onAuthed();
+    } catch (cause) {
+      setError(errorText(cause, 'Could not sign in.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="m-root m-login-screen">
+      <div className="m-login-card">
+        <div className="m-login-brand"><span className="brand-mark"><Icon name="book" size={28} /></span><span className="brand-name">readsphere<span>.</span></span></div>
+        <h1>{mode === 'login' ? 'Welcome back.' : 'Join ReadSphere.'}</h1>
+        <p>{mode === 'login' ? 'Sign in to read, write and follow writers you love.' : 'Create an account to read, write and follow writers.'}</p>
+        <form className="m-login-form" onSubmit={(event) => void submit(event)}>
+          <label>Email<input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
+          <label>Password<input type="password" required minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" /></label>
+          {error && <p className="m-error" role="alert">{error}</p>}
+          <button type="submit" className="m-primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
+        </form>
+        <button type="button" className="m-text-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
+          {mode === 'login' ? 'New to ReadSphere? Create an account' : 'Already have an account? Sign in'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function MobileApp() {
+  const [authed, setAuthed] = useState(() => Boolean(window.sessionStorage.getItem('readsphere-access-token')));
+  const [tab, setTab] = useState<MTab>('home');
+  const [articles, setArticles] = useState<MArticle[]>([]);
+  const [writers, setWriters] = useState<MWriter[]>([]);
+  const [books, setBooks] = useState<MBook[]>([]);
+  const [conversations, setConversations] = useState<MConversation[]>([]);
+  const [profile, setProfile] = useState<MProfile | null>(null);
+  const [activity, setActivity] = useState<MActivity | null>(null);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityTab, setActivityTab] = useState<ActivityTab>('posts');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [selectedWriter, setSelectedWriter] = useState<string | null>(null);
+  const [hiddenPosts, setHiddenPosts] = useState<Set<string>>(new Set());
+  const [selectedArticle, setSelectedArticle] = useState<MArticle | null>(null);
+  const [comments, setComments] = useState<MComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentPosting, setCommentPosting] = useState(false);
+  const [menuArticle, setMenuArticle] = useState<MArticle | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeFormat, setComposeFormat] = useState<ComposeFormat>('One-liner');
+  const [composeTitle, setComposeTitle] = useState('');
+  const [composeSubtitle, setComposeSubtitle] = useState('');
+  const [composeBody, setComposeBody] = useState('');
+  const [posting, setPosting] = useState(false);
+  const [chatUser, setChatUser] = useState<{ id: string; name: string } | null>(null);
+  const [messages, setMessages] = useState<MMessage[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedBook, setSelectedBook] = useState<MBook | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [savedBookIds, setSavedBookIds] = useState<string[]>(() => {
+    const raw = window.localStorage.getItem('readsphere-wishlist');
+    return raw ? raw.split(',').filter(Boolean) : [];
+  });
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<number | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const [narrationArticleId, setNarrationArticleId] = useState<string | null>(null);
+  const [narrationLoadingId, setNarrationLoadingId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const narrationRequestRef = useRef(0);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2800);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    narrationRequestRef.current += 1;
+    if (audioRef.current) audioRef.current.pause();
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem('readsphere-wishlist', savedBookIds.join(','));
+  }, [savedBookIds]);
+
+  const loadAll = useCallback(async () => {
+    if (!window.sessionStorage.getItem('readsphere-access-token')) {
+      setAuthed(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [articleList, writerList, bookList, profileData, conversationList] = await Promise.all([
+        apiJson<MArticle[]>('/space/articles'),
+        apiJson<MWriter[]>('/space/authors'),
+        apiJson<MBook[]>('/books?take=100'),
+        apiJson<MProfile>('/me/profile'),
+        apiJson<MConversation[]>('/chat/conversations').catch(() => [] as MConversation[]),
+      ]);
+      setArticles(articleList);
+      setWriters(writerList);
+      setBooks(bookList);
+      setProfile(profileData);
+      setConversations(conversationList);
+      setLoadError('');
+    } catch (cause) {
+      if (!window.sessionStorage.getItem('readsphere-access-token')) {
+        setAuthed(false);
+        return;
+      }
+      setLoadError(errorText(cause, 'Could not load your feed.'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authed) void loadAll();
+  }, [authed, loadAll]);
+
+  const refreshConversations = useCallback(async () => {
+    try {
+      setConversations(await apiJson<MConversation[]>('/chat/conversations'));
+    } catch {
+      // The list keeps its last state if refresh fails.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authed || tab !== 'activity') return;
+    let active = true;
+    setActivityLoading(true);
+    apiJson<MActivity>('/space/me/activity')
+      .then((data) => { if (active) setActivity(data); })
+      .catch((cause: unknown) => { if (active) showToast(errorText(cause, 'Could not load activity.')); })
+      .finally(() => { if (active) setActivityLoading(false); });
+    return () => { active = false; };
+  }, [authed, tab, showToast]);
+
+  const selectedId = selectedArticle?.id;
+  useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    setCommentsLoading(true);
+    apiJson<MComment[]>(`/space/articles/${encodeURIComponent(selectedId)}/comments`)
+      .then((list) => { if (active) setComments(list); })
+      .catch((cause: unknown) => { if (active) showToast(errorText(cause, 'Could not load comments.')); })
+      .finally(() => { if (active) setCommentsLoading(false); });
+    return () => { active = false; };
+  }, [selectedId, showToast]);
+
+  const chatUserId = chatUser?.id;
+  useEffect(() => {
+    if (!chatUserId) return;
+    let active = true;
+    const load = async (showLoading: boolean) => {
+      if (showLoading) setMessagesLoading(true);
+      try {
+        const data = await apiJson<{ user: { id: string; name: string }; messages: MMessage[] }>(`/chat/messages/${encodeURIComponent(chatUserId)}`);
+        if (active) setMessages(data.messages);
+      } catch (cause) {
+        if (active && showLoading) showToast(errorText(cause, 'Could not load messages.'));
+      } finally {
+        if (active && showLoading) setMessagesLoading(false);
+      }
+    };
+    void load(true);
+    const timer = window.setInterval(() => { void load(false); }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [chatUserId, showToast]);
+
+  useEffect(() => {
+    if (chatUser) chatEndRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages, chatUser]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [tab, selectedId, chatUserId]);
+
+  const published = useMemo(() => articles.filter((article) => article.status === 'PUBLISHED' && !hiddenPosts.has(article.id)), [articles, hiddenPosts]);
+  const feed = useMemo(() => (selectedWriter ? published.filter((article) => article.author.id === selectedWriter) : published), [published, selectedWriter]);
+  const selectedWriterName = writers.find((writer) => writer.id === selectedWriter)?.name;
+  const totalUnread = conversations.reduce((total, item) => total + item.unreadCount, 0);
+  const displayName = profile?.profile?.name?.trim() || profile?.email?.split('@')[0] || 'Reader';
+  const query = searchQuery.trim().toLowerCase();
+  const writerResults = query ? writers.filter((writer) => writer.name.toLowerCase().includes(query)) : [];
+  const postResults = query ? published.filter((article) => [article.title, article.subtitle, article.body, article.author.name].some((value) => value.toLowerCase().includes(query))) : [];
+  const bookResults = query ? books.filter((book) => [book.title, book.author, book.genre, book.description, book.tagline].filter(Boolean).some((value) => String(value).toLowerCase().includes(query))) : books;
+  const composeMax = COMPOSE_FORMATS.find((item) => item.id === composeFormat)?.max ?? 180;
+  const activityList = activityTab === 'posts' ? activity?.posts ?? [] : activity?.liked ?? [];
+
+  const toggleFollow = async (authorId: string, name: string) => {
+    try {
+      const result = await apiJson<{ following: boolean; followerCount: number }>(`/space/authors/${encodeURIComponent(authorId)}/follow`, { method: 'POST' });
+      setWriters((current) => current.map((writer) => writer.id === authorId ? { ...writer, following: result.following, followerCount: result.followerCount } : writer));
+      setArticles((current) => current.map((article) => article.author.id === authorId ? { ...article, author: { ...article.author, following: result.following } } : article));
+      setSelectedArticle((current) => current && current.author.id === authorId ? { ...current, author: { ...current.author, following: result.following } } : current);
+      setMenuArticle((current) => current && current.author.id === authorId ? { ...current, author: { ...current.author, following: result.following } } : current);
+      showToast(result.following ? `You now follow ${name}.` : `You stopped following ${name}.`);
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not update the follow.'));
+    }
+  };
+
+  const toggleLike = async (article: MArticle) => {
+    try {
+      const result = await apiJson<{ liked: boolean; likeCount: number }>(`/space/articles/${encodeURIComponent(article.id)}/like`, { method: 'POST' });
+      const patch = (item: MArticle) => item.id === article.id ? { ...item, liked: result.liked, likeCount: result.likeCount } : item;
+      setArticles((current) => current.map(patch));
+      setSelectedArticle((current) => current && current.id === article.id ? { ...current, liked: result.liked, likeCount: result.likeCount } : current);
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not update the like.'));
+    }
+  };
+
+  const openArticle = (article: MArticle) => {
+    setSelectedArticle(article);
+    setComments([]);
+    setCommentDraft('');
+  };
+
+  const openChat = (user: { id: string; name: string }) => {
+    setChatUser(user);
+    setMessages([]);
+    setMessageDraft('');
+  };
+
+  const shareArticle = async (article: MArticle) => {
+    const isArticle = article.category.toLowerCase() === 'article';
+    const text = isArticle && article.title ? article.title : excerptText(article.body, 140);
+    const origin = window.location.origin;
+    const url = /^https?:/i.test(origin) ? `${origin}/space` : '';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: article.title || 'ReadSphere', text: `${text} — ${article.author.name} on ReadSphere`, ...(url ? { url } : {}) });
+        return;
+      }
+      await navigator.clipboard.writeText(`${text}${url ? `\n${url}` : ''}`);
+      showToast('Copied to share.');
+    } catch {
+      // The share sheet was closed.
+    }
+  };
+
+  const submitComment = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedArticle || !commentDraft.trim()) return;
+    setCommentPosting(true);
+    try {
+      const created = await apiJson<MComment>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: commentDraft.trim() }),
+      });
+      setComments((current) => [...current, created]);
+      setCommentDraft('');
+      const id = selectedArticle.id;
+      setArticles((current) => current.map((article) => article.id === id ? { ...article, commentCount: article.commentCount + 1 } : article));
+      setSelectedArticle((current) => current && current.id === id ? { ...current, commentCount: current.commentCount + 1 } : current);
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not post your comment.'));
+    } finally {
+      setCommentPosting(false);
+    }
+  };
+
+  const submitPost = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!composeBody.trim() || posting) return;
+    setPosting(true);
+    try {
+      const payload: Record<string, unknown> = { body: composeBody.trim(), category: composeFormat, status: 'PUBLISHED' };
+      if (composeFormat === 'Article') {
+        payload.title = composeTitle.trim();
+        payload.subtitle = composeSubtitle.trim();
+      }
+      const created = await apiJson<MArticle>('/space/articles', { method: 'POST', body: JSON.stringify(payload) });
+      setArticles((current) => [created, ...current.filter((article) => article.id !== created.id)]);
+      setComposeOpen(false);
+      setComposeFormat('One-liner');
+      setComposeTitle('');
+      setComposeSubtitle('');
+      setComposeBody('');
+      setSelectedWriter(null);
+      setTab('home');
+      showToast('Your post is live.');
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not publish your post.'));
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const deleteArticle = async (article: MArticle) => {
+    if (!window.confirm('Delete this post? Its comments will be removed too.')) return;
+    try {
+      await apiJson(`/space/articles/${encodeURIComponent(article.id)}`, { method: 'DELETE' });
+      setArticles((current) => current.filter((item) => item.id !== article.id));
+      setSelectedArticle((current) => current && current.id === article.id ? null : current);
+      setMenuArticle(null);
+      showToast('Post deleted.');
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not delete the post.'));
+    }
+  };
+
+  const stopListening = useCallback(() => {
+    narrationRequestRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    setNarrationArticleId(null);
+    setNarrationLoadingId(null);
+  }, []);
+
+  const toggleListen = async (article: MArticle) => {
+    if (narrationArticleId === article.id) {
+      stopListening();
+      return;
+    }
+    stopListening();
+    const requestId = narrationRequestRef.current;
+    setNarrationLoadingId(article.id);
+    try {
+      const status = await apiJson<NarrationStatus>(`/narration/articles/${encodeURIComponent(article.id)}`);
+      if (narrationRequestRef.current !== requestId) return;
+      if (status.ready) {
+        const response = await authenticatedFetch(`/narration/articles/${encodeURIComponent(article.id)}/audio`);
+        if (!response.ok) throw new Error(await responseError(response));
+        const blob = await response.blob();
+        if (narrationRequestRef.current !== requestId) return;
+        const url = URL.createObjectURL(blob);
+        audioUrlRef.current = url;
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => { if (audioRef.current === audio) stopListening(); };
+        audio.onerror = () => { if (audioRef.current === audio) { stopListening(); showToast('Could not play the audio.'); } };
+        await audio.play();
+        if (narrationRequestRef.current !== requestId) { audio.pause(); return; }
+        setNarrationArticleId(article.id);
+        return;
+      }
+      const plain = displayText(article.body).replace(/\s+/g, ' ').trim();
+      const heading = article.category.toLowerCase() === 'article' ? [article.title, article.subtitle].filter(Boolean).join('. ') : '';
+      const text = [heading, plain].filter(Boolean).join('. ');
+      if (!text) { showToast('This post has no text to read.'); return; }
+      if (!('speechSynthesis' in window)) throw new Error('This device has no voice for reading.');
+      const utterance = new SpeechSynthesisUtterance(text);
+      const finish = () => setNarrationArticleId((current) => current === article.id ? null : current);
+      utterance.onend = finish;
+      utterance.onerror = finish;
+      window.speechSynthesis.speak(utterance);
+      setNarrationArticleId(article.id);
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not start the audio.'));
+    } finally {
+      setNarrationLoadingId((current) => current === article.id ? null : current);
+    }
+  };
+
+  const sendMessage = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!chatUser || !messageDraft.trim() || sending) return;
+    setSending(true);
+    try {
+      const created = await apiJson<MMessage>('/chat/messages', {
+        method: 'POST',
+        body: JSON.stringify({ recipientId: chatUser.id, body: messageDraft.trim() }),
+      });
+      setMessages((current) => [...current, created]);
+      setMessageDraft('');
+      void refreshConversations();
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not send your message.'));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const signOut = async () => {
+    stopListening();
+    const refreshToken = window.sessionStorage.getItem('readsphere-refresh-token');
+    window.sessionStorage.removeItem('readsphere-access-token');
+    window.sessionStorage.removeItem('readsphere-refresh-token');
+    setProfileOpen(false);
+    setSelectedArticle(null);
+    setChatUser(null);
+    setArticles([]);
+    setWriters([]);
+    setBooks([]);
+    setConversations([]);
+    setProfile(null);
+    setActivity(null);
+    setAuthed(false);
+    if (refreshToken) {
+      try {
+        await fetch(apiPath('/auth/logout'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+      } catch {
+        // The local session is already cleared.
+      }
+    }
+  };
+
+  const toggleSavedBook = (id: string) => {
+    setSavedBookIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+    showToast(savedBookIds.includes(id) ? 'Removed from your read-list.' : 'Added to your read-list.');
+  };
+
+  const selectTab = (next: MTab) => {
+    if (next !== 'listen') stopListening();
+    setTab(next);
+    if (next === 'home') setSelectedWriter(null);
+    if (next === 'chat') void refreshConversations();
+  };
+
+  const renderWriterRow = (writer: MWriter) => (
+    <div className="m-person m-person-row" key={writer.id}>
+      <button type="button" className="m-person-main" onClick={() => openChat({ id: writer.id, name: writer.name })}>
+        <span className="m-post-avatar" style={{ background: avatarTint(writer.name) }}>{initial(writer.name)}</span>
+        <span className="m-person-copy">
+          <strong>{writer.name}</strong>
+          <small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small>
+        </span>
+      </button>
+      <button type="button" className={`m-pill-button ${writer.following ? 'following' : ''}`} onClick={() => void toggleFollow(writer.id, writer.name)}>
+        {writer.following ? 'Following' : 'Follow'}
+      </button>
+    </div>
+  );
+
+  const renderBookCard = (book: MBook) => {
+    const index = books.findIndex((item) => item.id === book.id);
+    const mapped = toMobileBook(book, Math.max(0, index));
+    return (
+      <button type="button" className="m-book-card" key={book.id} onClick={() => setSelectedBook(book)}>
+        <BookCover book={mapped} />
+        <strong>{book.title}</strong>
+        <span>{book.author}</span>
+        <small>{book.files.length ? book.files.map((file) => file.format).join(' · ') : 'Book'}</small>
+      </button>
+    );
+  };
+
+  if (!authed) return <MobileLogin onAuthed={() => setAuthed(true)} />;
+
+  const isDetail = Boolean(selectedArticle);
+  const isThread = Boolean(chatUser) && !isDetail;
+
+  return (
+    <div className="m-root">
+      {isDetail && selectedArticle ? (
+        <div className="m-page">
+          <header className="m-page-bar">
+            <button type="button" className="m-back" onClick={() => setSelectedArticle(null)} aria-label="Back"><Icon name="arrow" size={22} /></button>
+            <span>Post</span>
+            <button type="button" className="m-icon-button m-more" onClick={() => setMenuArticle(selectedArticle)} aria-label="More options">···</button>
+          </header>
+          <main className="m-detail">
+            <div className="m-author-row">
+              <span className="m-post-avatar" style={{ background: avatarTint(selectedArticle.author.name) }}>{initial(selectedArticle.author.name)}</span>
+              <div className="m-author-copy">
+                <strong>{selectedArticle.author.name}</strong>
+                <span>
+                  {postDate(selectedArticle.createdAt)}
+                  {selectedArticle.mine ? <em> · Your post</em> : selectedArticle.author.following ? <em> · Following</em> : <><em> · </em><button type="button" className="m-follow-link" onClick={() => void toggleFollow(selectedArticle.author.id, selectedArticle.author.name)}>Subscribe</button></>}
+                </span>
+              </div>
+            </div>
+            {selectedArticle.category.toLowerCase() === 'article' && selectedArticle.title && <h1 className="m-detail-title">{selectedArticle.title}</h1>}
+            {selectedArticle.category.toLowerCase() === 'article' && selectedArticle.subtitle && <p className="m-detail-subtitle">{selectedArticle.subtitle}</p>}
+            <div className="m-detail-body"><MarkdownBody body={selectedArticle.body} /></div>
+            <div className="m-post-actions m-detail-actions">
+              <button type="button" className={`m-action ${selectedArticle.liked ? 'liked' : ''}`} onClick={() => void toggleLike(selectedArticle)} aria-label={selectedArticle.liked ? 'Unlike' : 'Like'} aria-pressed={selectedArticle.liked}>
+                <Icon name="heart" size={21} filled={selectedArticle.liked} /><span>{selectedArticle.likeCount}</span>
+              </button>
+              <button type="button" className="m-action" onClick={() => document.querySelector('.m-comment-form input') instanceof HTMLElement && document.querySelector<HTMLInputElement>('.m-comment-form input')?.focus()} aria-label="Comments">
+                <Icon name="message" size={21} /><span>{selectedArticle.commentCount}</span>
+              </button>
+              <button type="button" className="m-action" onClick={() => void shareArticle(selectedArticle)} aria-label="Share">
+                <Icon name="share" size={21} />
+              </button>
+            </div>
+            <section className="m-comments">
+              <h3>{comments.length} {comments.length === 1 ? 'comment' : 'comments'}</h3>
+              {commentsLoading ? <p className="m-muted">Loading comments…</p> : comments.length === 0 ? <p className="m-muted">No comments yet. Start the conversation.</p> : comments.map((comment) => (
+                <div className="m-comment" key={comment.id}>
+                  <span className="m-post-avatar m-small-avatar" style={{ background: avatarTint(comment.author.name) }}>{initial(comment.author.name)}</span>
+                  <div>
+                    <strong>{comment.author.name}</strong><span className="m-comment-time">{postDate(comment.createdAt)}</span>
+                    <p>{comment.body}</p>
+                  </div>
+                </div>
+              ))}
+              <form className="m-comment-form" onSubmit={(event) => void submitComment(event)}>
+                <input value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a comment…" aria-label="Write a comment" />
+                <button type="submit" className="m-primary m-small" disabled={!commentDraft.trim() || commentPosting}>{commentPosting ? 'Posting…' : 'Post'}</button>
+              </form>
+            </section>
+          </main>
+        </div>
+      ) : isThread && chatUser ? (
+        <div className="m-page m-chat-page">
+          <header className="m-page-bar">
+            <button type="button" className="m-back" onClick={() => setChatUser(null)} aria-label="Back to chats"><Icon name="arrow" size={22} /></button>
+            <span className="m-chat-title">
+              <span className="m-post-avatar m-mini-avatar" style={{ background: avatarTint(chatUser.name) }}>{initial(chatUser.name)}</span>
+              {chatUser.name}
+            </span>
+            <span className="m-bar-spacer" />
+          </header>
+          <div className="m-thread">
+            {messagesLoading ? <p className="m-muted m-center">Loading messages…</p> : messages.length === 0 ? <p className="m-muted m-center">Say hello to {chatUser.name}.</p> : messages.map((message) => (
+              <div className={`m-bubble-row ${message.mine ? 'mine' : ''}`} key={message.id}>
+                <span className="m-bubble">{message.body}</span>
+              </div>
+            ))}
+            <div ref={chatEndRef} />
+          </div>
+          <form className="m-thread-form" onSubmit={(event) => void sendMessage(event)}>
+            <input value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} placeholder={`Message ${chatUser.name}…`} aria-label="Message" />
+            <button type="submit" disabled={!messageDraft.trim() || sending} aria-label="Send"><Icon name="arrow" size={20} /></button>
+          </form>
+        </div>
+      ) : (
+        <div className="m-app">
+          <header className="m-topbar">
+            <button type="button" className="m-logo-button" onClick={() => selectTab('home')} aria-label="ReadSphere home">
+              <span className="brand-mark"><Icon name="book" size={22} /></span>
+              <span className="brand-name">readsphere<span>.</span></span>
+            </button>
+            <button type="button" className="m-avatar-button" onClick={() => setProfileOpen(true)} aria-label="Open profile">
+              {profile?.profile?.avatarUrl
+                ? <img className="m-header-avatar" src={profile.profile.avatarUrl} alt="" />
+                : <span className="m-header-avatar" style={{ background: avatarTint(displayName) }}>{initial(displayName)}</span>}
+            </button>
+          </header>
+
+          <nav className="m-quick-actions" aria-label="Quick actions">
+            <button type="button" className={`m-quick ${tab === 'home' ? 'active' : ''}`} onClick={() => { setSelectedWriter(null); selectTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
+              <Icon name="book" size={20} /><span>Read</span>
+            </button>
+            <button type="button" className={`m-quick ${tab === 'listen' ? 'active' : ''}`} onClick={() => selectTab('listen')}>
+              <Icon name="headphones" size={20} /><span>Listen</span>
+            </button>
+            <button type="button" className={`m-quick ${tab === 'chat' ? 'active' : ''}`} onClick={() => selectTab('chat')}>
+              <Icon name="message" size={20} /><span>Chat</span>{totalUnread > 0 && <i className="m-quick-dot" />}
+            </button>
+            <button type="button" className="m-quick m-quick-write" onClick={() => setComposeOpen(true)}>
+              <Icon name="pen" size={20} /><span>Write</span>
+            </button>
+          </nav>
+
+          {tab === 'home' && (
+            <div className="m-home">
+              <div className="m-pub-rail" aria-label="Writers">
+                <button type="button" className={`m-pub ${selectedWriter === null ? 'active' : ''}`} onClick={() => setSelectedWriter(null)}>
+                  <span className="m-pub-tile m-pub-all"><Icon name="sparkle" size={25} /></span>
+                  <span className="m-pub-name">For you</span>
+                </button>
+                {writers.map((writer, index) => (
+                  <button type="button" key={writer.id} className={`m-pub ${selectedWriter === writer.id ? 'active' : ''}`} onClick={() => setSelectedWriter(selectedWriter === writer.id ? null : writer.id)}>
+                    <span className={`m-pub-tile ${WRITER_TILE_CLASSES[index % WRITER_TILE_CLASSES.length]}`}>{initial(writer.name)}</span>
+                    <span className="m-pub-name">{writer.name}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="m-rail-divider" />
+              {loadError && <div className="m-inline-error" role="alert">{loadError} <button type="button" onClick={() => void loadAll()}>Retry</button></div>}
+              {loading ? (
+                <div className="m-skeleton" aria-label="Loading posts"><i /><i /><i /><i /><i /></div>
+              ) : feed.length === 0 ? (
+                <div className="m-empty">
+                  <span className="m-empty-icon"><Icon name="pen" size={22} /></span>
+                  <h2>{selectedWriterName ? `No posts from ${selectedWriterName} yet` : 'It’s quiet here for now'}</h2>
+                  <p>{selectedWriterName ? 'Follow them, or check back soon.' : 'Write the first note and start the conversation.'}</p>
+                  {!selectedWriterName && <button type="button" className="m-primary m-small" onClick={() => setComposeOpen(true)}>Write a note</button>}
+                </div>
+              ) : (
+                <div className="m-feed">
+                  {feed.map((article) => (
+                    <PostCard
+                      key={article.id}
+                      article={article}
+                      onLike={(item) => void toggleLike(item)}
+                      onOpen={openArticle}
+                      onFollow={(authorId, name) => void toggleFollow(authorId, name)}
+                      onDismiss={(id) => setHiddenPosts((current) => new Set(current).add(id))}
+                      onMenu={setMenuArticle}
+                      onShare={(item) => void shareArticle(item)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'library' && (
+            <div className="m-section">
+              <div className="m-section-head">
+                <h1>Library</h1>
+                <p>Books to read, keep and come back to.</p>
+              </div>
+              {books.length === 0 ? (
+                <div className="m-empty"><span className="m-empty-icon"><Icon name="book" size={22} /></span><h2>No books yet</h2><p>Books added to the library will show up here.</p></div>
+              ) : <div className="m-book-grid">{books.map(renderBookCard)}</div>}
+            </div>
+          )}
+
+          {tab === 'listen' && (
+            <div className="m-section">
+              <div className="m-section-head">
+                <h1>Listen</h1>
+                <p>Hear posts out loud, like a small podcast.</p>
+              </div>
+              {published.length === 0 ? (
+                <div className="m-empty"><span className="m-empty-icon"><Icon name="headphones" size={22} /></span><h2>Nothing to listen to yet</h2><p>Posts from your feed will show up here.</p></div>
+              ) : (
+                <div className="m-listen-list">
+                  {published.map((article, index) => {
+                    const playing = narrationArticleId === article.id;
+                    const loadingAudio = narrationLoadingId === article.id;
+                    return (
+                      <article className={`m-listen-card ${playing ? 'playing' : ''}`} key={article.id}>
+                        <button type="button" className="m-play-button" onClick={() => void toggleListen(article)} aria-label={playing ? `Stop listening to ${article.author.name}` : `Listen to ${article.author.name}`} aria-pressed={playing}>
+                          <Icon name={loadingAudio ? 'clock' : playing ? 'minus' : 'headphones'} size={22} />
+                        </button>
+                        <button type="button" className="m-listen-copy" onClick={() => openArticle(article)}>
+                          <span className="m-listen-meta">{article.author.name} · {postDate(article.createdAt)}</span>
+                          <strong>{article.category.toLowerCase() === 'article' && article.title ? article.title : excerptText(article.body)}</strong>
+                        </button>
+                        <span className="m-listen-index">{loadingAudio ? '…' : String(index + 1).padStart(2, '0')}</span>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'chat' && (
+            <div className="m-section">
+              <div className="m-section-head">
+                <h1>Chat</h1>
+                <p>Private messages with readers and writers.</p>
+              </div>
+              {conversations.length > 0 && (
+                <>
+                  <h2 className="m-list-label">Conversations</h2>
+                  <div className="m-people-list">
+                    {conversations.map((conversation) => (
+                      <button type="button" className="m-person" key={conversation.id} onClick={() => openChat({ id: conversation.id, name: conversation.name })}>
+                        <span className="m-post-avatar" style={{ background: avatarTint(conversation.name) }}>{initial(conversation.name)}</span>
+                        <span className="m-person-copy">
+                          <strong>{conversation.name}</strong>
+                          <small>{conversation.lastMessage ? `${conversation.lastMessage.mine ? 'You: ' : ''}${conversation.lastMessage.body}` : 'No messages yet'}</small>
+                        </span>
+                        {conversation.unreadCount > 0 && <span className="m-unread">{conversation.unreadCount}</span>}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <h2 className="m-list-label">Writers</h2>
+              {writers.length === 0 ? <p className="m-muted">No other readers yet.</p> : <div className="m-people-list">{writers.map(renderWriterRow)}</div>}
+            </div>
+          )}
+
+          {tab === 'activity' && (
+            <div className="m-section">
+              <div className="m-section-head">
+                <h1>Activity</h1>
+                <p>Your posts, likes, comments and followers.</p>
+              </div>
+              {activity && (
+                <div className="m-stats-row">
+                  <div><strong>{activity.followers}</strong><span>Followers</span></div>
+                  <div><strong>{activity.following}</strong><span>Following</span></div>
+                  <div><strong>{activity.posts.filter((post) => post.status === 'PUBLISHED').length}</strong><span>Posts</span></div>
+                </div>
+              )}
+              <div className="m-segment">
+                {(['posts', 'liked', 'comments'] as ActivityTab[]).map((item) => (
+                  <button type="button" key={item} className={activityTab === item ? 'active' : ''} onClick={() => setActivityTab(item)}>
+                    {item === 'posts' ? 'Posts' : item === 'liked' ? 'Likes' : 'Comments'}
+                  </button>
+                ))}
+              </div>
+              {activityLoading && !activity ? <p className="m-muted">Loading activity…</p> : activity ? (
+                activityTab === 'comments' ? (
+                  activity.comments.length === 0 ? <p className="m-muted m-center">No comments yet. Join a conversation on a post.</p> : (
+                    <div className="m-activity-list">
+                      {activity.comments.map((comment) => (
+                        <div className="m-activity-item" key={`${comment.kind}-${comment.id}`}>
+                          <span className="m-activity-kind">{comment.kind === 'ARTICLE' ? 'Comment' : 'Book comment'}</span>
+                          <strong>{comment.article?.title || 'Book'}</strong>
+                          <p>{comment.body}</p>
+                          <small>{postDate(comment.createdAt)}</small>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : activityList.length === 0 ? (
+                  <p className="m-muted m-center">{activityTab === 'posts' ? 'Your posts will show up here.' : 'Posts you like will show up here.'}</p>
+                ) : (
+                  <div className="m-mini-posts">
+                    {activityList.map((article) => (
+                      <button type="button" className="m-mini-post" key={article.id} onClick={() => openArticle(article)}>
+                        <span className="m-mini-post-meta">{article.author.name} · {postDate(article.createdAt)}</span>
+                        <strong>{article.category.toLowerCase() === 'article' && article.title ? article.title : excerptText(article.body)}</strong>
+                        <span className="m-mini-post-counts"><Icon name="heart" size={13} /> {article.likeCount} · <Icon name="message" size={13} /> {article.commentCount}</span>
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : null}
+            </div>
+          )}
+
+          {tab === 'search' && (
+            <div className="m-section m-search-section">
+              <h1>Search</h1>
+              <div className="m-search-box">
+                <Icon name="search" size={19} />
+                <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search books, writers, posts" aria-label="Search" />
+                {searchQuery && <button type="button" onClick={() => setSearchQuery('')} aria-label="Clear search"><Icon name="close" size={16} /></button>}
+              </div>
+              {query ? (
+                <>
+                  {writerResults.length > 0 && (
+                    <section>
+                      <h2 className="m-list-label">Writers</h2>
+                      <div className="m-people-list">{writerResults.map(renderWriterRow)}</div>
+                    </section>
+                  )}
+                  {postResults.length > 0 && (
+                    <section>
+                      <h2 className="m-list-label">Posts</h2>
+                      <div className="m-mini-posts">
+                        {postResults.slice(0, 12).map((article) => (
+                          <button type="button" className="m-mini-post" key={article.id} onClick={() => openArticle(article)}>
+                            <span className="m-mini-post-meta">{article.author.name} · {postDate(article.createdAt)}</span>
+                            <strong>{article.category.toLowerCase() === 'article' && article.title ? article.title : excerptText(article.body)}</strong>
+                            <span className="m-mini-post-counts"><Icon name="heart" size={13} /> {article.likeCount} · <Icon name="message" size={13} /> {article.commentCount}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {bookResults.length > 0 && (
+                    <section>
+                      <h2 className="m-list-label">Books</h2>
+                      <div className="m-book-grid">{bookResults.map(renderBookCard)}</div>
+                    </section>
+                  )}
+                  {writerResults.length === 0 && postResults.length === 0 && bookResults.length === 0 && (
+                    <div className="m-empty"><span className="m-empty-icon"><Icon name="search" size={22} /></span><h2>No results</h2><p>Try a different word or name.</p></div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <h2 className="m-list-label">Books to explore</h2>
+                  {books.length === 0 ? <p className="m-muted">No books yet.</p> : <div className="m-book-grid">{books.map(renderBookCard)}</div>}
+                  <h2 className="m-list-label">Writers to follow</h2>
+                  {writers.length === 0 ? <p className="m-muted">No writers yet.</p> : <div className="m-people-list">{writers.map(renderWriterRow)}</div>}
+                </>
+              )}
+            </div>
+          )}
+
+          <button type="button" className="m-fab" onClick={() => setComposeOpen(true)} aria-label="New post"><Icon name="plus" size={28} /></button>
+          <nav className="m-tabbar" aria-label="Main navigation">
+            <div className="m-tab-pill">
+              {NAV_ITEMS.map((item) => (
+                <button type="button" key={item.id} className={`m-tab-button ${tab === item.id ? 'active' : ''}`} onClick={() => selectTab(item.id)} aria-label={item.label} aria-current={tab === item.id ? 'page' : undefined}>
+                  <Icon name={item.icon} size={24} />
+                  {item.id === 'chat' && totalUnread > 0 && <span className="m-nav-dot" />}
+                </button>
+              ))}
+            </div>
+            <button type="button" className={`m-search-fab ${tab === 'search' ? 'active' : ''}`} onClick={() => selectTab('search')} aria-label="Search">
+              <Icon name="search" size={24} />
+            </button>
+          </nav>
+        </div>
+      )}
+
+      {composeOpen && (
+        <div className="m-sheet-backdrop" onClick={() => { if (!posting) setComposeOpen(false); }}>
+          <form className="m-sheet" onClick={(event) => event.stopPropagation()} onSubmit={(event) => void submitPost(event)}>
+            <div className="m-sheet-head">
+              <span>New post</span>
+              <button type="button" className="m-icon-button" onClick={() => setComposeOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            <div className="m-compose-formats">
+              {COMPOSE_FORMATS.map((format) => (
+                <button type="button" key={format.id} className={composeFormat === format.id ? 'active' : ''} onClick={() => setComposeFormat(format.id)}>{format.label}</button>
+              ))}
+            </div>
+            {composeFormat === 'Article' && (
+              <>
+                <input className="m-input" value={composeTitle} onChange={(event) => setComposeTitle(event.target.value)} placeholder="Title" aria-label="Title" />
+                <input className="m-input" value={composeSubtitle} onChange={(event) => setComposeSubtitle(event.target.value)} placeholder="Subtitle (optional)" aria-label="Subtitle" />
+              </>
+            )}
+            <textarea className="m-textarea" value={composeBody} onChange={(event) => setComposeBody(event.target.value)} rows={composeFormat === 'Article' ? 8 : 4} placeholder={composeFormat === 'Article' ? 'Write your story…' : 'Share a thought…'} aria-label="Post text" />
+            <div className="m-sheet-foot">
+              <span className="m-count">{composeFormat !== 'Article' ? `${composeBody.length}/${composeMax}` : ''}</span>
+              <button type="submit" className="m-primary m-small" disabled={posting || !composeBody.trim() || (composeFormat !== 'Article' && composeBody.length > composeMax)}>
+                {posting ? 'Posting…' : 'Post'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {selectedBook && (() => {
+        const index = books.findIndex((book) => book.id === selectedBook.id);
+        const mapped = toMobileBook(selectedBook, Math.max(0, index));
+        const saved = savedBookIds.includes(selectedBook.id);
+        return (
+          <div className="m-sheet-backdrop" onClick={() => setSelectedBook(null)}>
+            <div className="m-sheet m-book-sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="m-sheet-head">
+                <span>Book</span>
+                <button type="button" className="m-icon-button" onClick={() => setSelectedBook(null)} aria-label="Close"><Icon name="close" size={20} /></button>
+              </div>
+              <div className="m-book-sheet-top">
+                <div className="m-book-cover-lg"><BookCover book={mapped} /></div>
+                <div>
+                  <span className="m-book-genre">{selectedBook.genre}</span>
+                  <h2>{selectedBook.title}</h2>
+                  <p className="m-book-author">{selectedBook.author}</p>
+                  <p className="m-book-price">{selectedBook.priceCents === 0 ? 'Free' : formatPrice(selectedBook.priceCents, selectedBook.currency)}</p>
+                </div>
+              </div>
+              <p className="m-book-desc">{selectedBook.description || selectedBook.tagline || 'More details coming soon.'}</p>
+              <button type="button" className={`m-primary m-save ${saved ? 'saved' : ''}`} onClick={() => toggleSavedBook(selectedBook.id)}>
+                {saved ? 'Saved to read-list' : 'Add to read-list'}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {profileOpen && (
+        <div className="m-sheet-backdrop" onClick={() => setProfileOpen(false)}>
+          <div className="m-sheet m-profile-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="m-profile-top">
+              {profile?.profile?.avatarUrl
+                ? <img className="m-header-avatar" src={profile.profile.avatarUrl} alt="" />
+                : <span className="m-header-avatar" style={{ background: avatarTint(displayName) }}>{initial(displayName)}</span>}
+              <div>
+                <strong>{displayName}</strong>
+                <span>{profile?.email}</span>
+              </div>
+              <button type="button" className="m-icon-button" onClick={() => setProfileOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            {profile?.profile?.bio && <p className="m-profile-bio">{profile.profile.bio}</p>}
+            <div className="m-profile-actions">
+              <button type="button" onClick={() => { setProfileOpen(false); selectTab('activity'); }}><Icon name="pen" size={18} /> My posts and activity</button>
+              <button type="button" onClick={() => { setProfileOpen(false); selectTab('library'); }}><Icon name="book" size={18} /> Library</button>
+              <button type="button" className="danger" onClick={() => void signOut()}><Icon name="arrow" size={18} /> Sign out</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {menuArticle && (
+        <div className="m-sheet-backdrop" onClick={() => setMenuArticle(null)}>
+          <div className="m-sheet m-menu-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="m-sheet-head">
+              <strong>{menuArticle.author.name}</strong>
+              <button type="button" className="m-icon-button" onClick={() => setMenuArticle(null)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            {!menuArticle.mine && (
+              <button type="button" className="m-menu-row" onClick={() => { const target = menuArticle; void toggleFollow(target.author.id, target.author.name); setMenuArticle(null); }}>
+                <Icon name={menuArticle.author.following ? 'check' : 'plus'} size={18} />
+                {menuArticle.author.following ? 'Following' : 'Subscribe'}
+              </button>
+            )}
+            {!menuArticle.mine && (
+              <button type="button" className="m-menu-row" onClick={() => { const target = menuArticle; setMenuArticle(null); if (selectedArticle?.id === target.id) setSelectedArticle(null); setTab('chat'); openChat({ id: target.author.id, name: target.author.name }); }}>
+                <Icon name="message" size={18} /> Message {menuArticle.author.name}
+              </button>
+            )}
+            <button type="button" className="m-menu-row" onClick={() => { void shareArticle(menuArticle); setMenuArticle(null); }}>
+              <Icon name="share" size={18} /> Share post
+            </button>
+            {menuArticle.mine && (
+              <button type="button" className="m-menu-row danger" onClick={() => void deleteArticle(menuArticle)}>
+                <Icon name="close" size={18} /> Delete post
+              </button>
+            )}
+            <button type="button" className="m-menu-row m-menu-cancel" onClick={() => setMenuArticle(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className="m-toast" role="status">{toast}</div>}
+    </div>
+  );
+}

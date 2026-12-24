@@ -1,5 +1,10 @@
 export type AuthTokens = { accessToken: string; refreshToken: string };
 
+export function apiPath(path: string) {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${import.meta.env.VITE_API_URL || ''}${path}`;
+}
+
 export async function responseError(response: Response) {
   const body = await response.json().catch(() => null) as { message?: string | string[] } | null;
   const message = body?.message;
@@ -10,11 +15,11 @@ export async function authenticatedFetch(path: string, init: RequestInit = {}) {
   const accessToken = window.sessionStorage.getItem('readsphere-access-token');
   const headers = new Headers(init.headers);
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-  let response = await fetch(path, { ...init, headers });
+  let response = await fetch(apiPath(path), { ...init, headers });
   if (response.status === 401) {
     const refreshToken = window.sessionStorage.getItem('readsphere-refresh-token');
     if (refreshToken) {
-      const refreshed = await fetch('/auth/refresh', {
+      const refreshed = await fetch(apiPath('/auth/refresh'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken }),
@@ -24,7 +29,7 @@ export async function authenticatedFetch(path: string, init: RequestInit = {}) {
         window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
         window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
         headers.set('Authorization', `Bearer ${tokens.accessToken}`);
-        response = await fetch(path, { ...init, headers });
+        response = await fetch(apiPath(path), { ...init, headers });
       } else {
         window.sessionStorage.removeItem('readsphere-access-token');
         window.sessionStorage.removeItem('readsphere-refresh-token');

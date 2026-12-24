@@ -15,8 +15,10 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
 import BookCover from './components/BookCover';
 import { Icon, type IconName } from './components/Icon';
+import { MobileApp } from './mobile/MobileApp';
 import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
 import type { Book } from './data/books';
 import './checkout.css';
@@ -2395,6 +2397,9 @@ function NotFoundPage() {
 }
 
 function App() {
+  if (new URLSearchParams(window.location.search).get('shell') === 'mobile' || Capacitor.isNativePlatform()) {
+    return <MobileApp />;
+  }
   return <BrowserRouter><AppContent /></BrowserRouter>;
 }
 

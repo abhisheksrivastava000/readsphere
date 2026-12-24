@@ -44,7 +44,10 @@ pnpm --filter web mobile:open:android
 
 After changing the web app, rebuild and copy the updated app into the native
 projects with `pnpm --filter web mobile:sync`, then run/build it from Xcode or
-Android Studio. Use the `com.readsphere.app` application identifier configured
+Android Studio. Set `VITE_API_URL` to your API origin when you build the native
+app (for example `VITE_API_URL=https://api.example.com pnpm --filter web mobile:sync`),
+so the bundled app calls that API. To preview the mobile shell in a browser, open
+`http://localhost:5173/?shell=mobile` at a phone-sized viewport. Use the `com.readsphere.app` application identifier configured
 in [apps/web/capacitor.config.ts](./apps/web/capacitor.config.ts) when setting up
 store listings and signing. Store submission still requires developer accounts,
 signing/provisioning, store metadata, and final app icons/screenshots.

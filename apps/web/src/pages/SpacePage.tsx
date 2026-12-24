@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
 import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
@@ -14,6 +14,12 @@ type ChatMessage = { id: string; body: string; createdAt: string; mine: boolean 
 type NarrationStatus = { status: 'NONE' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED'; ready: boolean; configured: boolean; audioUrl: string | null; error: string | null; jobId: string | null };
 type AudioPlayerState = { articleId: string; title: string; duration: number; currentTime: number; rate: number; paused: boolean };
 const AUDIO_RATES = [0.75, 1, 1.25, 1.5, 2];
+const SPACE_TABS: { id: 'Read' | 'Listen' | 'Chat' | 'My writing'; label: string; icon: IconName }[] = [
+  { id: 'Read', label: 'Read', icon: 'book' },
+  { id: 'Listen', label: 'Listen', icon: 'headphones' },
+  { id: 'Chat', label: 'Chat', icon: 'message' },
+  { id: 'My writing', label: 'Write', icon: 'pen' },
+];
 
 function formatAudioTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
@@ -740,7 +746,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
 
   return <div className="listing-page feature-page space-page"><PageIntro label="READ · LISTEN · SHARE" title="Space" description="A place for one-liners, short thoughts, and full stories from the ReadSphere community." /><DemoLabel />
     {spaceError && <p className="login-error" role="alert">{spaceError}</p>}
-    <div className="space-tabs" role="tablist" aria-label="Space sections">{(['Read', 'Listen', 'Chat', 'My writing'] as const).map((item) => <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setSelectedArticle(null); if (item === 'Chat') void loadConversations(); }}>{item}{item === 'Chat' && totalUnread > 0 && <span className="tab-count">{totalUnread}</span>}</button>)}</div>
+    <div className="space-tabs" role="tablist" aria-label="Space sections">{SPACE_TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => { setTab(item.id); setSelectedArticle(null); if (item.id === 'Chat') void loadConversations(); }}><Icon name={item.icon} size={20} /><span>{item.label}</span>{item.id === 'Chat' && totalUnread > 0 && <span className="tab-count">{totalUnread}</span>}</button>)}</div>
 
     {tab === 'Read' && (drafting
       ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={articleSaveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftNow(); }} onCancel={() => { void closeArticleEditor(); }} onDelete={() => { void deleteFromEditor(); }} settings={postSettings} onSettingsChange={(patch) => setPostSettings((current) => ({ ...current, ...patch }))} onContinue={(event) => { void publishArticle(event); }} continueLabel="Publish to Space" />
