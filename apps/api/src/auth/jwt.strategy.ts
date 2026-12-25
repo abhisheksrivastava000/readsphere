@@ -22,6 +22,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (user.isBlocked) {
       throw new ForbiddenException('This account has been blocked');
     }
-    return { id: user.id, email: user.email, role: user.role };
+    return { id: user.id, email: user.email, role: user.role, emailVerified: Boolean(user.emailVerifiedAt) };
   }
 }

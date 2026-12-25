@@ -256,10 +256,14 @@ function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       const response = await fetch(apiPath(`/auth/${mode}`), {
@@ -268,13 +272,44 @@ function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
         body: JSON.stringify({ email, password }),
       });
       if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as {
+        accessToken?: string; refreshToken?: string; twoFactorRequired?: boolean;
+        challengeToken?: string; message?: string;
+      };
+      if (result.twoFactorRequired && result.challengeToken) {
+        setChallengeToken(result.challengeToken);
+        setCode('');
+        setNotice('Enter the 6-digit code from your authenticator app or a backup code.');
+        return;
+      }
+      if (!result.accessToken || !result.refreshToken) throw new Error('The server returned an invalid sign-in response.');
+      window.sessionStorage.setItem('readsphere-access-token', result.accessToken);
+      window.sessionStorage.setItem('readsphere-refresh-token', result.refreshToken);
+      onAuthed();
+    } catch (cause) {
+      setError(errorText(cause, 'Could not sign in.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const verifyCode = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch(apiPath('/auth/2fa/verify'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken, code }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
       const tokens = await response.json() as { accessToken?: string; refreshToken?: string };
       if (!tokens.accessToken || !tokens.refreshToken) throw new Error('The server returned an invalid sign-in response.');
       window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
       window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
       onAuthed();
     } catch (cause) {
-      setError(errorText(cause, 'Could not sign in.'));
+      setError(errorText(cause, 'Could not verify the code.'));
     } finally {
       setBusy(false);
     }
@@ -285,15 +320,21 @@ function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
         <div className="m-login-brand"><span className="brand-mark"><Icon name="book" size={28} /></span><span className="brand-name">readsphere<span>.</span></span></div>
         <h1>{mode === 'login' ? 'Welcome back.' : 'Join ReadSphere.'}</h1>
         <p>{mode === 'login' ? 'Sign in to read, write and follow writers you love.' : 'Create an account to read, write and follow writers.'}</p>
-        <form className="m-login-form" onSubmit={(event) => void submit(event)}>
+        {challengeToken ? <form className="m-login-form" onSubmit={(event) => void verifyCode(event)}>
+          {notice && <p role="status">{notice}</p>}
+          <label>Authentication code<input inputMode="text" required autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="123456 or backup code" /></label>
+          {error && <p className="m-error" role="alert">{error}</p>}
+          <button type="submit" className="m-primary" disabled={busy}>{busy ? 'Please wait…' : 'Verify and sign in'}</button>
+        </form> : <form className="m-login-form" onSubmit={(event) => void submit(event)}>
           <label>Email<input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
           <label>Password<input type="password" required minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" /></label>
           {error && <p className="m-error" role="alert">{error}</p>}
           <button type="submit" className="m-primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
-        </form>
-        <button type="button" className="m-text-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
+        </form>}
+        {!challengeToken && <button type="button" className="m-text-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
           {mode === 'login' ? 'New to ReadSphere? Create an account' : 'Already have an account? Sign in'}
-        </button>
+        </button>}
+        {challengeToken && <button type="button" className="m-text-button" onClick={() => { setChallengeToken(''); setCode(''); setError(''); setNotice(''); }}>Use a different account</button>}
       </div>
     </div>
   );

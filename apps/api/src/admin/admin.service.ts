@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
@@ -10,13 +11,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
 import { convertCents } from '../payments/pricing';
 import { CreateBookDto } from './dto/create-book.dto';
+import { AuditService } from '../audit/audit.service';
 import { Express } from 'express';
+
+type AuditActor = { id?: string; email?: string; ip?: string };
 
 @Injectable()
 export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookStorage: BookStorageService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   async getStats() {
@@ -95,7 +100,7 @@ export class AdminService {
     }
   }
 
-  async deleteBook(id: string) {
+  async deleteBook(id: string, actor?: AuditActor) {
     const book = await this.prisma.book.findUnique({
       where: { id },
       include: { files: true },
@@ -118,6 +123,15 @@ export class AdminService {
         { cause: error },
       );
     }
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'book.delete',
+      targetType: 'Book',
+      targetId: id,
+      metadata: { title: book.title },
+      ip: actor?.ip,
+    });
     return { success: true };
   }
 
@@ -139,6 +153,7 @@ export class AdminService {
     blocked: boolean,
     actorId: string,
     actorRole: Role,
+    actor?: AuditActor,
   ) {
     if (id === actorId && blocked) {
       throw new ForbiddenException('You cannot block your own account');
@@ -151,20 +166,29 @@ export class AdminService {
     if (user.role === Role.SUPER_ADMIN && actorRole !== Role.SUPER_ADMIN) {
       throw new ForbiddenException('Only a super admin can block a super admin');
     }
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data: { isBlocked: blocked },
       select: { id: true, email: true, role: true, isBlocked: true },
     });
+    await this.audit?.record({
+      actorId: actor?.id ?? actorId,
+      actorEmail: actor?.email,
+      action: blocked ? 'user.block' : 'user.unblock',
+      targetType: 'User',
+      targetId: id,
+      ip: actor?.ip,
+    });
+    return updated;
   }
 
-  async deleteUser(id: string, actorId: string, actorRole: Role) {
+  async deleteUser(id: string, actorId: string, actorRole: Role, actor?: AuditActor) {
     if (id === actorId) {
       throw new ForbiddenException('You cannot delete your own profile');
     }
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, role: true },
+      select: { id: true, role: true, email: true },
     });
     if (!user) throw new NotFoundException('Profile not found');
     if (user.role === Role.SUPER_ADMIN && actorRole !== Role.SUPER_ADMIN) {
@@ -182,6 +206,15 @@ export class AdminService {
       await transaction.userProfile.deleteMany({ where: { userId: id } });
       await transaction.user.delete({ where: { id } });
     });
+    await this.audit?.record({
+      actorId: actor?.id ?? actorId,
+      actorEmail: actor?.email,
+      action: 'user.delete',
+      targetType: 'User',
+      targetId: id,
+      metadata: { email: user.email, role: user.role },
+      ip: actor?.ip,
+    });
     return { success: true, deletedUserId: id };
   }
 
@@ -196,9 +229,17 @@ export class AdminService {
     });
   }
 
-  async deletePost(id: string) {
+  async deletePost(id: string, actor?: AuditActor) {
     const result = await this.prisma.post.deleteMany({ where: { id } });
     if (!result.count) throw new NotFoundException('Post not found');
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'post.delete',
+      targetType: 'Post',
+      targetId: id,
+      ip: actor?.ip,
+    });
     return { success: true };
   }
 
@@ -213,9 +254,17 @@ export class AdminService {
     });
   }
 
-  async deleteComment(id: string) {
+  async deleteComment(id: string, actor?: AuditActor) {
     const result = await this.prisma.comment.deleteMany({ where: { id } });
     if (!result.count) throw new NotFoundException('Comment not found');
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'comment.delete',
+      targetType: 'Comment',
+      targetId: id,
+      ip: actor?.ip,
+    });
     return { success: true };
   }
 
@@ -231,9 +280,21 @@ export class AdminService {
     });
   }
 
-  async deleteRequest(id: string) {
+  async deleteRequest(id: string, actor?: AuditActor) {
     const result = await this.prisma.bookRequest.deleteMany({ where: { id } });
     if (!result.count) throw new NotFoundException('Book request not found');
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'request.delete',
+      targetType: 'BookRequest',
+      targetId: id,
+      ip: actor?.ip,
+    });
     return { success: true };
+  }
+
+  listAuditLogs() {
+    return this.audit?.list() ?? [];
   }
 }

@@ -23,6 +23,12 @@ model User {
   passwordHash     String?
   role             Role     @default(CUSTOMER)
   isBlocked        Boolean  @default(false)
+  emailVerifiedAt  DateTime?
+  totpSecretEnc    String?
+  totpEnabledAt    DateTime?
+  totpBackupCodes  String[] @default([])
+  failedLoginAttempts Int   @default(0)
+  lockedUntil      DateTime?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   profile          UserProfile?
@@ -53,6 +59,8 @@ model User {
   rentals          Rental[]
   subscription     Subscription?
   bookChatMessages BookChatMessage[]
+  emailTokens      EmailToken[]
+  auditLogs        AuditLog[]       @relation("AuditActor")
 }
 
 enum Role {
@@ -532,4 +540,38 @@ model BookChatMessage {
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, bookId, createdAt])
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+model EmailToken {
+  id        String            @id @default(uuid())
+  userId    String
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorEmail String?
+  action     String
+  targetType String?
+  targetId   String?
+  metadata   Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
 }

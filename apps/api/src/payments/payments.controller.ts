@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { VerifiedEmailGuard } from '../auth/verified-email.guard';
 import { PaymentsService } from './payments.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { VerifyRazorpayPaymentDto } from './dto/verify-razorpay-payment.dto';
@@ -30,7 +31,7 @@ export class PaymentsController {
     return this.paymentsService.getOptionsForCheckout(currency, { bookId, articleId });
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, VerifiedEmailGuard)
   @Post('razorpay/orders')
   createRazorpayOrder(
     @Req() req: AuthenticatedRequest,
@@ -48,7 +49,7 @@ export class PaymentsController {
     return this.paymentsService.verifyRazorpayPayment(req.user.id, body);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, VerifiedEmailGuard)
   @Post('stripe/sessions')
   createStripeSession(
     @Req() req: AuthenticatedRequest,

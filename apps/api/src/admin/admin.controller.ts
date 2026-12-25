@@ -22,7 +22,15 @@ import { RolesGuard } from '../auth/roles.guard';
 import { AdminService } from './admin.service';
 import { CreateBookDto } from './dto/create-book.dto';
 
-type AdminRequest = Request & { user: { id: string; role: Role } };
+type AdminRequest = Request & { user: { id: string; email: string; role: Role } };
+
+function actorFrom(request: AdminRequest) {
+  return {
+    id: request.user.id,
+    email: request.user.email,
+    ip: request.ip || request.socket?.remoteAddress || undefined,
+  };
+}
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -52,8 +60,8 @@ export class AdminController {
   }
 
   @Delete('books/:id')
-  deleteBook(@Param('id', ParseUUIDPipe) id: string) {
-    return this.adminService.deleteBook(id);
+  deleteBook(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
+    return this.adminService.deleteBook(id, actorFrom(request));
   }
 
   @Get('users')
@@ -63,17 +71,17 @@ export class AdminController {
 
   @Delete('users/:id')
   deleteUser(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
-    return this.adminService.deleteUser(id, request.user.id, request.user.role);
+    return this.adminService.deleteUser(id, request.user.id, request.user.role, actorFrom(request));
   }
 
   @Patch('users/:id/block')
   blockUser(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
-    return this.adminService.setUserBlocked(id, true, request.user.id, request.user.role);
+    return this.adminService.setUserBlocked(id, true, request.user.id, request.user.role, actorFrom(request));
   }
 
   @Patch('users/:id/unblock')
   unblockUser(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
-    return this.adminService.setUserBlocked(id, false, request.user.id, request.user.role);
+    return this.adminService.setUserBlocked(id, false, request.user.id, request.user.role, actorFrom(request));
   }
 
   @Get('posts')
@@ -82,8 +90,8 @@ export class AdminController {
   }
 
   @Delete('posts/:id')
-  deletePost(@Param('id', ParseUUIDPipe) id: string) {
-    return this.adminService.deletePost(id);
+  deletePost(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
+    return this.adminService.deletePost(id, actorFrom(request));
   }
 
   @Get('comments')
@@ -92,8 +100,8 @@ export class AdminController {
   }
 
   @Delete('comments/:id')
-  deleteComment(@Param('id', ParseUUIDPipe) id: string) {
-    return this.adminService.deleteComment(id);
+  deleteComment(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
+    return this.adminService.deleteComment(id, actorFrom(request));
   }
 
   @Get('requests')
@@ -102,7 +110,12 @@ export class AdminController {
   }
 
   @Delete('requests/:id')
-  deleteRequest(@Param('id', ParseUUIDPipe) id: string) {
-    return this.adminService.deleteRequest(id);
+  deleteRequest(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
+    return this.adminService.deleteRequest(id, actorFrom(request));
+  }
+
+  @Get('audit-logs')
+  listAuditLogs() {
+    return this.adminService.listAuditLogs();
   }
 }

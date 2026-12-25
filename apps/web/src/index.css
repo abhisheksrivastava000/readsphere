@@ -1127,6 +1127,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .login-copy h1 { margin: 10px 0; color: #30362c; font-family: var(--serif); font-size: clamp(36px, 6vw, 52px); font-weight: 400; letter-spacing: -1.5px; }
 .login-copy p { margin: 0; color: #82867b; font-size: 13px; line-height: 1.7; }
 .login-error { margin: 0; color: #a14136; font-size: 10px; line-height: 1.5; }
+.login-notice { margin: 0; color: #647d58; font-size: 10px; line-height: 1.5; }
+.two-factor-backup-codes { margin-top: 10px; }
+.two-factor-backup-codes ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.two-factor-backup-codes code { padding: 3px 6px; border: 1px solid #dfe3d7; border-radius: 4px; background: #fff; font-size: 10px; }
 .dictionary-search { display: flex; align-items: center; gap: 10px; max-width: 620px; height: 45px; padding: 0 12px; border: 1px solid #e3e6dd; border-radius: 6px; background: #fcfcfa; color: #899184; }
 .dictionary-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: #495144; font-size: 11px; }
 .dictionary-search > span { padding: 4px 6px; border-radius: 3px; background: #edf0e9; color: #7d8973; font-size: 8px; }

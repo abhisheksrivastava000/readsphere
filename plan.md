@@ -17,10 +17,10 @@ Status: `[x]` done, `[~]` started, `[ ]` open.
 
 - [x] Fix `apps/api/jest.config.js` syntax error so Jest runs.
 - [x] Fix Vite proxy entries for `/me`; add `/ai` and `/audiobooks`.
-- [ ] Remove unused legacy pages (`pages/LoginPage.tsx`, `BooksPage.tsx`, `BookPage.tsx`, `HomePage.tsx`, `components/NavBar.tsx`, `utils/api.ts`).
+- [x] Remove unused legacy pages (`pages/LoginPage.tsx`, `BooksPage.tsx`, `BookPage.tsx`, `HomePage.tsx`, `components/NavBar.tsx`, `utils/api.ts`).
 - [x] Shared web API helper: `apps/web/src/utils/apiClient.ts` (`authenticatedFetch`, `apiJson`, `responseError`).
-- [ ] Add rate limits on auth, AI and community endpoints.
-- [ ] Add `GET /health` endpoint.
+- [x] Add rate limits on auth, AI and community endpoints.
+- [x] Add `GET /health` endpoint.
 
 Done when: API tests execute, web and API typecheck pass, and all screens call one shared API helper.
 
@@ -181,15 +181,26 @@ Done when: a writer can draft, submit, and track a book, and an admin can publis
 
 ## Phase 7 — Account security and hardening
 
-- [ ] Email verification on register; block unverified accounts from paid actions until verified.
-- [ ] Password reset by email token (SMTP is already configured).
-- [ ] Two-factor authentication: TOTP secret, verify code, backup codes, sign-in challenge step.
-- [ ] Rate limiting and lockout on login, register, reset.
-- [ ] Health endpoint, structured logs, audit log for admin actions.
-- [ ] Replace `localStorage` remnants; delete unused legacy web files.
-- [ ] Integration tests for auth, entitlements, community ownership rules and payment webhooks.
+- [x] Email verification on register; block unverified accounts from paid actions until verified.
+- [x] Password reset by email token (SMTP is already configured).
+- [x] Two-factor authentication: TOTP secret, verify code, backup codes, sign-in challenge step.
+- [x] Rate limiting and lockout on login, register, reset.
+- [x] Health endpoint, structured logs, audit log for admin actions.
+- [x] Delete unused legacy web files; old localStorage token code is gone. Theme, reader display and narration settings stay as device preferences; read-list and bookmark still use local cache.
+- [x] Integration tests for auth, entitlements, community ownership rules and payment webhooks.
 
 Done when: accounts have verified email, reset, and 2FA; protected routes reject wrong owners; CI runs API and web checks.
+
+Notes:
+- Migration `20261231000000_account_security` adds user verification and 2FA fields, `EmailToken` and `AuditLog`. Existing password accounts are marked verified.
+- New routes: `POST /auth/verify-email`, `POST /auth/verify-email/resend`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/2fa/setup`, `POST /auth/2fa/enable`, `POST /auth/2fa/disable`, `POST /auth/2fa/verify`, and `GET /health`.
+- `POST /auth/login` returns `{ twoFactorRequired, challengeToken }` when 2FA is on. Verify with `/auth/2fa/verify` to get tokens.
+- Checkout routes (`POST /payments/razorpay/orders`, `POST /payments/stripe/sessions`) reject unverified accounts with 403.
+- Email uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`. In development, if SMTP is down the mail text is written to the server log.
+- Rate limits: `AUTH_RATE_LIMIT_PER_15_MIN` (default 10), `LOGIN_RATE_LIMIT_PER_15_MIN` (default 15), lockout after `LOGIN_LOCKOUT_ATTEMPTS` (default 5) for `LOGIN_LOCKOUT_MINUTES` (default 15). In-memory per API process.
+- Admin actions write to `AuditLog`; view them with `GET /admin/audit-logs`.
+- HTTP logs are JSON lines with `requestId`, path, status and duration. No bodies or tokens are logged.
+- Tests: `auth.integration.spec.ts`, `totp.spec.ts`, `payments.integration.spec.ts`, `payments.webhook.spec.ts`, `space-ownership.spec.ts`.
 
 ---
 

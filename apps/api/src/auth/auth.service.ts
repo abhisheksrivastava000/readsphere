@@ -1,12 +1,64 @@
-import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import * as argon2 from 'argon2';
 import { DateTime } from 'luxon';
+import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { decryptSecret, encryptSecret } from '../payments/payout-crypto';
 import { LogoutDto } from './dto/logout.dto';
 import { RegisterDto } from './dto/register.dto';
+import { LoginDto } from './dto/login.dto';
+import {
+  EnableTwoFactorDto,
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  VerifyEmailDto,
+  VerifyTwoFactorDto,
+} from './dto/security.dto';
+import { AuthThrottleService } from './auth-throttle.service';
+import { MailService } from './mail.service';
+import {
+  generateBackupCode,
+  generateTotpSecret,
+  totpAuthUrl,
+  verifyTotpCode,
+} from './totp';
+
+type UserSecurityRecord = {
+  id: string;
+  email: string;
+  passwordHash: string | null;
+  isBlocked: boolean;
+  emailVerifiedAt: Date | null;
+  totpSecretEnc: string | null;
+  totpEnabledAt: Date | null;
+  totpBackupCodes: string[];
+  failedLoginAttempts: number;
+  lockedUntil: Date | null;
+};
+
+export type SessionResult = {
+  accessToken: string;
+  refreshToken: string;
+  emailVerified: boolean;
+};
+
+export type LoginResult = SessionResult | {
+  twoFactorRequired: true;
+  challengeToken: string;
+};
 
 @Injectable()
 export class AuthService {
@@ -14,24 +66,310 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
+    private readonly mail: MailService,
+    private readonly throttle: AuthThrottleService,
+    private readonly audit: AuditService,
   ) {}
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, ip?: string) {
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new ConflictException('An account with this email already exists.');
+    }
     const hash = await argon2.hash(dto.password);
-    const user = await this.prisma.user.create({
-      data: {
-        email: dto.email,
-        passwordHash: hash,
-        role: 'CUSTOMER',
-      },
+    let user: { id: string; email: string };
+    try {
+      user = await this.prisma.user.create({
+        data: { email, passwordHash: hash, role: 'CUSTOMER' },
+        select: { id: true, email: true },
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') {
+        throw new ConflictException('An account with this email already exists.');
+      }
+      throw error;
+    }
+    const token = await this.issueEmailToken(user.id, 'VERIFY_EMAIL', 24 * 60 * 60 * 1000);
+    await this.sendVerificationEmail(user.email, token);
+    await this.audit.record({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'auth.register',
+      targetType: 'User',
+      targetId: user.id,
+      ip,
     });
-    return this.issueTokens(user.id, user.email);
+    const tokens = await this.issueTokens(user.id, user.email);
+    return {
+      ...tokens,
+      emailVerified: false,
+      message: 'We sent a verification link to your email address.',
+    };
   }
 
   async validateUser(email: string, password: string) {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
     if (!user?.passwordHash || user.isBlocked) return null;
-    return await argon2.verify(user.passwordHash, password) ? user : null;
+    return (await argon2.verify(user.passwordHash, password)) ? user : null;
+  }
+
+  async loginWithPassword(dto: LoginDto, ip?: string): Promise<LoginResult> {
+    this.throttle.consume(
+      `login:${ip ?? 'unknown'}`,
+      this.configNumber('LOGIN_RATE_LIMIT_PER_15_MIN', 15),
+      15 * 60 * 1000,
+    );
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user?.passwordHash || user.isBlocked) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+    const now = new Date();
+    if (user.lockedUntil && user.lockedUntil > now) {
+      throw new HttpException(
+        'Too many failed sign-in attempts. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const valid = await argon2.verify(user.passwordHash, dto.password);
+    if (!valid) {
+      const attempts = user.failedLoginAttempts + 1;
+      const lockoutAttempts = this.configNumber('LOGIN_LOCKOUT_ATTEMPTS', 5);
+      const lockoutMinutes = this.configNumber('LOGIN_LOCKOUT_MINUTES', 15);
+      if (attempts >= lockoutAttempts) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { failedLoginAttempts: 0, lockedUntil: new Date(now.getTime() + lockoutMinutes * 60 * 1000) },
+        });
+        await this.audit.record({
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'auth.login_locked',
+          targetType: 'User',
+          targetId: user.id,
+          ip,
+        });
+        throw new HttpException(
+          'Too many failed sign-in attempts. Try again later.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: attempts },
+      });
+      throw new UnauthorizedException('Invalid email or password');
+    }
+    if (user.failedLoginAttempts || user.lockedUntil) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
+    }
+    if (user.totpEnabledAt) {
+      return { twoFactorRequired: true, challengeToken: this.signTwoFactorChallenge(user.id) };
+    }
+    return this.sessionFor(user);
+  }
+
+  async verifyTwoFactor(dto: VerifyTwoFactorDto, ip?: string): Promise<SessionResult> {
+    this.throttle.consume(
+      `2fa:${ip ?? 'unknown'}`,
+      this.configNumber('AUTH_RATE_LIMIT_PER_15_MIN', 10),
+      15 * 60 * 1000,
+    );
+    let payload: { sub?: string; purpose?: string };
+    try {
+      payload = this.jwtService.verify<{ sub?: string; purpose?: string }>(dto.challengeToken, {
+        secret: this.config.get<string>('JWT_REFRESH_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Your sign-in code expired. Sign in again.');
+    }
+    if (payload.purpose !== 'two_factor_challenge' || !payload.sub) {
+      throw new UnauthorizedException('Your sign-in code is not valid. Sign in again.');
+    }
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user || user.isBlocked) throw new UnauthorizedException('Sign in again.');
+    if (!user.totpEnabledAt || !user.totpSecretEnc) {
+      throw new BadRequestException('Two-factor authentication is not enabled for this account.');
+    }
+    const result = await this.verifySecondFactor(user, dto.code);
+    if (!result.valid) throw new UnauthorizedException('Invalid authentication code.');
+    return this.sessionFor(user);
+  }
+
+  async setupTwoFactor(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('Sign in to continue.');
+    if (user.totpEnabledAt) {
+      throw new ConflictException('Two-factor authentication is already on.');
+    }
+    const secret = generateTotpSecret();
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { totpSecretEnc: encryptSecret(secret, this.config) },
+    });
+    return {
+      secret,
+      otpauthUrl: totpAuthUrl(user.email, secret),
+    };
+  }
+
+  async enableTwoFactor(userId: string, dto: EnableTwoFactorDto, ip?: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('Sign in to continue.');
+    if (user.totpEnabledAt) throw new ConflictException('Two-factor authentication is already on.');
+    const secret = decryptSecret(user.totpSecretEnc, this.config);
+    if (!secret) throw new BadRequestException('Set up two-factor authentication first.');
+    if (!verifyTotpCode(secret, dto.code.trim())) {
+      throw new UnauthorizedException('Invalid authentication code.');
+    }
+    const backupCodes = Array.from({ length: 8 }, () => generateBackupCode());
+    const hashes = await Promise.all(backupCodes.map((code) => argon2.hash(code)));
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        totpEnabledAt: new Date(),
+        totpBackupCodes: hashes,
+      },
+    });
+    await this.audit.record({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'auth.2fa_enabled',
+      targetType: 'User',
+      targetId: user.id,
+      ip,
+    });
+    return { enabled: true, backupCodes };
+  }
+
+  async disableTwoFactor(userId: string, dto: EnableTwoFactorDto, ip?: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('Sign in to continue.');
+    if (!user.totpEnabledAt || !user.totpSecretEnc) {
+      throw new BadRequestException('Two-factor authentication is not enabled.');
+    }
+    const result = await this.verifySecondFactor(user, dto.code);
+    if (!result.valid) throw new UnauthorizedException('Invalid authentication code.');
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { totpEnabledAt: null, totpSecretEnc: null, totpBackupCodes: [] },
+    });
+    await this.audit.record({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'auth.2fa_disabled',
+      targetType: 'User',
+      targetId: user.id,
+      ip,
+    });
+    return { enabled: false };
+  }
+
+  async verifyEmail(dto: VerifyEmailDto, ip?: string) {
+    const stored = await this.consumeEmailToken(dto.token, 'VERIFY_EMAIL');
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: stored.userId },
+        data: { emailVerifiedAt: now },
+      }),
+      this.prisma.emailToken.update({
+        where: { id: stored.id },
+        data: { usedAt: now },
+      }),
+      this.prisma.emailToken.updateMany({
+        where: { userId: stored.userId, purpose: 'VERIFY_EMAIL', usedAt: null },
+        data: { usedAt: now },
+      }),
+    ]);
+    await this.audit.record({
+      actorId: stored.userId,
+      action: 'auth.email_verified',
+      targetType: 'User',
+      targetId: stored.userId,
+      ip,
+    });
+    return { verified: true, message: 'Your email address is verified.' };
+  }
+
+  async resendVerification(userId: string) {
+    this.throttle.consume(
+      `verify-resend:${userId}`,
+      this.configNumber('AUTH_RATE_LIMIT_PER_15_MIN', 10),
+      15 * 60 * 1000,
+    );
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('Sign in to continue.');
+    if (user.emailVerifiedAt) {
+      return { sent: false, message: 'Your email address is already verified.' };
+    }
+    const token = await this.issueEmailToken(user.id, 'VERIFY_EMAIL', 24 * 60 * 60 * 1000);
+    await this.sendVerificationEmail(user.email, token);
+    return { sent: true, message: 'We sent a new verification link to your email address.' };
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto, ip?: string) {
+    this.throttle.consume(
+      `forgot:${ip ?? 'unknown'}`,
+      this.configNumber('AUTH_RATE_LIMIT_PER_15_MIN', 10),
+      15 * 60 * 1000,
+    );
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (user?.passwordHash && !user.isBlocked) {
+      const token = await this.issueEmailToken(user.id, 'RESET_PASSWORD', 60 * 60 * 1000);
+      const link = `${this.webBaseUrl()}/reset-password?token=${encodeURIComponent(token)}`;
+      await this.mail.send(
+        user.email,
+        'Reset your ReadSphere password',
+        `Use this link to set a new password. The link expires in 1 hour.\n\n${link}\n\nIf you did not ask for a reset, ignore this email.`,
+      );
+    }
+    return {
+      success: true,
+      message: 'If an account exists for this email, we sent a reset link.',
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto, ip?: string) {
+    this.throttle.consume(
+      `reset:${ip ?? 'unknown'}`,
+      this.configNumber('AUTH_RATE_LIMIT_PER_15_MIN', 10),
+      15 * 60 * 1000,
+    );
+    const stored = await this.consumeEmailToken(dto.token, 'RESET_PASSWORD');
+    const hash = await argon2.hash(dto.password);
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: stored.userId },
+        data: { passwordHash: hash, failedLoginAttempts: 0, lockedUntil: null },
+      }),
+      this.prisma.emailToken.update({
+        where: { id: stored.id },
+        data: { usedAt: now },
+      }),
+      this.prisma.emailToken.updateMany({
+        where: { userId: stored.userId, purpose: 'RESET_PASSWORD', usedAt: null },
+        data: { usedAt: now },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { userId: stored.userId, revoked: false },
+        data: { revoked: true },
+      }),
+    ]);
+    await this.audit.record({
+      actorId: stored.userId,
+      action: 'auth.password_reset',
+      targetType: 'User',
+      targetId: stored.userId,
+      ip,
+    });
+    return { success: true, message: 'Your password was changed. Sign in with the new password.' };
   }
 
   async login(userId: string, email: string) {
@@ -113,6 +451,7 @@ export class AuthService {
         data: {
           email,
           role: 'CUSTOMER',
+          emailVerifiedAt: new Date(),
           profile: {
             create: {
               name: identity.name,
@@ -132,6 +471,12 @@ export class AuthService {
           name: identity.name,
           avatarUrl: identity.picture,
         },
+      });
+    }
+    if (!user.emailVerifiedAt) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { emailVerifiedAt: new Date() },
       });
     }
 
@@ -182,6 +527,91 @@ export class AuthService {
     return { success: true };
   }
 
+  private async sessionFor(user: { id: string; email: string; emailVerifiedAt: Date | null }): Promise<SessionResult> {
+    const tokens = await this.issueTokens(user.id, user.email);
+    return { ...tokens, emailVerified: Boolean(user.emailVerifiedAt) };
+  }
+
+  private signTwoFactorChallenge(userId: string) {
+    return this.jwtService.sign(
+      { sub: userId, purpose: 'two_factor_challenge' },
+      { secret: this.config.get<string>('JWT_REFRESH_SECRET'), expiresIn: '5m' },
+    );
+  }
+
+  private async verifySecondFactor(
+    user: Pick<UserSecurityRecord, 'id' | 'totpSecretEnc' | 'totpBackupCodes'>,
+    code: string,
+  ) {
+    const secret = decryptSecret(user.totpSecretEnc, this.config);
+    if (secret && verifyTotpCode(secret, code.trim())) {
+      return { valid: true, usedBackupCode: false };
+    }
+    const normalized = this.normalizeBackupCode(code);
+    if (!normalized) return { valid: false, usedBackupCode: false };
+    for (let index = 0; index < user.totpBackupCodes.length; index += 1) {
+      if (await argon2.verify(user.totpBackupCodes[index], normalized)) {
+        const remaining = user.totpBackupCodes.filter((_, position) => position !== index);
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { totpBackupCodes: remaining },
+        });
+        return { valid: true, usedBackupCode: true };
+      }
+    }
+    return { valid: false, usedBackupCode: false };
+  }
+
+  private normalizeBackupCode(code: string) {
+    const compact = code.trim().toUpperCase().replace(/[^A-F0-9]/g, '');
+    if (compact.length !== 10) return null;
+    return `${compact.slice(0, 5)}-${compact.slice(5)}`;
+  }
+
+  private async issueEmailToken(userId: string, purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD', ttlMs: number) {
+    const raw = randomBytes(32).toString('hex');
+    const tokenHash = createHash('sha256').update(raw).digest('hex');
+    await this.prisma.emailToken.updateMany({
+      where: { userId, purpose, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    await this.prisma.emailToken.create({
+      data: {
+        userId,
+        purpose,
+        tokenHash,
+        expiresAt: new Date(Date.now() + ttlMs),
+      },
+    });
+    return raw;
+  }
+
+  private async consumeEmailToken(raw: string, purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD') {
+    if (!raw || raw.trim().length < 20) {
+      throw new BadRequestException('This link is invalid or has expired.');
+    }
+    const tokenHash = createHash('sha256').update(raw.trim()).digest('hex');
+    const stored = await this.prisma.emailToken.findUnique({ where: { tokenHash } });
+    if (
+      !stored ||
+      stored.purpose !== purpose ||
+      stored.usedAt ||
+      stored.expiresAt <= new Date()
+    ) {
+      throw new BadRequestException('This link is invalid or has expired.');
+    }
+    return stored;
+  }
+
+  private async sendVerificationEmail(email: string, token: string) {
+    const link = `${this.webBaseUrl()}/verify-email?token=${encodeURIComponent(token)}`;
+    await this.mail.send(
+      email,
+      'Verify your ReadSphere email address',
+      `Confirm your email address to unlock buying, renting, and membership.\n\n${link}\n\nThis link expires in 24 hours.`,
+    );
+  }
+
   private async issueTokens(userId: string, email: string) {
     const payload = { sub: userId, email };
     const accessToken = this.jwtService.sign(payload, {
@@ -202,6 +632,15 @@ export class AuthService {
       },
     });
     return { accessToken, refreshToken };
+  }
+
+  private webBaseUrl() {
+    return (this.config.get<string>('WEB_BASE_URL') || 'http://localhost:5173').replace(/\/+$/, '');
+  }
+
+  private configNumber(name: string, fallback: number) {
+    const value = Number(this.config.get<string>(name));
+    return Number.isFinite(value) && value > 0 ? value : fallback;
   }
 
   private googleOAuthClient() {

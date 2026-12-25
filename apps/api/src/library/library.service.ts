@@ -33,6 +33,8 @@ export class LibraryService {
         id: true,
         email: true,
         role: true,
+        emailVerifiedAt: true,
+        totpEnabledAt: true,
         profile: {
           select: {
             name: true,
@@ -45,7 +47,8 @@ export class LibraryService {
       },
     });
     if (!user) throw new NotFoundException('User not found');
-    return user;
+    const { emailVerifiedAt, totpEnabledAt, ...profile } = user;
+    return { ...profile, emailVerified: Boolean(emailVerifiedAt), twoFactorEnabled: Boolean(totpEnabledAt) };
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {

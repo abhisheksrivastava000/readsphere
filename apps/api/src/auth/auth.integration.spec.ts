@@ -1,0 +1,247 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import * as argon2 from 'argon2';
+import request from 'supertest';
+import { AuditService } from '../audit/audit.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { encryptSecret } from '../payments/payout-crypto';
+import { AuthController } from './auth.controller';
+import { AuthService } from './auth.service';
+import { AuthThrottleService } from './auth-throttle.service';
+import { JwtAuthGuard } from './jwt-auth.guard';
+import { MailService } from './mail.service';
+import { generateTotpCode } from './totp';
+
+const configValues: Record<string, string> = {
+  JWT_ACCESS_SECRET: 'test-access-secret',
+  JWT_REFRESH_SECRET: 'test-refresh-secret',
+  WEB_BASE_URL: 'http://localhost:5173',
+  LOGIN_LOCKOUT_ATTEMPTS: '5',
+  LOGIN_LOCKOUT_MINUTES: '15',
+};
+const config = {
+  get: (name: string) => configValues[name],
+} as unknown as ConfigService;
+
+describe('Auth security routes (HTTP)', () => {
+  let app: INestApplication;
+  let throttle: AuthThrottleService;
+  const mail = { send: jest.fn().mockResolvedValue(true) };
+  const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  const prisma = {
+    user: {
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
+    emailToken: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      create: jest.fn().mockResolvedValue({}),
+      findUnique: jest.fn(),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    refreshToken: {
+      create: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    $transaction: jest.fn(async (operations: unknown) => {
+      if (Array.isArray(operations)) return Promise.all(operations);
+      return undefined;
+    }),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [AuthController],
+      providers: [
+        AuthService,
+        { provide: AuthThrottleService, useValue: new AuthThrottleService() },
+        { provide: PrismaService, useValue: prisma },
+        { provide: JwtService, useValue: new JwtService() },
+        { provide: ConfigService, useValue: config },
+        { provide: MailService, useValue: mail },
+        { provide: AuditService, useValue: audit },
+        { provide: JwtAuthGuard, useValue: { canActivate: () => true } },
+      ],
+    }).compile();
+    throttle = moduleRef.get(AuthThrottleService);
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
+    await app.init();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    throttle.reset();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('registers an unverified account and sends a verification email', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({ id: 'user-1', email: 'new@example.com' });
+
+    const response = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({ email: 'New@Example.com', password: 'a-strong-password' })
+      .expect(201);
+
+    expect(response.body).toMatchObject({
+      accessToken: expect.any(String),
+      refreshToken: expect.any(String),
+      emailVerified: false,
+    });
+    expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ email: 'new@example.com' }),
+    }));
+    expect(mail.send).toHaveBeenCalledWith(
+      'new@example.com',
+      expect.any(String),
+      expect.stringContaining('/verify-email?token='),
+    );
+  });
+
+  it('returns a two-factor challenge and then issues tokens for a valid code', async () => {
+    const passwordHash = await argon2.hash('a-strong-password');
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const user = {
+      id: 'user-2fa',
+      email: 'two@example.com',
+      passwordHash,
+      isBlocked: false,
+      emailVerifiedAt: new Date(),
+      totpEnabledAt: new Date(),
+      totpSecretEnc: encryptSecret(secret, config),
+      totpBackupCodes: [],
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+    };
+    prisma.user.findUnique.mockResolvedValue(user);
+
+    const login = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'two@example.com', password: 'a-strong-password' })
+      .expect(201);
+    expect(login.body).toMatchObject({ twoFactorRequired: true, challengeToken: expect.any(String) });
+    expect(login.body.accessToken).toBeUndefined();
+
+    const verify = await request(app.getHttpServer())
+      .post('/auth/2fa/verify')
+      .send({ challengeToken: login.body.challengeToken, code: generateTotpCode(secret) })
+      .expect(201);
+    expect(verify.body).toMatchObject({
+      accessToken: expect.any(String),
+      refreshToken: expect.any(String),
+      emailVerified: true,
+    });
+  });
+
+  it('locks an account after repeated failed sign-ins', async () => {
+    const passwordHash = await argon2.hash('a-strong-password');
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-lock',
+      email: 'lock@example.com',
+      passwordHash,
+      isBlocked: false,
+      emailVerifiedAt: new Date(),
+      totpEnabledAt: null,
+      totpSecretEnc: null,
+      totpBackupCodes: [],
+      failedLoginAttempts: 4,
+      lockedUntil: null,
+    });
+
+    await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'lock@example.com', password: 'wrong-password' })
+      .expect(429);
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-lock' },
+      data: expect.objectContaining({ failedLoginAttempts: 0, lockedUntil: expect.any(Date) }),
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'auth.login_locked' }));
+  });
+
+  it('sends a reset link only when the account exists and keeps the same response', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'user-1', email: 'known@example.com', passwordHash: 'hash', isBlocked: false })
+      .mockResolvedValueOnce(null);
+
+    const known = await request(app.getHttpServer())
+      .post('/auth/forgot-password')
+      .send({ email: 'known@example.com' })
+      .expect(201);
+    const unknown = await request(app.getHttpServer())
+      .post('/auth/forgot-password')
+      .send({ email: 'missing@example.com' })
+      .expect(201);
+
+    expect(known.body).toEqual(unknown.body);
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect(mail.send).toHaveBeenCalledWith(
+      'known@example.com',
+      expect.any(String),
+      expect.stringContaining('/reset-password?token='),
+    );
+  });
+
+  it('resets the password with a valid token and revokes refresh tokens', async () => {
+    prisma.emailToken.findUnique.mockResolvedValue({
+      id: 'token-1',
+      userId: 'user-1',
+      purpose: 'RESET_PASSWORD',
+      usedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await request(app.getHttpServer())
+      .post('/auth/reset-password')
+      .send({ token: 'a'.repeat(64), password: 'a-new-strong-password' })
+      .expect(201);
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: expect.objectContaining({ passwordHash: expect.any(String), failedLoginAttempts: 0, lockedUntil: null }),
+    });
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revoked: false },
+      data: { revoked: true },
+    });
+  });
+
+  it('rejects an expired or reused verification token', async () => {
+    prisma.emailToken.findUnique.mockResolvedValue({
+      id: 'token-2',
+      userId: 'user-1',
+      purpose: 'VERIFY_EMAIL',
+      usedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await request(app.getHttpServer())
+      .post('/auth/verify-email')
+      .send({ token: 'b'.repeat(64) })
+      .expect(400);
+  });
+
+  it('rate limits repeat registration attempts', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({ id: 'user-rate', email: 'rate@example.com' });
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await request(app.getHttpServer())
+        .post('/auth/register')
+        .send({ email: `rate${attempt}@example.com`, password: 'a-strong-password' })
+        .expect(201);
+    }
+    await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({ email: 'rate-over@example.com', password: 'a-strong-password' })
+      .expect(429);
+  });
+});

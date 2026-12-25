@@ -23,10 +23,12 @@ async function main() {
       email: superAdminEmail,
       passwordHash,
       role: Role.SUPER_ADMIN,
+      emailVerifiedAt: new Date(),
     },
     update: {
       passwordHash,
       role: Role.SUPER_ADMIN,
+      emailVerifiedAt: new Date(),
     },
   });
   console.log('✅ Super-admin credentials synchronized from environment');
@@ -43,6 +45,7 @@ async function main() {
       email: moderatorEmail,
       passwordHash: moderatorPasswordHash,
       role: Role.ADMIN,
+      emailVerifiedAt: new Date(),
       profile: {
         create: {
           name: 'Maya',
@@ -53,6 +56,7 @@ async function main() {
     update: {
       passwordHash: moderatorPasswordHash,
       role: Role.ADMIN,
+      emailVerifiedAt: new Date(),
     },
     include: { profile: true },
   });
@@ -72,7 +76,7 @@ async function main() {
     if (!customerExists) {
       const passwordHash = await argon2.hash(customer.password);
       await prisma.user.create({
-        data: { email: customer.email, passwordHash, role: Role.CUSTOMER },
+        data: { email: customer.email, passwordHash, role: Role.CUSTOMER, emailVerifiedAt: new Date() },
       });
       console.log(`✅ Customer ${customer.email} created`);
     }

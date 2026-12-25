@@ -4,11 +4,30 @@
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/auth/register` | Register a new user. Body: `{ "email": string, "password": string }`. Returns `{ accessToken, refreshToken }`.
-| `POST` | `/auth/login` | Log in an existing user. Same body shape as register. Returns `{ accessToken, refreshToken }`.
+| `POST` | `/auth/register` | Register a new user. Body: `{ "email": string, "password": string }`. Returns `{ accessToken, refreshToken, emailVerified: false, message }` and sends a verification email. Unverified accounts cannot start checkout.
+| `POST` | `/auth/login` | Log in an existing user. Same body shape as register. Returns `{ accessToken, refreshToken, emailVerified }`, or `{ twoFactorRequired: true, challengeToken }` when two-factor authentication is on.
+| `POST` | `/auth/verify-email` | Confirm an email address. Body: `{ "token": string }` from the verification link.
+| `POST` | `/auth/verify-email/resend` | Send a new verification link to the signed-in user. Requires a bearer access token.
+| `POST` | `/auth/forgot-password` | Body: `{ "email": string }`. Sends a reset link when the account exists and always returns the same message.
+| `POST` | `/auth/reset-password` | Body: `{ "token": string, "password": string }`. Sets a new password and revokes all refresh tokens for the account.
+| `POST` | `/auth/2fa/setup` | Start two-factor setup for the signed-in user. Returns `{ secret, otpauthUrl }`.
+| `POST` | `/auth/2fa/enable` | Body: `{ "code": string }`. Confirms the authenticator code, turns on two-factor authentication, and returns eight one-time `backupCodes`.
+| `POST` | `/auth/2fa/disable` | Body: `{ "code": string }`. Turns off two-factor authentication with a current authenticator or backup code.
+| `POST` | `/auth/2fa/verify` | Body: `{ "challengeToken": string, "code": string }`. Completes sign-in with a 6-digit code or backup code and returns `{ accessToken, refreshToken, emailVerified }`.
 | `GET` | `/auth/google` | Start Google OAuth sign-in. Accepts an optional `returnTo` path and redirects to Google.
 | `GET` | `/auth/google/callback` | Google OAuth callback. Verifies the Google identity, creates or signs in the user, then redirects to the web login page with session tokens in the URL fragment.
 | `POST` | `/auth/refresh` | Exchange a valid refresh token for a new access/refresh pair. Body: `{ "refreshToken": string }`. Returns `{ accessToken, refreshToken }`.
+
+Auth routes are rate limited per IP and account. After five failed password
+attempts (default), the account is locked for 15 minutes. Tune with
+`AUTH_RATE_LIMIT_PER_15_MIN`, `LOGIN_RATE_LIMIT_PER_15_MIN`,
+`LOGIN_LOCKOUT_ATTEMPTS`, and `LOGIN_LOCKOUT_MINUTES`.
+
+## Health
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/health` | Returns `{ status, database, uptime, timestamp }`. Returns 503 when the database is unreachable. |
 
 Google sign-in requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
 `GOOGLE_CALLBACK_URL` in the API environment. Register the callback URL as an
@@ -19,7 +38,7 @@ where the API redirects after sign-in.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/me/profile` | Returns the authenticated user's profile (`id`, `email`, `role`). Requires `Authorization: Bearer <accessToken>`. |
+| `GET` | `/me/profile` | Returns the authenticated user's profile (`id`, `email`, `role`, `emailVerified`, `twoFactorEnabled`). Requires `Authorization: Bearer <accessToken>`. |
 | `GET` | `/me/library` | List owned books with `hasEbook` and `hasAudio` flags. |
 | `GET` | `/me/rentals` | List the user's rentals with `active`, `expiresAt`, `kind` (`EBOOK` or `AUDIO`) and book details. |
 | `GET` | `/me/subscription` | Return the user's subscription (or `null`) and the available membership plans. |
@@ -168,6 +187,7 @@ script to create or rotate the super-admin account.
 | `DELETE` | `/admin/comments/:id` | Delete a comment. |
 | `GET` | `/admin/requests` | List book requests sent by readers, newest first, with reader email and name. |
 | `DELETE` | `/admin/requests/:id` | Delete a book request. |
+| `GET` | `/admin/audit-logs` | List the latest 200 admin audit log rows (actor, action, target, IP, time). |
 
 Post and comment records are persisted in the API database. The current web preview's
 community content is stored locally in the browser and is not included in API moderation.
@@ -179,8 +199,10 @@ The web storefront loads the public book catalog from `/books`.
 ## Payments
 
 Payment endpoints require a customer access token, except for provider configuration
-and signed webhook endpoints. Order amounts and currency are loaded from the database;
-clients cannot set the purchase price.
+and signed webhook endpoints. Checkout creation (`POST /payments/razorpay/orders` and
+`POST /payments/stripe/sessions`) also requires a verified email address. Unverified
+accounts get `403`. Order amounts and currency are loaded from the database; clients
+cannot set the purchase price.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|

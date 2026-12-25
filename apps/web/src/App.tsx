@@ -32,6 +32,8 @@ import {
   NotepadPage,
   ProfilePage,
   RequestsPage,
+  ResetPasswordPage,
+  VerifyEmailPage,
   SavedPage,
   SettingsPage,
   SubscriptionPage,
@@ -461,6 +463,8 @@ function AppContent() {
       <div className="login-shell">
         <Routes>
           <Route path="/login" element={<LoginPage onAuthenticated={() => setAuthenticated(true)} onNotify={notify} />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/space/draft/:token" element={<PublicDraftPage />} />
           <Route path="*" element={<Navigate to="/login" replace state={{ from: location }} />} />
         </Routes>
@@ -536,6 +540,8 @@ function AppContent() {
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/membership" element={<SubscriptionPage onCheckout={setCheckoutRequest} />} />
             <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
@@ -2387,6 +2393,8 @@ function CheckoutModal({ request, onClose, onCompleted }: {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [code, setCode] = useState('');
   const [options, setOptions] = useState<PaymentOptions | null>(null);
   const [provider, setProvider] = useState<'razorpay' | 'stripe'>('razorpay');
   const [currency, setCurrency] = useState<'USD' | 'INR'>('USD');
@@ -2423,13 +2431,43 @@ function CheckoutModal({ request, onClose, onCompleted }: {
         body: JSON.stringify({ email, password }),
       });
       if (!response.ok) throw new Error(await responseError(response));
-      const tokens = await response.json() as AuthTokens;
-      window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
-      window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
+      const result = await response.json() as AuthTokens & { twoFactorRequired?: boolean; challengeToken?: string };
+      if (result.twoFactorRequired && result.challengeToken) {
+        setChallengeToken(result.challengeToken);
+        setCode('');
+        setBusy(false);
+        return;
+      }
+      if (!result.accessToken || !result.refreshToken) throw new Error('The server returned an invalid sign-in response.');
+      window.sessionStorage.setItem('readsphere-access-token', result.accessToken);
+      window.sessionStorage.setItem('readsphere-refresh-token', result.refreshToken);
       setAuthenticated(true);
       setBusy(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not sign in.');
+      setBusy(false);
+    }
+  };
+  const verifyCode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch('/auth/2fa/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken, code }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const tokens = await response.json() as AuthTokens;
+      window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
+      window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
+      setChallengeToken('');
+      setCode('');
+      setAuthenticated(true);
+      setBusy(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not verify the code.');
       setBusy(false);
     }
   };
@@ -2525,14 +2563,21 @@ function CheckoutModal({ request, onClose, onCompleted }: {
           >
             <span aria-hidden="true">G</span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
           </button>
-          <form className="checkout-form" onSubmit={(event) => void authenticate(event)}>
-            <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-            <label>Password<input required type="password" minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-            <button className="button button-dark" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in to continue' : 'Create account'}</button>
-          </form>
-          <button className="checkout-switch" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
-            {mode === 'login' ? 'New reader? Create an account' : 'Already have an account? Sign in'}
-          </button>
+          {challengeToken ? <form className="checkout-form" onSubmit={(event) => void verifyCode(event)}>
+            <p>Enter the 6-digit code from your authenticator app or a backup code.</p>
+            <label>Authentication code<input required autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="123456" /></label>
+            <button className="button button-dark" disabled={busy}>{busy ? 'Please wait…' : 'Verify and continue'}</button>
+            <button type="button" className="checkout-switch" onClick={() => { setChallengeToken(''); setCode(''); setError(''); }}>Use a different account</button>
+          </form> : <>
+            <form className="checkout-form" onSubmit={(event) => void authenticate(event)}>
+              <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+              <label>Password<input required type="password" minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+              <button className="button button-dark" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in to continue' : 'Create account'}</button>
+            </form>
+            <button className="checkout-switch" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
+              {mode === 'login' ? 'New reader? Create an account' : 'Already have an account? Sign in'}
+            </button>
+          </>}
         </> : <>
           <p>Choose a payment provider. Available methods depend on provider and currency.</p>
           <div className="checkout-providers">

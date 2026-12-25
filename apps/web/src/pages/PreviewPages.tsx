@@ -2121,11 +2121,187 @@ export function ProfilePage() {
 
 export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean; onDarkModeChange: (enabled: boolean) => void }) {
   const [enabled, setEnabled] = useState(() => stored('readsphere-settings', { reminders: true, analytics: false, largeText: false }));
-  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
-  const [verificationCode, setVerificationCode] = useState('');
   const toggle = (key: keyof typeof enabled) => { const next = { ...enabled, [key]: !enabled[key] }; setEnabled(next); save('readsphere-settings', next); };
   return <div className="listing-page feature-page"><PageIntro label="MAKE IT YOURS" title="Settings" description="Reading preferences, payouts and account security." /><DemoLabel />
-    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} /><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><PayoutSettingsCard /></div>
+    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} /><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /></div>
+  </div>;
+}
+
+export function VerifyEmailPage() {
+  const location = useLocation();
+  const token = new URLSearchParams(location.search).get('token') ?? '';
+  const [status, setStatus] = useState<'busy' | 'done' | 'error'>(token ? 'busy' : 'error');
+  const [message, setMessage] = useState(token ? 'Verifying your email address…' : 'This verification link is missing a token.');
+  const started = useRef(false);
+  useEffect(() => {
+    if (!token || started.current) return;
+    started.current = true;
+    fetch(`${import.meta.env.VITE_API_URL || ''}/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await responseError(response));
+        const result = await response.json() as { message?: string };
+        setStatus('done');
+        setMessage(result.message || 'Your email address is verified.');
+      })
+      .catch((cause: unknown) => {
+        setStatus('error');
+        setMessage(errorText(cause, 'This verification link is invalid or has expired.'));
+      });
+  }, [token]);
+  return <main className="login-screen">
+    <Link className="brand login-brand" to="/" aria-label="ReadSphere"><span className="brand-mark"><Icon name="book" size={22} /></span><span className="brand-name">readsphere<span>.</span></span></Link>
+    <div className="login-content">
+      <div className="login-copy"><span className="eyebrow">EMAIL VERIFICATION</span><h1>{status === 'done' ? 'Email verified.' : status === 'error' ? 'Could not verify email.' : 'Checking your link…'}</h1><p>{message}</p></div>
+      <div className="auth-preview"><div className="auth-methods">
+        {status === 'error' && <p className="login-error" role="alert">{message}</p>}
+        {status === 'done' && <p className="form-success" role="status">{message}</p>}
+        <Link className="button button-dark" to="/">Continue to ReadSphere <span>↗</span></Link>
+        <Link className="auth-switch" to="/settings">Account security settings</Link>
+      </div></div>
+    </div>
+  </main>;
+}
+
+export function ResetPasswordPage() {
+  const location = useLocation();
+  const token = new URLSearchParams(location.search).get('token') ?? '';
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    if (password !== confirm) { setError('The passwords do not match.'); return; }
+    setBusy(true);
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, password }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as { message?: string };
+      setDone(result.message || 'Your password was changed. Sign in with the new password.');
+      setPassword('');
+      setConfirm('');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not reset your password.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <main className="login-screen">
+    <Link className="brand login-brand" to="/" aria-label="ReadSphere"><span className="brand-mark"><Icon name="book" size={22} /></span><span className="brand-name">readsphere<span>.</span></span></Link>
+    <div className="login-content">
+      <div className="login-copy"><span className="eyebrow">PASSWORD RESET</span><h1>{done ? 'Password changed.' : 'Choose a new password.'}</h1><p>{done || 'Use at least 10 characters. Other signed-in devices will be signed out.'}</p></div>
+      <div className="auth-preview"><div className="auth-methods">
+        {done ? <>
+          <p className="form-success" role="status">{done}</p>
+          <Link className="button button-dark" to="/login">Sign in <span>↗</span></Link>
+        </> : !token ? <p className="login-error" role="alert">This reset link is missing a token.</p> : <form onSubmit={(event) => void submit(event)}>
+          <label>New password<input required type="password" minLength={10} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" /></label>
+          <label>Confirm password<input required type="password" minLength={10} autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="Repeat the password" /></label>
+          {error && <p className="login-error" role="alert">{error}</p>}
+          <button className="button button-dark" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Change password'} <span>↗</span></button>
+          <Link className="auth-switch" to="/login">Back to sign in</Link>
+        </form>}
+      </div></div>
+    </div>
+  </main>;
+}
+
+function AccountSecurityCard() {
+  const [profile, setProfile] = useState<{ email: string; emailVerified: boolean; twoFactorEnabled: boolean } | null>(null);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  const [disableCode, setDisableCode] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<{ email: string; emailVerified?: boolean; twoFactorEnabled?: boolean }>('/me/profile')
+      .then((result) => {
+        if (!active) return;
+        setProfile({
+          email: result.email,
+          emailVerified: Boolean(result.emailVerified),
+          twoFactorEnabled: Boolean(result.twoFactorEnabled),
+        });
+      })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load account security.')); });
+    return () => { active = false; };
+  }, []);
+  const resend = async () => {
+    setBusy('resend'); setStatus(''); setError('');
+    try {
+      const result = await apiJson<{ message?: string }>('/auth/verify-email/resend', { method: 'POST' });
+      setStatus(result.message || 'We sent a new verification link.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not send the verification email.'));
+    } finally { setBusy(''); }
+  };
+  const startSetup = async () => {
+    setBusy('setup'); setStatus(''); setError(''); setBackupCodes([]);
+    try {
+      const result = await apiJson<{ secret: string; otpauthUrl: string }>('/auth/2fa/setup', { method: 'POST' });
+      setSetup(result);
+    } catch (cause) {
+      setError(errorText(cause, 'Could not start two-factor setup.'));
+    } finally { setBusy(''); }
+  };
+  const enable = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy('enable'); setStatus(''); setError('');
+    try {
+      const result = await apiJson<{ backupCodes: string[] }>('/auth/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+      setBackupCodes(result.backupCodes ?? []);
+      setSetup(null); setCode('');
+      setProfile((current) => current ? { ...current, twoFactorEnabled: true } : current);
+      setStatus('Two-factor authentication is on. Save your backup codes in a safe place.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not turn on two-factor authentication.'));
+    } finally { setBusy(''); }
+  };
+  const disable = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy('disable'); setStatus(''); setError('');
+    try {
+      await apiJson('/auth/2fa/disable', { method: 'POST', body: JSON.stringify({ code: disableCode }) });
+      setProfile((current) => current ? { ...current, twoFactorEnabled: false } : current);
+      setDisableCode(''); setBackupCodes([]);
+      setStatus('Two-factor authentication is off.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not turn off two-factor authentication.'));
+    } finally { setBusy(''); }
+  };
+  return <div className="security-card account-security-card">
+    <span className="eyebrow">ACCOUNT SECURITY</span>
+    <h3>Email verification and two-factor authentication</h3>
+    {profile && <p>Signed in as <strong>{profile.email}</strong>. {profile.emailVerified ? 'Your email address is verified.' : 'Verify your email address before you buy, rent, or subscribe.'}</p>}
+    {profile && !profile.emailVerified && <button type="button" className="button button-dark" disabled={Boolean(busy)} onClick={() => void resend()}>{busy === 'resend' ? 'Sending…' : 'Resend verification email'}</button>}
+    {profile?.twoFactorEnabled ? <form className="profile-form" onSubmit={(event) => void disable(event)}>
+      <p>Two-factor authentication is on for this account.</p>
+      <label>Authenticator or backup code<input required value={disableCode} onChange={(event) => setDisableCode(event.target.value)} placeholder="123456 or backup code" autoComplete="one-time-code" /></label>
+      <button className="button button-outline" type="submit" disabled={Boolean(busy)}>{busy === 'disable' ? 'Checking…' : 'Turn off two-factor'}</button>
+    </form> : profile && !setup ? <button type="button" className="button button-dark" disabled={Boolean(busy)} onClick={() => void startSetup()}>{busy === 'setup' ? 'Preparing…' : 'Set up two-factor authentication'}</button> : null}
+    {setup && <form className="profile-form" onSubmit={(event) => void enable(event)}>
+      <p>Add this secret to your authenticator app, then enter the 6-digit code.</p>
+      <p><strong>{setup.secret}</strong></p>
+      <p className="payout-field-note"><a href={setup.otpauthUrl}>Open in your authenticator app</a></p>
+      <label>Authentication code<input required value={code} onChange={(event) => setCode(event.target.value)} placeholder="123456" inputMode="numeric" autoComplete="one-time-code" /></label>
+      <div className="payout-form-actions"><button className="button button-dark" type="submit" disabled={Boolean(busy)}>{busy === 'enable' ? 'Checking…' : 'Turn on two-factor'}</button><button type="button" className="button button-outline" onClick={() => { setSetup(null); setCode(''); }}>Cancel</button></div>
+    </form>}
+    {backupCodes.length > 0 && <div className="two-factor-backup-codes"><p>Backup codes. Each code works once. Save them now; they are shown only once.</p><ul>{backupCodes.map((backupCode) => <li key={backupCode}><code>{backupCode}</code></li>)}</ul></div>}
+    {status && <p className="form-success" role="status">{status}</p>}
+    {error && <p className="login-error" role="alert">{error}</p>}
   </div>;
 }
 
@@ -2333,10 +2509,13 @@ function SettingToggle({ title, description, enabled, onToggle }: { title: strin
 }
 
 export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () => void; onNotify: (message: string) => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const googleErrorHandled = useRef(false);
   const location = useLocation();
@@ -2383,11 +2562,31 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
     window.location.assign(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
   };
 
+  const finishSignIn = (tokens: { accessToken: string; refreshToken: string }, message?: string) => {
+    window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
+    window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
+    onAuthenticated();
+    if (message) onNotify(message);
+    navigate(returnTo, { replace: true });
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
+    setNotice('');
     setBusy(true);
     try {
+      if (mode === 'forgot') {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/auth/forgot-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        if (!response.ok) throw new Error(await responseError(response));
+        const result = await response.json() as { message?: string };
+        setMode('login');
+        setNotice(result.message || 'If an account exists for this email, we sent a reset link.');
+        return;
+      }
       const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/auth/${mode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2398,15 +2597,42 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
         const message = body?.message;
         throw new Error(Array.isArray(message) ? message.join(', ') : message || 'Authentication failed.');
       }
+      const result = await response.json() as {
+        accessToken?: string; refreshToken?: string; twoFactorRequired?: boolean;
+        challengeToken?: string; message?: string;
+      };
+      if (result.twoFactorRequired && result.challengeToken) {
+        setChallengeToken(result.challengeToken);
+        setCode('');
+        setNotice('Enter the 6-digit code from your authenticator app or a backup code.');
+        return;
+      }
+      if (!result.accessToken || !result.refreshToken) throw new Error('The server returned an invalid sign-in response.');
+      finishSignIn({ accessToken: result.accessToken, refreshToken: result.refreshToken }, mode === 'register' ? result.message : undefined);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not sign in.';
+      setError(message);
+      onNotify(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const verifyCode = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || ''}/auth/2fa/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken, code }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
       const tokens = await response.json() as { accessToken?: string; refreshToken?: string };
       if (!tokens.accessToken || !tokens.refreshToken) throw new Error('The server returned an invalid sign-in response.');
-      window.sessionStorage.setItem('readsphere-access-token', tokens.accessToken);
-      window.sessionStorage.setItem('readsphere-refresh-token', tokens.refreshToken);
-      onAuthenticated();
-      navigate(returnTo, { replace: true });
+      finishSignIn({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not sign in.');
-      onNotify(cause instanceof Error ? cause.message : 'Could not sign in.');
+      setError(cause instanceof Error ? cause.message : 'Could not verify the code.');
     } finally {
       setBusy(false);
     }
@@ -2417,20 +2643,33 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
       <span className="brand-name">readsphere<span>.</span></span>
     </Link>
     <div className="login-content">
-      <div className="login-copy"><span className="eyebrow">YOUR READING LIFE</span><h1>{mode === 'login' ? 'Welcome back.' : 'Make room for stories.'}</h1><p>Sign in to keep your shelf, notes, and reading progress together.</p></div>
+      <div className="login-copy"><span className="eyebrow">YOUR READING LIFE</span><h1>{mode === 'login' ? 'Welcome back.' : mode === 'register' ? 'Make room for stories.' : 'Reset your password.'}</h1><p>{mode === 'forgot' ? 'Enter your email and we will send a reset link.' : 'Sign in to keep your shelf, notes, and reading progress together.'}</p></div>
       <div className="auth-preview">
         <div className="auth-methods">
           <button className="google-login" type="button" onClick={startGoogleSignIn} disabled={busy}>
             <span aria-hidden="true">G</span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
           </button>
           <div className="auth-divider"><span>OR CONTINUE WITH EMAIL</span></div>
-          <form onSubmit={(event) => void submit(event)}>
+          {challengeToken ? <form onSubmit={(event) => void verifyCode(event)}>
+            <label>Authentication code<input required inputMode="text" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="123456 or backup code" /></label>
+            {notice && <p className="login-notice" role="status">{notice}</p>}
+            {error && <p className="login-error" role="alert">{error}</p>}
+            <button className="button button-dark" type="submit" disabled={busy}>{busy ? 'Please wait…' : 'Verify and sign in'} <span>↗</span></button>
+            <button className="auth-switch" type="button" onClick={() => { setChallengeToken(''); setCode(''); setError(''); setNotice(''); }}>Use a different account</button>
+          </form> : mode === 'forgot' ? <form onSubmit={(event) => void submit(event)}>
+            <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
+            {error && <p className="login-error" role="alert">{error}</p>}
+            <button className="button button-dark" type="submit" disabled={busy}>{busy ? 'Please wait…' : 'Send reset link'} <span>↗</span></button>
+            <button className="auth-switch" type="button" onClick={() => { setError(''); setNotice(''); setMode('login'); }}>Back to sign in</button>
+          </form> : <form onSubmit={(event) => void submit(event)}>
             <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
             <label>Password<input required type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" minLength={10} /></label>
+            {notice && <p className="login-notice" role="status">{notice}</p>}
             {error && <p className="login-error" role="alert">{error}</p>}
             <button className="button button-dark" type="submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'} <span>↗</span></button>
-          </form>
-          <button className="auth-switch" type="button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login'); }}>{mode === 'login' ? 'New to ReadSphere? Create an account' : 'Already have an account? Sign in'}</button>
+            {mode === 'login' && <button className="auth-switch" type="button" onClick={() => { setError(''); setNotice(''); setMode('forgot'); }}>Forgot password?</button>}
+          </form>}
+          {!challengeToken && mode !== 'forgot' && <button className="auth-switch" type="button" onClick={() => { setError(''); setNotice(''); setMode(mode === 'login' ? 'register' : 'login'); }}>{mode === 'login' ? 'New to ReadSphere? Create an account' : 'Already have an account? Sign in'}</button>}
         </div>
         <div className="auth-note"><span className="studio-decoration"><Icon name="book" size={27} /></span><span className="eyebrow">YOUR SPACE, YOUR PACE</span><p>Your reading notes and private writing belong to you.</p><small>Sign in or create an account to enter ReadSphere.</small></div>
       </div>

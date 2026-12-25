@@ -8,6 +8,9 @@ import { JwtStrategy } from './jwt.strategy';
 import { PrismaModule } from '../prisma/prisma.module';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
+import { VerifiedEmailGuard } from './verified-email.guard';
+import { AuthThrottleService } from './auth-throttle.service';
+import { MailService } from './mail.service';
 
 @Module({
   imports: [
@@ -22,8 +25,16 @@ import { RolesGuard } from './roles.guard';
     }),
     PrismaModule,
   ],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard, RolesGuard],
+  providers: [
+    AuthService,
+    AuthThrottleService,
+    MailService,
+    JwtStrategy,
+    JwtAuthGuard,
+    RolesGuard,
+    VerifiedEmailGuard,
+  ],
   controllers: [AuthController],
-  exports: [AuthService, JwtAuthGuard, RolesGuard],
+  exports: [AuthService, AuthThrottleService, MailService, JwtAuthGuard, RolesGuard, VerifiedEmailGuard],
 })
 export class AuthModule {}

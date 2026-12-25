@@ -1,12 +1,35 @@
-import { Controller, Post, Get, Body, UnauthorizedException, ForbiddenException, ServiceUnavailableException, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Post,
+  Query,
+  Req,
+  Res,
+  ServiceUnavailableException,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request, Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { AuthService } from './auth.service';
+import { AuthThrottleService } from './auth-throttle.service';
+import { JwtAuthGuard } from './jwt-auth.guard';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { LogoutDto } from './dto/logout.dto';
+import {
+  EnableTwoFactorDto,
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  VerifyEmailDto,
+  VerifyTwoFactorDto,
+} from './dto/security.dto';
+
+type AuthedRequest = Request & { user: { id: string; email: string } };
 
 @Controller('auth')
 export class AuthController {
@@ -15,20 +38,66 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly config: ConfigService,
+    private readonly throttle: AuthThrottleService,
   ) {}
 
   @Post('register')
-  async register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
+  async register(@Body() dto: RegisterDto, @Req() request: Request) {
+    this.throttle.consume(
+      `register:${this.clientIp(request)}`,
+      this.configNumber('AUTH_RATE_LIMIT_PER_15_MIN', 10),
+      15 * 60 * 1000,
+    );
+    return this.authService.register(dto, this.clientIp(request));
   }
 
   @Post('login')
-  async login(@Body() dto: LoginDto) {
-    const user = await this.authService.validateUser(dto.email, dto.password);
-    if (!user) {
-      throw new UnauthorizedException('Invalid email or password');
-    }
-    return this.authService.login(user.id, user.email);
+  async login(@Body() dto: LoginDto, @Req() request: Request) {
+    return this.authService.loginWithPassword(dto, this.clientIp(request));
+  }
+
+  @Post('verify-email')
+  verifyEmail(@Body() dto: VerifyEmailDto, @Req() request: Request) {
+    return this.authService.verifyEmail(dto, this.clientIp(request));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('verify-email/resend')
+  resendVerification(@Req() request: AuthedRequest) {
+    return this.authService.resendVerification(request.user.id);
+  }
+
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto, @Req() request: Request) {
+    return this.authService.forgotPassword(dto, this.clientIp(request));
+  }
+
+  @Post('reset-password')
+  resetPassword(@Body() dto: ResetPasswordDto, @Req() request: Request) {
+    return this.authService.resetPassword(dto, this.clientIp(request));
+  }
+
+  @Post('2fa/verify')
+  verifyTwoFactor(@Body() dto: VerifyTwoFactorDto, @Req() request: Request) {
+    return this.authService.verifyTwoFactor(dto, this.clientIp(request));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('2fa/setup')
+  setupTwoFactor(@Req() request: AuthedRequest) {
+    return this.authService.setupTwoFactor(request.user.id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('2fa/enable')
+  enableTwoFactor(@Req() request: AuthedRequest, @Body() dto: EnableTwoFactorDto) {
+    return this.authService.enableTwoFactor(request.user.id, dto, this.clientIp(request));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('2fa/disable')
+  disableTwoFactor(@Req() request: AuthedRequest, @Body() dto: EnableTwoFactorDto) {
+    return this.authService.disableTwoFactor(request.user.id, dto, this.clientIp(request));
   }
 
   @Get('google')
@@ -96,6 +165,15 @@ export class AuthController {
   @Post('logout')
   async logout(@Body() dto: LogoutDto) {
     return this.authService.logout(dto);
+  }
+
+  private clientIp(request: Request) {
+    return request.ip || request.socket?.remoteAddress || 'unknown';
+  }
+
+  private configNumber(name: string, fallback: number) {
+    const value = Number(this.config.get<string>(name));
+    return Number.isFinite(value) && value > 0 ? value : fallback;
   }
 
   private safeReturnTo(returnTo?: string) {
