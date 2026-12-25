@@ -89,4 +89,9 @@ export class SpaceController {
   getMyActivity(@Req() req: AuthedRequest) {
     return this.space.getMyActivity(req.user.id);
   }
+
+  @Get('me/earnings')
+  getMyEarnings(@Req() req: AuthedRequest) {
+    return this.space.getMyEarnings(req.user.id);
+  }
 }

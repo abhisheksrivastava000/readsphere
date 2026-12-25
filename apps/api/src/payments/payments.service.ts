@@ -14,18 +14,32 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   RENTAL_DAYS,
   SUBSCRIPTION_PLANS,
+  amountForCurrency,
+  authorEarningsCents,
+  normalizeCurrency,
+  platformFeeCents,
+  pricePair,
   estimateWordCount,
   rentalQuoteCents,
   type SubscriptionPlanId,
+  type SupportedCurrency,
 } from './pricing';
+import { articleRequiresPayment } from '../space/article-access';
+import {
+  loadSellerPayoutProfile,
+  readSellerKeys,
+  type SellerPaymentKeys,
+} from './seller-payouts';
 
 type Buyer = { id: string; email: string };
-type CheckoutKind = 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION';
+type CheckoutKind = 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION' | 'ARTICLE';
 export type CheckoutInput = {
   bookId?: string;
+  articleId?: string;
   kind?: CheckoutKind;
   days?: number;
   plan?: SubscriptionPlanId;
+  currency?: SupportedCurrency;
 };
 type RazorpayOrder = { id: string };
 type RazorpayPayment = {
@@ -37,11 +51,23 @@ type RazorpayPayment = {
 type CheckoutTarget = {
   kind: CheckoutKind;
   bookId: string | null;
+  articleId: string | null;
+  sellerId: string | null;
   bookTitle: string;
   amountCents: number;
   currency: string;
   days: number | null;
   plan: SubscriptionPlanId | null;
+};
+type PayoutProvider = 'RAZORPAY' | 'STRIPE';
+type PayoutMode = 'DIRECT' | 'SELLER_KEYS';
+type PayoutDestination = {
+  provider: PayoutProvider;
+  mode: PayoutMode;
+  accountId: string | null;
+  authorShareCents: number;
+  platformFeeCents: number;
+  sellerKeys: SellerPaymentKeys | null;
 };
 
 @Injectable()
@@ -69,14 +95,16 @@ export class PaymentsService {
   }
 
   async createRazorpayOrder(buyer: Buyer, input: CheckoutInput = { bookId: undefined }) {
-    const keyId = this.config.get<string>('RAZORPAY_KEY_ID');
-    const keySecret = this.config.get<string>('RAZORPAY_KEY_SECRET');
+    const target = await this.resolveCheckout(input);
+    await this.assertCanBuy(buyer.id, target);
+    const payout = await this.resolvePayout(target, 'RAZORPAY');
+    const sellerKeys = payout?.mode === 'SELLER_KEYS' ? payout.sellerKeys : null;
+    const keyId = sellerKeys?.razorpayKeyId || this.config.get<string>('RAZORPAY_KEY_ID');
+    const keySecret = sellerKeys?.razorpayKeySecret || this.config.get<string>('RAZORPAY_KEY_SECRET');
     if (!keyId || !keySecret) {
       throw new ServiceUnavailableException('Razorpay is not configured.');
     }
 
-    const target = await this.resolveCheckout(input);
-    await this.assertCanBuy(buyer.id, target);
     const pending = await this.findPendingOrder(buyer.id, target);
     if (pending) {
       this.assertPendingMatches(pending, target, 'RAZORPAY');
@@ -91,9 +119,26 @@ export class PaymentsService {
         keyId,
         bookTitle: target.bookTitle,
         kind: target.kind,
+        articleId: target.articleId,
       };
     }
-    const order = await this.createPendingOrder(buyer.id, 'RAZORPAY', target);
+    const order = await this.createPendingOrder(buyer.id, 'RAZORPAY', target, payout);
+    const orderBody: Record<string, unknown> = {
+      amount: target.amountCents,
+      currency: target.currency,
+      receipt: order.id,
+      payment_capture: 1,
+    };
+    if (payout?.mode === 'DIRECT' && payout.accountId && payout.authorShareCents > 0) {
+      orderBody.transfers = [
+        {
+          account: payout.accountId,
+          amount: payout.authorShareCents,
+          currency: target.currency,
+          notes: { payment_order_id: order.id },
+        },
+      ];
+    }
 
     try {
       const response = await fetch('https://api.razorpay.com/v1/orders', {
@@ -102,12 +147,7 @@ export class PaymentsService {
           Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          amount: target.amountCents,
-          currency: target.currency,
-          receipt: order.id,
-          payment_capture: 1,
-        }),
+        body: JSON.stringify(orderBody),
       });
       const result = (await response.json()) as RazorpayOrder & {
         error?: { description?: string };
@@ -129,6 +169,7 @@ export class PaymentsService {
         keyId,
         bookTitle: target.bookTitle,
         kind: target.kind,
+        articleId: target.articleId,
       };
     } catch (error) {
       await this.prisma.paymentOrder.update({
@@ -143,20 +184,30 @@ export class PaymentsService {
     userId: string,
     input: { orderId: string; paymentId: string; signature: string },
   ) {
-    const keySecret = this.config.get<string>('RAZORPAY_KEY_SECRET');
-    if (!keySecret) {
-      throw new ServiceUnavailableException('Razorpay is not configured.');
-    }
-    const keyId = this.config.get<string>('RAZORPAY_KEY_ID');
-    if (!keyId) throw new ServiceUnavailableException('Razorpay is not configured.');
     const order = await this.prisma.paymentOrder.findFirst({
       where: {
         providerOrderId: input.orderId,
         provider: 'RAZORPAY',
         userId,
       },
+      select: {
+        id: true,
+        amountCents: true,
+        currency: true,
+        sellerId: true,
+        payoutMode: true,
+      },
     });
     if (!order) throw new NotFoundException('Payment order not found.');
+    const sellerKeys =
+      order.payoutMode === 'SELLER_KEYS'
+        ? await this.getSellerKeys(order.sellerId, 'RAZORPAY')
+        : null;
+    const keyId = sellerKeys?.razorpayKeyId || this.config.get<string>('RAZORPAY_KEY_ID');
+    const keySecret = sellerKeys?.razorpayKeySecret || this.config.get<string>('RAZORPAY_KEY_SECRET');
+    if (!keyId || !keySecret) {
+      throw new ServiceUnavailableException('Razorpay is not configured.');
+    }
 
     const expected = createHmac('sha256', keySecret)
       .update(`${input.orderId}|${input.paymentId}`)
@@ -194,12 +245,21 @@ export class PaymentsService {
   }
 
   async createStripeSession(buyer: Buyer, input: CheckoutInput = { bookId: undefined }) {
-    const stripe = this.getStripe();
-    if (!this.config.get<string>('STRIPE_WEBHOOK_SECRET')) {
-      throw new ServiceUnavailableException('Stripe webhook is not configured.');
-    }
     const target = await this.resolveCheckout(input);
     await this.assertCanBuy(buyer.id, target);
+    const payout = await this.resolvePayout(target, 'STRIPE');
+    const sellerKeys = payout?.mode === 'SELLER_KEYS' ? payout.sellerKeys : null;
+    const platformKey = this.config.get<string>('STRIPE_SECRET_KEY');
+    if (!sellerKeys?.stripeRestrictedKey && !platformKey) {
+      throw new ServiceUnavailableException('Stripe is not configured.');
+    }
+    const webhookSecret = sellerKeys?.stripeWebhookSecret || this.config.get<string>('STRIPE_WEBHOOK_SECRET');
+    if (!webhookSecret) {
+      throw new ServiceUnavailableException('Stripe webhook is not configured.');
+    }
+    const stripe = sellerKeys?.stripeRestrictedKey
+      ? this.getStripeWithKey(sellerKeys.stripeRestrictedKey)
+      : this.getStripe();
     const pending = await this.findPendingOrder(buyer.id, target);
     if (pending) {
       this.assertPendingMatches(pending, target, 'STRIPE');
@@ -216,14 +276,14 @@ export class PaymentsService {
         data: { status: 'FAILED' },
       });
     }
-    const order = await this.createPendingOrder(buyer.id, 'STRIPE', target);
+    const order = await this.createPendingOrder(buyer.id, 'STRIPE', target, payout);
 
     try {
       const webBaseUrl = (
         this.config.get<string>('WEB_BASE_URL') || 'http://localhost:5173'
       ).replace(/\/+$/, '');
-      const cancelPath = target.bookId ? `/book/${target.bookId}` : '/membership';
-      const session = await stripe.checkout.sessions.create({
+      const cancelPath = target.bookId ? `/book/${target.bookId}` : target.articleId ? '/space' : '/membership';
+      const sessionParams: Stripe.Checkout.SessionCreateParams = {
         mode: 'payment',
         expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
         customer_email: buyer.email,
@@ -240,7 +300,14 @@ export class PaymentsService {
         metadata: { paymentOrderId: order.id, userId: buyer.id },
         success_url: `${webBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${webBaseUrl}${cancelPath}?checkout=cancelled`,
-      });
+      };
+      if (payout?.mode === 'DIRECT' && payout.accountId) {
+        sessionParams.payment_intent_data = {
+          transfer_data: { destination: payout.accountId },
+          ...(payout.platformFeeCents > 0 ? { application_fee_amount: payout.platformFeeCents } : {}),
+        };
+      }
+      const session = await stripe.checkout.sessions.create(sessionParams);
       if (!session.url) {
         throw new ServiceUnavailableException('Stripe did not return a checkout URL.');
       }
@@ -259,21 +326,30 @@ export class PaymentsService {
   }
 
   async verifyStripeSession(userId: string, sessionId: string) {
-    const stripe = this.getStripe();
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
-    const orderId = session.metadata?.paymentOrderId;
-    if (!orderId || session.metadata?.userId !== userId) {
-      throw new UnauthorizedException('This checkout session does not belong to you.');
-    }
     const order = await this.prisma.paymentOrder.findFirst({
       where: {
-        id: orderId,
-        providerOrderId: session.id,
+        providerOrderId: sessionId,
         provider: 'STRIPE',
         userId,
       },
+      select: {
+        id: true,
+        sellerId: true,
+        payoutMode: true,
+      },
     });
     if (!order) throw new NotFoundException('Payment order not found.');
+    const sellerKeys =
+      order.payoutMode === 'SELLER_KEYS'
+        ? await this.getSellerKeys(order.sellerId, 'STRIPE')
+        : null;
+    const stripe = sellerKeys?.stripeRestrictedKey
+      ? this.getStripeWithKey(sellerKeys.stripeRestrictedKey)
+      : this.getStripe();
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.metadata?.paymentOrderId !== order.id || session.metadata?.userId !== userId) {
+      throw new UnauthorizedException('This checkout session does not belong to you.');
+    }
     if (session.payment_status !== 'paid') {
       return { paid: false, pending: true };
     }
@@ -281,14 +357,45 @@ export class PaymentsService {
   }
 
   async handleStripeWebhook(rawBody: Buffer, signature?: string) {
-    const webhookSecret = this.config.get<string>('STRIPE_WEBHOOK_SECRET');
-    if (!webhookSecret) {
-      throw new ServiceUnavailableException('Stripe webhook is not configured.');
-    }
     if (!Buffer.isBuffer(rawBody) || !signature) {
       throw new BadRequestException('Invalid Stripe webhook request.');
     }
-    const stripe = this.getStripe();
+    let parsed: {
+      data?: { object?: { id?: string; metadata?: { paymentOrderId?: string } } };
+    };
+    try {
+      parsed = JSON.parse(rawBody.toString('utf8')) as typeof parsed;
+    } catch {
+      throw new BadRequestException('Invalid Stripe webhook payload.');
+    }
+    const object = parsed.data?.object;
+    let order: { id: string; sellerId: string | null; payoutMode: string } | null = null;
+    if (typeof object?.metadata?.paymentOrderId === 'string') {
+      order = await this.prisma.paymentOrder.findFirst({
+        where: { id: object.metadata.paymentOrderId, provider: 'STRIPE' },
+        select: { id: true, sellerId: true, payoutMode: true },
+      });
+    }
+    if (!order && typeof object?.id === 'string') {
+      order = await this.prisma.paymentOrder.findFirst({
+        where: { providerOrderId: object.id, provider: 'STRIPE' },
+        select: { id: true, sellerId: true, payoutMode: true },
+      });
+    }
+    const sellerKeys =
+      order?.payoutMode === 'SELLER_KEYS'
+        ? await this.getSellerKeys(order.sellerId, 'STRIPE')
+        : null;
+    const webhookSecret = sellerKeys?.stripeWebhookSecret || this.config.get<string>('STRIPE_WEBHOOK_SECRET');
+    if (!webhookSecret) {
+      throw new ServiceUnavailableException('Stripe webhook is not configured.');
+    }
+    const stripe = sellerKeys?.stripeRestrictedKey
+      ? this.getStripeWithKey(sellerKeys.stripeRestrictedKey)
+      : this.config.get<string>('STRIPE_SECRET_KEY')
+        ? this.getStripe()
+        : null;
+    if (!stripe) throw new ServiceUnavailableException('Stripe is not configured.');
     let event: Stripe.Event;
     try {
       event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
@@ -312,19 +419,9 @@ export class PaymentsService {
   }
 
   async handleRazorpayWebhook(rawBody: Buffer, signature?: string) {
-    const webhookSecret = this.config.get<string>('RAZORPAY_WEBHOOK_SECRET');
-    if (!webhookSecret) {
-      throw new ServiceUnavailableException('Razorpay webhook is not configured.');
-    }
     if (!Buffer.isBuffer(rawBody) || !signature) {
       throw new BadRequestException('Invalid Razorpay webhook request.');
     }
-    const expected = createHmac('sha256', webhookSecret).update(rawBody).digest();
-    const supplied = Buffer.from(signature, 'hex');
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-      throw new UnauthorizedException('Invalid Razorpay webhook signature.');
-    }
-
     let event: {
       event?: string;
       payload?: { payment?: { entity?: RazorpayPayment & { id: string } } };
@@ -334,14 +431,37 @@ export class PaymentsService {
     } catch {
       throw new BadRequestException('Invalid Razorpay webhook payload.');
     }
+    const paymentOrderId = event.payload?.payment?.entity?.order_id;
+    const order = paymentOrderId
+      ? await this.prisma.paymentOrder.findFirst({
+          where: { providerOrderId: paymentOrderId, provider: 'RAZORPAY' },
+          select: {
+            id: true,
+            amountCents: true,
+            currency: true,
+            sellerId: true,
+            payoutMode: true,
+          },
+        })
+      : null;
+    const sellerKeys =
+      order?.payoutMode === 'SELLER_KEYS'
+        ? await this.getSellerKeys(order.sellerId, 'RAZORPAY')
+        : null;
+    const webhookSecret = sellerKeys?.razorpayWebhookSecret || this.config.get<string>('RAZORPAY_WEBHOOK_SECRET');
+    if (!webhookSecret) {
+      throw new ServiceUnavailableException('Razorpay webhook is not configured.');
+    }
+    const expected = createHmac('sha256', webhookSecret).update(rawBody).digest();
+    const supplied = Buffer.from(signature, 'hex');
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      throw new UnauthorizedException('Invalid Razorpay webhook signature.');
+    }
     if (event.event === 'payment.captured') {
       const payment = event.payload?.payment?.entity;
       if (!payment?.id || !payment.order_id || payment.status !== 'captured') {
         throw new BadRequestException('Razorpay webhook is missing captured payment details.');
       }
-      const order = await this.prisma.paymentOrder.findFirst({
-        where: { providerOrderId: payment.order_id, provider: 'RAZORPAY' },
-      });
       if (!order) throw new NotFoundException('Payment order not found.');
       if (payment.amount !== order.amountCents || payment.currency !== order.currency) {
         throw new BadRequestException('Razorpay payment amount does not match the order.');
@@ -351,26 +471,113 @@ export class PaymentsService {
     return { received: true };
   }
 
+  async getOptionsForCheckout(
+    currency?: string,
+    input: { bookId?: string; articleId?: string } = {},
+  ) {
+    const options = this.getOptions(currency);
+    let sellerId: string | null = null;
+    if (input.articleId) {
+      const article = await this.prisma.article.findUnique({
+        where: { id: input.articleId },
+        select: { authorId: true },
+      });
+      sellerId = article?.authorId ?? null;
+    } else if (input.bookId) {
+      const project = await this.prisma.studioProject.findFirst({
+        where: { bookId: input.bookId },
+        select: { userId: true },
+      });
+      sellerId = project?.userId ?? null;
+    }
+    if (sellerId) {
+      const profile = await loadSellerPayoutProfile(this.prisma, sellerId);
+      const razorpayKeys = readSellerKeys(profile, this.config, 'RAZORPAY');
+      const stripeKeys = readSellerKeys(profile, this.config, 'STRIPE');
+      if (razorpayKeys?.razorpayKeyId && razorpayKeys.razorpayKeySecret) {
+        options.razorpay = true;
+      }
+      if (stripeKeys?.stripeRestrictedKey) {
+        options.stripe = true;
+        options.stripeUpi = normalizeCurrency(currency) === 'INR';
+      }
+    }
+    return options;
+  }
+
   private async resolveCheckout(input: CheckoutInput): Promise<CheckoutTarget> {
     const kind: CheckoutKind = input.kind ?? 'EBOOK';
-    if (!['EBOOK', 'RENT_EBOOK', 'RENT_AUDIO', 'AUDIOBOOK', 'SUBSCRIPTION'].includes(kind)) {
+    const requestedCurrency = input.currency ? normalizeCurrency(input.currency) : null;
+    if (!['EBOOK', 'RENT_EBOOK', 'RENT_AUDIO', 'AUDIOBOOK', 'SUBSCRIPTION', 'ARTICLE'].includes(kind)) {
       throw new BadRequestException('Unknown checkout type.');
+    }
+    if (kind === 'ARTICLE') {
+      if (!input.articleId) throw new BadRequestException('Article id is required.');
+      const article = await this.prisma.article.findUnique({
+        where: { id: input.articleId },
+        select: {
+          id: true,
+          authorId: true,
+          title: true,
+          status: true,
+          visibility: true,
+          body: true,
+          priceCents: true,
+          priceInrCents: true,
+          currency: true,
+        },
+      });
+      if (!article || article.status !== 'PUBLISHED') {
+        throw new NotFoundException('This article is not available for purchase.');
+      }
+      if (articleRequiresPayment(article) !== 'purchase') {
+        throw new BadRequestException('This article does not need a one-time purchase.');
+      }
+      if (!['USD', 'INR'].includes(article.currency)) {
+        throw new BadRequestException('This article uses an unsupported payment currency.');
+      }
+      const prices = pricePair(article.priceCents, article.priceInrCents, article.currency);
+      const currency = requestedCurrency ?? normalizeCurrency(article.currency);
+      const amountCents = amountForCurrency(prices, currency);
+      if (!Number.isInteger(amountCents) || amountCents <= 0) {
+        throw new BadRequestException('This article does not have a valid price.');
+      }
+      return {
+        kind,
+        bookId: null,
+        articleId: article.id,
+        sellerId: article.authorId,
+        bookTitle: article.title.trim() || 'Paid article',
+        amountCents,
+        currency,
+        days: null,
+        plan: null,
+      };
     }
     if (kind === 'SUBSCRIPTION') {
       const plan = input.plan ? SUBSCRIPTION_PLANS[input.plan] : undefined;
       if (!plan) throw new BadRequestException('Choose a valid subscription plan.');
+      const currency = requestedCurrency ?? 'USD';
       return {
         kind,
         bookId: null,
+        articleId: null,
+        sellerId: null,
         bookTitle: plan.name,
-        amountCents: plan.priceCents,
-        currency: plan.currency,
+        amountCents: currency === 'INR' ? plan.priceInrCents : plan.priceCents,
+        currency,
         days: null,
         plan: plan.id,
       };
     }
     if (!input.bookId) throw new BadRequestException('Book id is required.');
     const book = await this.getPurchasableBook(input.bookId, kind);
+    const currency = requestedCurrency ?? normalizeCurrency(book.currency);
+    const studioProject = await this.prisma.studioProject.findFirst({
+      where: { bookId: book.id },
+      select: { userId: true },
+    });
+    const sellerId = studioProject?.userId ?? null;
     const files = book.files;
     if (kind === 'RENT_EBOOK' || kind === 'RENT_AUDIO') {
       const days = Number(input.days);
@@ -378,41 +585,66 @@ export class PaymentsService {
         throw new BadRequestException('Rental period must be 7, 14 or 30 days.');
       }
       const isAudio = kind === 'RENT_AUDIO';
-      const fullPrice = isAudio ? book.audiobookPriceCents! : book.priceCents;
+      const prices = isAudio
+        ? pricePair(book.audiobookPriceCents ?? 0, book.audiobookPriceInrCents, book.currency)
+        : pricePair(book.priceCents, book.priceInrCents, book.currency);
+      const fullPrice = amountForCurrency(prices, currency);
       const words = estimateWordCount(files.reduce((sum, file) => sum + file.sizeBytes, 0));
       return {
         kind,
         bookId: book.id,
+        articleId: null,
+        sellerId,
         bookTitle: `${book.title} (${days}-day ${isAudio ? 'audiobook' : 'ebook'} rental)`,
         amountCents: rentalQuoteCents(fullPrice, words, days),
-        currency: book.currency,
+        currency,
         days,
         plan: null,
       };
     }
     if (kind === 'AUDIOBOOK') {
+      const prices = pricePair(book.audiobookPriceCents ?? 0, book.audiobookPriceInrCents, book.currency);
       return {
         kind,
         bookId: book.id,
+        articleId: null,
+        sellerId,
         bookTitle: `${book.title} audiobook`,
-        amountCents: book.audiobookPriceCents!,
-        currency: book.currency,
+        amountCents: amountForCurrency(prices, currency),
+        currency,
         days: null,
         plan: null,
       };
     }
+    const prices = pricePair(book.priceCents, book.priceInrCents, book.currency);
     return {
       kind,
       bookId: book.id,
+      articleId: null,
+      sellerId,
       bookTitle: book.title,
-      amountCents: book.priceCents,
-      currency: book.currency,
+      amountCents: amountForCurrency(prices, currency),
+      currency,
       days: null,
       plan: null,
     };
   }
 
   private async assertCanBuy(userId: string, target: CheckoutTarget) {
+    if (target.kind === 'ARTICLE' && target.articleId) {
+      const article = await this.prisma.article.findUnique({
+        where: { id: target.articleId },
+        select: { authorId: true },
+      });
+      if (article?.authorId === userId) {
+        throw new ConflictException('You cannot buy your own article.');
+      }
+      const purchase = await this.prisma.articlePurchase.findUnique({
+        where: { articleId_userId: { articleId: target.articleId, userId } },
+      });
+      if (purchase) throw new ConflictException('This article is already unlocked.');
+      return;
+    }
     if (target.kind === 'SUBSCRIPTION' || !target.bookId) return;
     const item = await this.prisma.libraryItem.findUnique({
       where: { userId_bookId: { userId, bookId: target.bookId } },
@@ -431,7 +663,9 @@ export class PaymentsService {
     return this.prisma.paymentOrder.findFirst({
       where: target.kind === 'SUBSCRIPTION'
         ? { userId, kind: 'SUBSCRIPTION', subscriptionPlan: target.plan, status: 'PENDING' }
-        : { userId, bookId: target.bookId, status: 'PENDING' },
+        : target.kind === 'ARTICLE'
+          ? { userId, kind: 'ARTICLE', articleId: target.articleId, status: 'PENDING' }
+          : { userId, bookId: target.bookId, status: 'PENDING' },
       select: {
         id: true,
         provider: true,
@@ -439,6 +673,7 @@ export class PaymentsService {
         amountCents: true,
         currency: true,
         kind: true,
+        articleId: true,
         rentalDays: true,
         subscriptionPlan: true,
       },
@@ -446,15 +681,17 @@ export class PaymentsService {
   }
 
   private assertPendingMatches(
-    pending: { provider: string; kind: string; rentalDays: number | null; subscriptionPlan: string | null },
+    pending: { provider: string; kind: string; articleId?: string | null; rentalDays: number | null; subscriptionPlan: string | null; currency: string },
     target: CheckoutTarget,
     provider: string,
   ) {
     if (
       pending.provider !== provider ||
       pending.kind !== target.kind ||
+      (pending.articleId ?? null) !== target.articleId ||
       (pending.rentalDays ?? null) !== target.days ||
-      (pending.subscriptionPlan ?? null) !== target.plan
+      (pending.subscriptionPlan ?? null) !== target.plan ||
+      pending.currency !== target.currency
     ) {
       throw new ConflictException('Another checkout for this item is already in progress.');
     }
@@ -472,24 +709,79 @@ export class PaymentsService {
       throw new BadRequestException('This book uses an unsupported payment currency.');
     }
     if (kind === 'AUDIOBOOK' || kind === 'RENT_AUDIO') {
-      if (!book.audiobookPriceCents || !Number.isInteger(book.audiobookPriceCents) || book.audiobookPriceCents <= 0) {
-        throw new BadRequestException('This book does not have a valid audiobook price.');
+      const prices = pricePair(book.audiobookPriceCents ?? 0, book.audiobookPriceInrCents, book.currency);
+      if (!book.audiobookPriceCents || prices.usdCents <= 0 || prices.inrCents <= 0) {
+        throw new BadRequestException('This book does not have a valid audiobook price in USD and INR.');
       }
-    } else if (!Number.isInteger(book.priceCents) || book.priceCents <= 0) {
-      throw new BadRequestException('This book does not have a valid purchase price.');
+    } else {
+      const prices = pricePair(book.priceCents, book.priceInrCents, book.currency);
+      if (prices.usdCents <= 0 || prices.inrCents <= 0) {
+        throw new BadRequestException('This book does not have a valid purchase price in USD and INR.');
+      }
     }
     return book;
   }
 
-  private async createPendingOrder(userId: string, provider: string, target: CheckoutTarget) {
+  private async resolvePayout(target: CheckoutTarget, provider: PayoutProvider): Promise<PayoutDestination | null> {
+    if (!target.sellerId) return null;
+    const profile = await loadSellerPayoutProfile(this.prisma, target.sellerId);
+    if (!profile) return null;
+    const sellerKeys = readSellerKeys(profile, this.config, provider);
+    const usableSellerKeys = provider === 'RAZORPAY'
+      ? Boolean(sellerKeys?.razorpayKeyId && sellerKeys.razorpayKeySecret)
+      : Boolean(sellerKeys?.stripeRestrictedKey);
+    if (sellerKeys && usableSellerKeys) {
+      return {
+        provider,
+        mode: 'SELLER_KEYS',
+        accountId: null,
+        authorShareCents: target.amountCents,
+        platformFeeCents: 0,
+        sellerKeys,
+      };
+    }
+    const accountId = (provider === 'RAZORPAY' ? profile.razorpayAccountId : profile.stripeAccountId)?.trim();
+    if (!accountId) return null;
+    if (provider === 'STRIPE' && profile.stripeOnboardingComplete === false) return null;
+    return {
+      provider,
+      mode: 'DIRECT',
+      accountId,
+      authorShareCents: authorEarningsCents(target.amountCents),
+      platformFeeCents: platformFeeCents(target.amountCents),
+      sellerKeys: null,
+    };
+  }
+
+  private async getSellerKeys(sellerId: string | null, provider: PayoutProvider) {
+    if (!sellerId) return null;
+    const profile = await loadSellerPayoutProfile(this.prisma, sellerId);
+    return readSellerKeys(profile, this.config, provider);
+  }
+
+  private async createPendingOrder(userId: string, provider: string, target: CheckoutTarget, payout: PayoutDestination | null) {
+    const creatorSale = Boolean(target.sellerId);
+    const authorEarnings = creatorSale
+      ? (payout?.authorShareCents ?? authorEarningsCents(target.amountCents))
+      : 0;
+    const platformFee = creatorSale
+      ? (payout?.platformFeeCents ?? platformFeeCents(target.amountCents))
+      : 0;
     try {
       return await this.prisma.paymentOrder.create({
         data: {
           userId,
           bookId: target.bookId,
+          articleId: target.articleId,
           kind: target.kind,
           rentalDays: target.days,
           subscriptionPlan: target.plan,
+          sellerId: target.sellerId,
+          authorEarningsCents: authorEarnings,
+          platformFeeCents: platformFee,
+          payoutProvider: payout?.provider ?? null,
+          payoutAccountId: payout?.accountId ?? null,
+          payoutMode: payout ? payout.mode : 'PLATFORM',
           provider,
           amountCents: target.amountCents,
           currency: target.currency,
@@ -509,6 +801,11 @@ export class PaymentsService {
     return new Stripe(key);
   }
 
+  private getStripeWithKey(key: string) {
+    if (!key) throw new ServiceUnavailableException('Stripe is not configured.');
+    return new Stripe(key);
+  }
+
   private async fulfillOrder(orderId: string, providerPaymentId: string) {
     return this.prisma.$transaction(async (transaction: Prisma.TransactionClient) => {
       const order = await transaction.paymentOrder.findUnique({
@@ -517,12 +814,14 @@ export class PaymentsService {
           id: true,
           userId: true,
           bookId: true,
+          articleId: true,
           kind: true,
           rentalDays: true,
           subscriptionPlan: true,
           amountCents: true,
           currency: true,
           status: true,
+          authorEarningsCents: true,
         },
       });
       if (!order) throw new NotFoundException('Payment order not found.');
@@ -533,7 +832,26 @@ export class PaymentsService {
         });
       }
       const now = new Date();
-      if (order.kind === 'EBOOK' && order.bookId) {
+      if (order.kind === 'ARTICLE' && order.articleId) {
+        const existing = await transaction.articlePurchase.findUnique({
+          where: { articleId_userId: { articleId: order.articleId, userId: order.userId } },
+          select: { id: true },
+        });
+        if (!existing) {
+          await transaction.articlePurchase.create({
+            data: {
+              articleId: order.articleId,
+              userId: order.userId,
+              paymentOrderId: order.id,
+              amountCents: order.amountCents,
+              currency: order.currency,
+              authorEarningsCents: order.authorEarningsCents > 0
+                ? order.authorEarningsCents
+                : authorEarningsCents(order.amountCents),
+            },
+          });
+        }
+      } else if (order.kind === 'EBOOK' && order.bookId) {
         await transaction.libraryItem.upsert({
           where: { userId_bookId: { userId: order.userId, bookId: order.bookId } },
           update: { hasEbook: true },
@@ -589,7 +907,7 @@ export class PaymentsService {
           },
         });
       }
-      return { paid: true, bookId: order.bookId, kind: order.kind };
+      return { paid: true, bookId: order.bookId, articleId: order.articleId, kind: order.kind };
     });
   }
 }

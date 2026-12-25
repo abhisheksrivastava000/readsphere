@@ -22,8 +22,12 @@ export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
   @Get('options')
-  getOptions(@Query('currency') currency?: string) {
-    return this.paymentsService.getOptions(currency);
+  getOptions(
+    @Query('currency') currency?: string,
+    @Query('bookId') bookId?: string,
+    @Query('articleId') articleId?: string,
+  ) {
+    return this.paymentsService.getOptionsForCheckout(currency, { bookId, articleId });
   }
 
   @UseGuards(JwtAuthGuard)

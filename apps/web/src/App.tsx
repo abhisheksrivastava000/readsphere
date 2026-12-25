@@ -20,6 +20,7 @@ import BookCover from './components/BookCover';
 import { Icon, type IconName } from './components/Icon';
 import { MobileApp } from './mobile/MobileApp';
 import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
+import { dualCents, formatDualMoney, formatMoney } from './utils/pricing';
 import type { Book } from './data/books';
 import './checkout.css';
 import {
@@ -45,7 +46,9 @@ type CatalogBook = {
   description: string | null;
   tagline: string | null;
   priceCents: number;
+  priceInrCents: number;
   audiobookPriceCents: number | null;
+  audiobookPriceInrCents: number | null;
   currency: string;
   files: { format: string }[];
 };
@@ -58,13 +61,13 @@ type PaymentOptions = {
 };
 
 type CheckoutRequest = {
-  kind: 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION';
+  kind: 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION' | 'ARTICLE';
   book?: Book;
+  articleId?: string;
   days?: number;
   plan?: 'MONTHLY' | 'YEARLY';
   title: string;
-  priceCents: number;
-  currency: string;
+  prices: { USD: number; INR: number };
 };
 
 type ActiveRental = {
@@ -97,7 +100,7 @@ type SubscriptionInfo = {
     currency: string;
     active: boolean;
   } | null;
-  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; currency: string; days: number }[];
+  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number }[];
 };
 
 type Entitlements = {
@@ -136,6 +139,10 @@ function matchesMood(book: Book, moodId: string) {
 function toCatalogBook(book: CatalogBook, index: number): Book {
   const [cover, accent] = coverStyles[index % coverStyles.length];
   const formats = book.files.map((file) => file.format);
+  const prices = dualCents(book.priceCents, book.priceInrCents, book.currency);
+  const audioPrices = book.audiobookPriceCents === null && book.audiobookPriceInrCents === null
+    ? null
+    : dualCents(book.audiobookPriceCents ?? 0, book.audiobookPriceInrCents, book.currency);
   return {
     id: book.id,
     title: book.title,
@@ -147,9 +154,11 @@ function toCatalogBook(book: CatalogBook, index: number): Book {
     ratingCount: 0,
     readTime: formats.length ? `${formats.join(' / ')} edition` : 'New title',
     wordCount: 0,
-    price: book.priceCents / 100,
-    currency: book.currency,
-    audiobookPrice: book.audiobookPriceCents === null ? null : book.audiobookPriceCents / 100,
+    price: prices.USD / 100,
+    priceInr: prices.INR / 100,
+    currency: 'USD',
+    audiobookPrice: audioPrices === null ? null : audioPrices.USD / 100,
+    audiobookPriceInr: audioPrices === null ? null : audioPrices.INR / 100,
     formats,
     uploaded: true,
     cover,
@@ -157,18 +166,13 @@ function toCatalogBook(book: CatalogBook, index: number): Book {
   };
 }
 
-function formatBookPrice(book: Book, price = book.price) {
-  return new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency: book.currency || 'USD',
-  }).format(price);
+function bookPrices(book: Book, price = book.price, priceInr: number | null | undefined = book.priceInr): { USD: number; INR: number } {
+  return dualCents(Math.round(price * 100), priceInr != null ? Math.round(priceInr * 100) : undefined, book.currency);
 }
 
-function formatMoney(priceCents: number, currency: string) {
-  return new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency: currency || 'USD',
-  }).format(priceCents / 100);
+function formatBookPrice(book: Book, price = book.price, priceInr: number | null | undefined = book.priceInr) {
+  const prices = bookPrices(book, price, priceInr);
+  return formatDualMoney(prices.USD, prices.INR);
 }
 
 function readIds(key: string) {
@@ -187,11 +191,13 @@ function AppContent() {
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState('');
   const [checkoutRequest, setCheckoutRequest] = useState<CheckoutRequest | null>(null);
+  const [spaceRefreshTick, setSpaceRefreshTick] = useState(0);
   const [entitlements, setEntitlements] = useState<Entitlements>({ items: {}, rentals: [], subscription: null });
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuPosition, setAccountMenuPosition] = useState({ left: 0, bottom: 0 });
   const [authenticated, setAuthenticated] = useState(Boolean(window.sessionStorage.getItem('readsphere-access-token')));
+  const [viewer, setViewer] = useState<{ id: string; role: string } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -285,6 +291,18 @@ function AppContent() {
   }, [location.pathname, loadEntitlements]);
 
   useEffect(() => {
+    if (!authenticated) {
+      setViewer(null);
+      return;
+    }
+    let active = true;
+    apiJson<{ id: string; role: string }>('/me/profile')
+      .then((profile) => { if (active) setViewer({ id: profile.id, role: profile.role }); })
+      .catch(() => { if (active) setViewer(null); });
+    return () => { active = false; };
+  }, [authenticated]);
+
+  useEffect(() => {
     let active = true;
     const loadCatalog = async () => {
       try {
@@ -375,18 +393,21 @@ function AppContent() {
     setShelfIds((current) => current.filter((item) => item !== id));
     notify('Book removed from your shelf');
   };
-  const completeCheckout = (bookId: string | null, kind = 'EBOOK') => {
+  const completeCheckout = (bookId: string | null, kind = 'EBOOK', articleId: string | null = null) => {
     if (bookId) setShelfIds((current) => current.includes(bookId) ? current : [...current, bookId]);
     setCheckoutRequest(null);
     void loadEntitlements();
+    if (kind === 'ARTICLE' || articleId) setSpaceRefreshTick((tick) => tick + 1);
     notify(
       kind === 'SUBSCRIPTION'
         ? 'Payment confirmed. Your membership is active.'
-        : kind === 'RENT_EBOOK' || kind === 'RENT_AUDIO'
-          ? 'Payment confirmed. Your rental is active until it expires.'
-          : kind === 'AUDIOBOOK'
-            ? 'Payment confirmed. The audiobook is now in your library.'
-            : 'Payment confirmed. The ebook is now in your library.',
+        : kind === 'ARTICLE'
+          ? 'Payment confirmed. The article is now unlocked.'
+          : kind === 'RENT_EBOOK' || kind === 'RENT_AUDIO'
+            ? 'Payment confirmed. Your rental is active until it expires.'
+            : kind === 'AUDIOBOOK'
+              ? 'Payment confirmed. The audiobook is now in your library.'
+              : 'Payment confirmed. The ebook is now in your library.',
     );
   };
   const downloadBook = async (id: string) => {
@@ -426,6 +447,8 @@ function AppContent() {
     event.preventDefault();
     navigate(`/search?q=${encodeURIComponent(search.trim())}`);
   };
+
+  const isAdmin = viewer?.role === 'ADMIN' || viewer?.role === 'SUPER_ADMIN';
 
   if (!authenticated) {
     return (
@@ -495,7 +518,7 @@ function AppContent() {
           <Routes>
             <Route path="/" element={<StorePage catalog={catalogBooks} uploadedBooks={uploadedBooks} catalogError={catalogError} onOpenSample={openSample} wishlistIds={wishlistIds} shelfIds={shelfIds} onToggleWishlist={toggleWishlist} />} />
             <Route path="/search" element={<SearchPage catalog={catalogBooks} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
-            <Route path="/book/:id" element={<BookDetailPage catalog={catalogBooks} shelfIds={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} onCheckout={setCheckoutRequest} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
+            <Route path="/book/:id" element={<BookDetailPage catalog={catalogBooks} shelfIds={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} isAdmin={isAdmin} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} onCheckout={setCheckoutRequest} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
             <Route path="/reader/:id" element={<ReaderPage catalog={catalogBooks} onSave={notify} />} />
             <Route path="/shelf" element={<ShelfPage catalog={catalogBooks} ids={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} onToggleWishlist={toggleWishlist} onOpenSample={openSample} onRemoveFromShelf={removeFromShelf} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
             <Route path="/wishlist" element={<WishlistPage catalog={catalogBooks} ids={wishlistIds} onToggleWishlist={toggleWishlist} onOpenSample={openSample} />} />
@@ -510,7 +533,7 @@ function AppContent() {
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
-            <Route path="/space" element={<SpacePage onNotify={notify} />} />
+            <Route path="/space" element={<SpacePage onNotify={notify} onCheckout={setCheckoutRequest} refreshTick={spaceRefreshTick} isAdmin={isAdmin} viewerId={viewer?.id} />} />
             <Route path="/space/draft/:token" element={<PublicDraftPage />} />
             <Route path="/checkout/success" element={<CheckoutSuccessPage onCompleted={completeCheckout} />} />
             <Route path="*" element={<NotFoundPage />} />
@@ -548,7 +571,7 @@ function BookCard({ book, saved, onToggleWishlist }: { book: Book; saved: boolea
         <Link className="book-card-title" to={`/book/${book.id}`}>{book.title}</Link>
         <span className="book-author">{book.author}</span>
         <div className="book-meta"><span className="rating">{book.rating ? <><span aria-hidden="true">★</span> {book.rating.toFixed(1)}</> : 'New'}</span><span>{book.readTime}</span></div>
-        <span className="catalog-price">{formatBookPrice(book)}{book.audiobookPrice != null && <small> · Audio {formatBookPrice(book, book.audiobookPrice)}</small>}</span>
+        <span className="catalog-price">{formatBookPrice(book)}{book.audiobookPrice != null && <small> · Audio {formatBookPrice(book, book.audiobookPrice, book.audiobookPriceInr)}</small>}</span>
       </div>
     </article>
   );
@@ -672,19 +695,19 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   );
 }
 
-function BookDetailPage({ catalog, shelfIds, wishlistIds, entitlements, onOpenSample, onToggleWishlist, onAddSample, onNotify, onCheckout, onDownload }: {
-  catalog: Book[]; shelfIds: string[]; wishlistIds: string[]; entitlements: Entitlements; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onCheckout: (request: CheckoutRequest) => void; onDownload: (id: string) => void;
+function BookDetailPage({ catalog, shelfIds, wishlistIds, entitlements, isAdmin, onOpenSample, onToggleWishlist, onAddSample, onNotify, onCheckout, onDownload }: {
+  catalog: Book[]; shelfIds: string[]; wishlistIds: string[]; entitlements: Entitlements; isAdmin: boolean; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onCheckout: (request: CheckoutRequest) => void; onDownload: (id: string) => void;
 }) {
   const { id } = useParams();
   const book = catalog.find((item) => item.id === id);
   if (!book) return <NotFoundPage />;
   const isOnShelf = shelfIds.includes(book.id);
   const related = catalog.filter((item) => item.id !== book.id && item.genre === book.genre).slice(0, 3);
-  return <BookDetailContent key={book.id} book={book} isOnShelf={isOnShelf} related={related} wishlistIds={wishlistIds} entitlements={entitlements} onOpenSample={onOpenSample} onToggleWishlist={onToggleWishlist} onAddSample={onAddSample} onNotify={onNotify} onCheckout={onCheckout} onDownload={onDownload} />;
+  return <BookDetailContent key={book.id} book={book} isOnShelf={isOnShelf} related={related} wishlistIds={wishlistIds} entitlements={entitlements} isAdmin={isAdmin} onOpenSample={onOpenSample} onToggleWishlist={onToggleWishlist} onAddSample={onAddSample} onNotify={onNotify} onCheckout={onCheckout} onDownload={onDownload} />;
 }
 
-function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements, onOpenSample, onToggleWishlist, onAddSample, onNotify, onCheckout, onDownload }: {
-  book: Book; isOnShelf: boolean; related: Book[]; wishlistIds: string[]; entitlements: Entitlements; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onCheckout: (request: CheckoutRequest) => void; onDownload: (id: string) => void;
+function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements, isAdmin, onOpenSample, onToggleWishlist, onAddSample, onNotify, onCheckout, onDownload }: {
+  book: Book; isOnShelf: boolean; related: Book[]; wishlistIds: string[]; entitlements: Entitlements; isAdmin: boolean; onOpenSample: (id: string) => void; onToggleWishlist: (id: string) => void; onAddSample: (id: string) => void; onNotify: (message: string) => void; onCheckout: (request: CheckoutRequest) => void; onDownload: (id: string) => void;
 }) {
   const ownedItem = entitlements.items[book.id];
   const subscribed = Boolean(entitlements.subscription);
@@ -730,7 +753,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
   const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
   const [rentalDays, setRentalDays] = useState(7);
   const [rentalOpen, setRentalOpen] = useState(false);
-  const [rentalQuote, setRentalQuote] = useState<{ priceCents: number; currency: string; estimatedWords: number } | null>(null);
+  const [rentalQuote, setRentalQuote] = useState<{ priceCents: number; priceInrCents: number; currency: string; estimatedWords: number } | null>(null);
   const [rentalError, setRentalError] = useState('');
   const [rentalLoading, setRentalLoading] = useState(false);
   useEffect(() => {
@@ -742,7 +765,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
     let active = true;
     setRentalLoading(true);
     setRentalError('');
-    apiJson<{ priceCents: number; currency: string; estimatedWords: number }>(`/books/${encodeURIComponent(book.id)}/rental-quote?kind=${rentalType === 'audio' ? 'AUDIO' : 'EBOOK'}&days=${rentalDays}`)
+    apiJson<{ priceCents: number; priceInrCents: number; currency: string; estimatedWords: number }>(`/books/${encodeURIComponent(book.id)}/rental-quote?kind=${rentalType === 'audio' ? 'AUDIO' : 'EBOOK'}&days=${rentalDays}`)
       .then((quote) => { if (active) setRentalQuote(quote); })
       .catch((cause: unknown) => { if (active) { setRentalQuote(null); setRentalError(cause instanceof Error ? cause.message : 'Could not get the rental price.'); } })
       .finally(() => { if (active) setRentalLoading(false); });
@@ -769,7 +792,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
     }
   };
   const deleteComment = async (id: string) => {
-    if (!window.confirm('Delete your comment?')) return;
+    if (!window.confirm('Delete this comment?')) return;
     try {
       await apiJson(`/books/${encodeURIComponent(book.id)}/comments/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setComments((current) => current.filter((item) => item.id !== id));
@@ -804,7 +827,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
           <div className="purchase-options">
             {book.uploaded ? (
               !ownsEbook
-                ? <button onClick={() => onCheckout({ kind: 'EBOOK', book, title: book.title, priceCents: Math.round(book.price * 100), currency: book.currency || 'USD' })}><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>{formatBookPrice(book)}</small></span></button>
+                ? <button onClick={() => onCheckout({ kind: 'EBOOK', book, title: book.title, prices: bookPrices(book) })}><Icon name="book" size={16} /><span><strong>Buy ebook</strong><small>{formatBookPrice(book)}</small></span></button>
                 : ownedItem?.hasEbook || ebookRental || freeBook
                   ? <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>{freeBook && !ownedItem?.hasEbook ? 'Free edition · EPUB' : ebookRental && !ownedItem?.hasEbook ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Owned · PDF / EPUB'}</small></span></button>
                   : <button onClick={() => onOpenSample(book.id)}><Icon name="book" size={16} /><span><strong>Read ebook</strong><small>Included with membership</small></span></button>
@@ -812,7 +835,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
             {book.uploaded && !ownsEbook && book.price > 0 && <button onClick={() => { setRentalType('ebook'); setRentalOpen((open) => !open); }}><Icon name="clock" size={16} /><span><strong>Rent to read</strong><small>{ebookRental ? `Rented until ${new Date(ebookRental.expiresAt).toLocaleDateString()}` : 'Price based on length'}</small></span></button>}
             {book.uploaded && book.audiobookPrice != null && (
               !ownsAudio
-                ? <button onClick={() => onCheckout({ kind: 'AUDIOBOOK', book, title: `${book.title} audiobook`, priceCents: Math.round((book.audiobookPrice as number) * 100), currency: book.currency || 'USD' })}><Icon name="headphones" size={16} /><span><strong>Buy audiobook</strong><small>{formatBookPrice(book, book.audiobookPrice)}</small></span></button>
+                ? <button onClick={() => onCheckout({ kind: 'AUDIOBOOK', book, title: `${book.title} audiobook`, prices: bookPrices(book, book.audiobookPrice as number, book.audiobookPriceInr) })}><Icon name="headphones" size={16} /><span><strong>Buy audiobook</strong><small>{formatBookPrice(book, book.audiobookPrice, book.audiobookPriceInr)}</small></span></button>
                 : ownedItem?.hasAudio || audioRental
                   ? <button onClick={() => onOpenSample(book.id)}><Icon name="headphones" size={16} /><span><strong>Audiobook</strong><small>{audioRental && !ownedItem?.hasAudio ? `Rented until ${new Date(audioRental.expiresAt).toLocaleDateString()}` : 'Owned · open reader'}</small></span></button>
                   : <button onClick={() => onOpenSample(book.id)}><Icon name="headphones" size={16} /><span><strong>Read aloud</strong><small>Included with membership</small></span></button>
@@ -823,9 +846,9 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
           {rentalOpen && <div className="rental-quote">
             <div><span className="eyebrow">{rentalType === 'ebook' ? 'EBOOK RENTAL' : 'AUDIOBOOK RENTAL'}</span><strong>{rentalQuote ? `~${rentalQuote.estimatedWords.toLocaleString()} words` : 'Length-based price'}</strong></div>
             <label>Access<select value={rentalDays} onChange={(event) => setRentalDays(Number(event.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label>
-            <div className="rental-price"><small>{rentalLoading ? 'Calculating…' : 'Rental price'}</small><strong>{rentalQuote ? formatMoney(rentalQuote.priceCents, rentalQuote.currency) : '—'}</strong></div>
+            <div className="rental-price"><small>{rentalLoading ? 'Calculating…' : 'Rental price (USD · INR)'}</small><strong>{rentalQuote ? formatDualMoney(rentalQuote.priceCents, rentalQuote.priceInrCents) : '—'}</strong></div>
             {rentalError && <p className="catalog-preview-note" role="alert">{rentalError}</p>}
-            <button className="button button-dark" disabled={!rentalQuote || rentalLoading} onClick={() => { if (!rentalQuote) return; onCheckout({ kind: rentalType === 'ebook' ? 'RENT_EBOOK' : 'RENT_AUDIO', book, days: rentalDays, title: `${book.title} — ${rentalDays}-day ${rentalType === 'audio' ? 'audiobook' : 'ebook'} rental`, priceCents: rentalQuote.priceCents, currency: rentalQuote.currency }); }}>Continue <span>↗</span></button>
+            <button className="button button-dark" disabled={!rentalQuote || rentalLoading} onClick={() => { if (!rentalQuote) return; onCheckout({ kind: rentalType === 'ebook' ? 'RENT_EBOOK' : 'RENT_AUDIO', book, days: rentalDays, title: `${book.title} — ${rentalDays}-day ${rentalType === 'audio' ? 'audiobook' : 'ebook'} rental`, prices: { USD: rentalQuote.priceCents, INR: rentalQuote.priceInrCents } }); }}>Continue <span>↗</span></button>
             <small className="rental-disclaimer">Price is based on book length and capped at 60% of the full price. Access ends when the rental period ends.</small>
           </div>}
           <div className="commerce-note"><span className="commerce-lock">i</span><span>{book.uploaded ? 'Secure checkout supports purchases, length-based rentals and membership. Card payments and UPI are available where configured.' : 'This is a preview title; checkout is unavailable and no payment will be taken.'}</span></div>
@@ -835,7 +858,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
       <section className="book-community">
         {communityError && <p className="catalog-preview-note" role="alert">{communityError}</p>}
         <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>{ratingSummary.count > 0 ? `${ratingSummary.average.toFixed(1)} average from ${ratingSummary.count} reader rating${ratingSummary.count === 1 ? '' : 's'}. ` : 'Be the first to rate this book. '}Your rating is shared with other readers.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => void rateBook(star)}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
-        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={(event) => void submitComment(event)}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item) => <article className="reader-comment" key={item.id}><span className="avatar">{item.author.name.charAt(0).toUpperCase()}</span><div><strong>{item.author.name} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p>{item.mine && <button className="reader-comment-delete" onClick={() => void deleteComment(item.id)}>Delete comment</button>}</div></article>)}</div>
+        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={(event) => void submitComment(event)}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item) => <article className="reader-comment" key={item.id}><span className="avatar">{item.author.name.charAt(0).toUpperCase()}</span><div><strong>{item.author.name} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p>{(item.mine || isAdmin) && <button className="reader-comment-delete" onClick={() => void deleteComment(item.id)}>Delete comment</button>}</div></article>)}</div>
       </section>
       <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode is shown as the default. AI chat is not connected in this preview.</p></div><button className="button button-outline" onClick={() => setAiOpen((open) => !open)}>{aiOpen ? 'Close book chat' : 'Ask about this book'} <span>↗</span></button>{aiOpen && <div className="book-ai-form"><label className="spoiler-toggle"><input type="checkbox" defaultChecked /> Spoiler-safe · answers stop at your reading position</label><div className="prompt-chips">{['Discuss a character', 'Explain a theme', 'Recap so far'].map((prompt) => <button key={prompt} onClick={() => setAiPrompt(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onNotify('Book AI is not connected yet. Your prompt was not sent.'); setAiPrompt(''); }}><input aria-label="Question about this book" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={`Ask something about ${book.title}...`} /><button className="button button-dark" type="submit">Ask</button></form></div>}</section>
       <section className="detail-extra"><div className="detail-extra-copy"><span className="eyebrow">A NOTE FROM THE EDITORS</span><h2>For the days when<br />you want to get lost.</h2><p>We think the best stories meet you where you are, then leave you somewhere new. This one does both.</p></div><div className="quote-card"><span className="quote-mark">“</span><p>{book.tagline}</p><span>— from the ReadSphere editors</span></div></section>
@@ -2181,19 +2204,25 @@ type RazorpayCheckoutOptions = {
 };
 
 function CheckoutModal({ request, onClose, onCompleted }: {
-  request: CheckoutRequest; onClose: () => void; onCompleted: (bookId: string | null, kind?: string) => void;
+  request: CheckoutRequest; onClose: () => void; onCompleted: (bookId: string | null, kind?: string, articleId?: string | null) => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [options, setOptions] = useState<PaymentOptions | null>(null);
   const [provider, setProvider] = useState<'razorpay' | 'stripe'>('razorpay');
+  const [currency, setCurrency] = useState<'USD' | 'INR'>('USD');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [authenticated, setAuthenticated] = useState(Boolean(window.sessionStorage.getItem('readsphere-access-token')));
 
+  const priceCents = request.prices[currency];
+
   useEffect(() => {
-    fetch(`/payments/options?currency=${encodeURIComponent(request.currency || 'USD')}`)
+    const query = new URLSearchParams({ currency });
+    if (request.book?.id) query.set('bookId', request.book.id);
+    if (request.articleId) query.set('articleId', request.articleId);
+    fetch(`/payments/options?${query.toString()}`)
       .then(async (response) => {
         if (!response.ok) throw new Error(await responseError(response));
         return response.json() as Promise<PaymentOptions>;
@@ -2203,7 +2232,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
         setProvider(result.razorpay ? 'razorpay' : 'stripe');
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Payment options are unavailable.'));
-  }, [request.currency]);
+  }, [currency, request.book?.id, request.articleId]);
 
   const authenticate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -2236,7 +2265,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
         const response = await authenticatedFetch('/payments/stripe/sessions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bookId: request.book?.id, kind: request.kind, days: request.days, plan: request.plan }),
+          body: JSON.stringify({ bookId: request.book?.id, articleId: request.articleId, kind: request.kind, days: request.days, plan: request.plan, currency }),
         });
         if (response.status === 401) setAuthenticated(false);
         if (!response.ok) throw new Error(await responseError(response));
@@ -2248,7 +2277,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
       const response = await authenticatedFetch('/payments/razorpay/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookId: request.book?.id, kind: request.kind, days: request.days, plan: request.plan }),
+        body: JSON.stringify({ bookId: request.book?.id, articleId: request.articleId, kind: request.kind, days: request.days, plan: request.plan, currency }),
       });
       if (response.status === 401) setAuthenticated(false);
       if (!response.ok) throw new Error(await responseError(response));
@@ -2276,8 +2305,8 @@ function CheckoutModal({ request, onClose, onCompleted }: {
               }),
             });
             if (!verification.ok) throw new Error(await responseError(verification));
-            const purchase = await verification.json() as { bookId: string | null; kind?: string };
-            onCompleted(purchase.bookId ?? request.book?.id ?? null, purchase.kind ?? request.kind);
+            const purchase = await verification.json() as { bookId: string | null; articleId?: string | null; kind?: string };
+            onCompleted(purchase.bookId ?? request.book?.id ?? null, purchase.kind ?? request.kind, purchase.articleId ?? request.articleId ?? null);
           } catch (cause) {
             setError(cause instanceof Error ? cause.message : 'Payment verification failed.');
             setBusy(false);
@@ -2300,7 +2329,11 @@ function CheckoutModal({ request, onClose, onCompleted }: {
         <button className="checkout-close" aria-label="Close checkout" onClick={onClose}>×</button>
         <span className="eyebrow">SECURE CHECKOUT</span>
         <h2 id="checkout-title">{request.title}</h2>
-        <p className="checkout-price">{formatMoney(request.priceCents, request.currency)}</p>
+        <p className="checkout-price">{formatMoney(priceCents, currency)}</p>
+        <div className="checkout-currencies" role="group" aria-label="Currency">
+          <button type="button" className={currency === 'USD' ? 'selected' : ''} aria-pressed={currency === 'USD'} onClick={() => setCurrency('USD')}>USD · {formatMoney(request.prices.USD, 'USD')}</button>
+          <button type="button" className={currency === 'INR' ? 'selected' : ''} aria-pressed={currency === 'INR'} onClick={() => setCurrency('INR')}>INR · {formatMoney(request.prices.INR, 'INR')}</button>
+        </div>
         {!authenticated ? <>
           <p>Sign in or create a reader account before purchasing.</p>
           <button
@@ -2332,7 +2365,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
           {options && !options.razorpay && !options.stripe && <p className="checkout-error">Checkout is not configured. Add provider credentials to the API environment.</p>}
           {provider === 'stripe' && options?.stripeUpi && <p className="checkout-hint">Stripe UPI is available for INR payments when enabled in your Stripe account.</p>}
           <button className="button button-dark checkout-pay" disabled={!available || busy} onClick={() => void startPayment()}>
-            {busy ? 'Starting checkout…' : `Continue · ${formatMoney(request.priceCents, request.currency)}`}
+            {busy ? 'Starting checkout…' : `Continue · ${formatMoney(priceCents, currency)}`}
           </button>
         </>}
         {error && <p className="checkout-error" role="alert">{error}</p>}
@@ -2342,9 +2375,10 @@ function CheckoutModal({ request, onClose, onCompleted }: {
   );
 }
 
-function CheckoutSuccessPage({ onCompleted }: { onCompleted: (bookId: string | null, kind?: string) => void }) {
+function CheckoutSuccessPage({ onCompleted }: { onCompleted: (bookId: string | null, kind?: string, articleId?: string | null) => void }) {
   const [params] = useSearchParams();
   const sessionId = params.get('session_id');
+  const [paidKind, setPaidKind] = useState('');
   const [message, setMessage] = useState('Confirming your payment…');
   const [status, setStatus] = useState<'loading' | 'paid' | 'pending' | 'error'>('loading');
   useEffect(() => {
@@ -2359,11 +2393,12 @@ function CheckoutSuccessPage({ onCompleted }: { onCompleted: (bookId: string | n
         for (let attempt = 0; attempt < 6; attempt += 1) {
           const response = await authenticatedFetch(`/payments/stripe/sessions/${encodeURIComponent(sessionId)}`);
           if (!response.ok) throw new Error(await responseError(response));
-          const result = await response.json() as { bookId?: string | null; kind?: string; paid?: boolean; pending?: boolean };
+          const result = await response.json() as { bookId?: string | null; articleId?: string | null; kind?: string; paid?: boolean; pending?: boolean };
           if (result.paid) {
             if (active) {
-              onCompleted(result.bookId ?? null, result.kind ?? 'EBOOK');
-              setMessage('Payment confirmed. Your purchase or rental is now active.');
+              onCompleted(result.bookId ?? null, result.kind ?? 'EBOOK', result.articleId ?? null);
+              setPaidKind(result.kind ?? 'EBOOK');
+              setMessage(result.kind === 'ARTICLE' ? 'Payment confirmed. The article is now unlocked.' : 'Payment confirmed. Your purchase or rental is now active.');
               setStatus('paid');
             }
             return;
@@ -2388,7 +2423,7 @@ function CheckoutSuccessPage({ onCompleted }: { onCompleted: (bookId: string | n
     <span className="empty-icon"><Icon name={status === 'error' ? 'close' : 'book'} size={24} /></span>
     <h2>{status === 'error' ? 'Payment confirmation needed' : status === 'pending' ? 'Payment processing' : status === 'paid' ? 'Thank you for your purchase' : 'Confirming payment'}</h2>
     <p>{message}</p>
-    <Link className="button button-dark" to="/shelf">Go to my shelf <span>↗</span></Link>
+    <Link className="button button-dark" to={paidKind === 'ARTICLE' ? '/space' : '/shelf'}>{paidKind === 'ARTICLE' ? 'Go to Space' : 'Go to my shelf'} <span>↗</span></Link>
   </div>;
 }
 

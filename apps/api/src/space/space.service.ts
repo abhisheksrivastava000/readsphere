@@ -8,6 +8,9 @@ import { ArticleStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateArticleCommentDto, CreateArticleDto, UpdateArticleDto } from './dto/space.dto';
+import { articleRequiresPayment, firewallPreview, hasFirewall } from './article-access';
+import { buildFeedSignals, rankFeedArticles } from './space-feed';
+import { AUTHOR_SHARE_PERCENT, convertCents, mergeDualCents, normalizeCurrency, pricePair } from '../payments/pricing';
 
 const MEDIA_PATTERN = /<(img|video|audio|iframe)\b|!\[[^\]]*\]\([^)]*\)|data:image\//i;
 
@@ -68,13 +71,65 @@ export class SpaceService {
     } else {
       where = { OR: [{ status: 'PUBLISHED' }, { authorId: viewerId }] };
     }
+    const rankedFeed = scope !== 'mine' && scope !== 'liked';
     const articles = await this.prisma.article.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: rankedFeed ? 300 : 100,
       include: this.articleInclude(viewerId),
     });
-    return articles.map((article) => this.toArticleView(article, viewerId));
+
+    let ordered = articles;
+    if (rankedFeed && articles.length > 1) {
+      const [likedRows, commentRows, followRows] = await Promise.all([
+        this.prisma.articleLike.findMany({
+          where: { userId: viewerId },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+          select: {
+            article: { select: { id: true, category: true, tags: true, authorId: true } },
+          },
+        }),
+        this.prisma.articleComment.findMany({
+          where: { userId: viewerId },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+          select: {
+            article: { select: { id: true, category: true, tags: true, authorId: true } },
+          },
+        }),
+        this.prisma.authorFollow.findMany({
+          where: { followerId: viewerId },
+          select: { authorId: true },
+        }),
+      ]);
+      const signals = buildFeedSignals({
+        likedArticles: likedRows.map((row) => row.article),
+        commentedArticles: commentRows.map((row) => row.article),
+        followedAuthorIds: followRows.map((row) => row.authorId),
+      });
+      const followedOnly = scope === 'following';
+      const candidates = (followedOnly
+        ? articles.filter((article) => signals.followedAuthorIds.has(article.authorId))
+        : articles
+      ).map((article) => ({
+        article,
+        id: article.id,
+        authorId: article.authorId,
+        category: article.category,
+        tags: article.tags,
+        createdAt: article.createdAt,
+        likeCount: article._count.likes,
+        commentCount: article._count.comments,
+        mine: article.authorId === viewerId,
+      }));
+      ordered = rankFeedArticles(candidates, signals).slice(0, 100).map((item) => item.article);
+    } else if (scope === 'following') {
+      ordered = articles.slice(0, 100);
+    }
+
+    const access = await this.viewerAccess(viewerId, ordered.map((article) => article.id));
+    return ordered.map((article) => this.toArticleView(article, viewerId, access));
   }
 
   async getArticle(viewerId: string, id: string) {
@@ -85,7 +140,8 @@ export class SpaceService {
     if (!article || (article.status === 'DRAFT' && article.authorId !== viewerId)) {
       throw new NotFoundException('Article not found');
     }
-    return this.toArticleView(article, viewerId);
+    const access = await this.viewerAccess(viewerId, [article.id]);
+    return this.toArticleView(article, viewerId, access);
   }
 
   async createArticle(viewerId: string, dto: CreateArticleDto) {
@@ -100,6 +156,9 @@ export class SpaceService {
     if (!SHORT_CATEGORIES.includes(category) && category.length > 100) {
       throw new BadRequestException('Category is too long');
     }
+    const visibility = dto.visibility ?? 'everyone';
+    const prices = this.resolveArticlePrices(dto);
+    this.assertPaidSettings(status, visibility, body, prices.priceCents, prices.priceInrCents);
     const article = await this.prisma.article.create({
       data: {
         authorId: viewerId,
@@ -108,7 +167,10 @@ export class SpaceService {
         category,
         body: rawBody,
         status,
-        visibility: dto.visibility ?? 'everyone',
+        visibility,
+        priceCents: prices.priceCents,
+        priceInrCents: prices.priceInrCents,
+        currency: 'USD',
         commentPermission: dto.commentPermission ?? 'everyone',
         commentOrder: dto.commentOrder ?? 'newest',
         tags: sanitizeTags(dto.tags),
@@ -120,7 +182,8 @@ export class SpaceService {
       },
       include: this.articleInclude(viewerId),
     });
-    return this.toArticleView(article, viewerId);
+    const access = await this.viewerAccess(viewerId, [article.id]);
+    return this.toArticleView(article, viewerId, access);
   }
 
   async updateArticle(viewerId: string, id: string, dto: UpdateArticleDto) {
@@ -132,6 +195,9 @@ export class SpaceService {
     if (nextStatus === 'PUBLISHED' && !nextBody.trim()) {
       throw new BadRequestException('Write something before publishing');
     }
+    const nextVisibility = dto.visibility ?? existing.visibility;
+    const prices = this.resolveArticlePrices(dto, existing);
+    this.assertPaidSettings(nextStatus, nextVisibility, nextBody, prices.priceCents, prices.priceInrCents);
     const data: Prisma.ArticleUpdateInput = {};
     if (dto.title !== undefined) {
       data.title = dto.title.trim() || (nextStatus === 'PUBLISHED' ? deriveTitle(nextBody) : '');
@@ -151,12 +217,18 @@ export class SpaceService {
     if (dto.socialDescription !== undefined) data.socialDescription = dto.socialDescription.trim();
     if (dto.seoTitle !== undefined) data.seoTitle = dto.seoTitle.trim();
     if (dto.seoDescription !== undefined) data.seoDescription = dto.seoDescription.trim();
+    if (dto.priceCents !== undefined || dto.priceInrCents !== undefined || dto.currency !== undefined) {
+      data.priceCents = prices.priceCents;
+      data.priceInrCents = prices.priceInrCents;
+      data.currency = 'USD';
+    }
     const article = await this.prisma.article.update({
       where: { id },
       data,
       include: this.articleInclude(viewerId),
     });
-    return this.toArticleView(article, viewerId);
+    const access = await this.viewerAccess(viewerId, [article.id]);
+    return this.toArticleView(article, viewerId, access);
   }
 
   async getPublicDraft(token: string) {
@@ -347,12 +419,107 @@ export class SpaceService {
       })),
     ].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
 
+    const access = await this.viewerAccess(viewerId, [
+      ...articles.map((article) => article.id),
+      ...liked.map((article) => article.id),
+    ]);
     return {
-      posts: articles.map((article) => this.toArticleView(article, viewerId)),
-      liked: liked.map((article) => this.toArticleView(article, viewerId)),
+      posts: articles.map((article) => this.toArticleView(article, viewerId, access)),
+      liked: liked.map((article) => this.toArticleView(article, viewerId, access)),
       comments,
       followers,
       following,
+    };
+  }
+
+  async getMyEarnings(viewerId: string) {
+    const purchases = await this.prisma.articlePurchase.findMany({
+      where: { article: { authorId: viewerId } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: {
+        id: true,
+        amountCents: true,
+        authorEarningsCents: true,
+        currency: true,
+        createdAt: true,
+        article: { select: { id: true, title: true } },
+      },
+    });
+    const sumBy = (
+      rows: typeof purchases,
+      key: 'amountCents' | 'authorEarningsCents',
+    ) => rows.reduce((sum, purchase) => sum + purchase[key], 0);
+    const usd = purchases.filter((purchase) => normalizeCurrency(purchase.currency) === 'USD');
+    const inr = purchases.filter((purchase) => normalizeCurrency(purchase.currency) === 'INR');
+    return {
+      usd: { totalCents: sumBy(usd, 'authorEarningsCents'), grossCents: sumBy(usd, 'amountCents'), sales: usd.length },
+      inr: { totalCents: sumBy(inr, 'authorEarningsCents'), grossCents: sumBy(inr, 'amountCents'), sales: inr.length },
+      totalCents: sumBy(usd, 'authorEarningsCents'),
+      grossCents: sumBy(usd, 'amountCents'),
+      sales: purchases.length,
+      currency: 'USD',
+      sharePercent: AUTHOR_SHARE_PERCENT,
+      recent: purchases.slice(0, 5).map((purchase) => ({
+        id: purchase.id,
+        articleId: purchase.article.id,
+        title: purchase.article.title || 'Untitled article',
+        amountCents: purchase.amountCents,
+        authorEarningsCents: purchase.authorEarningsCents,
+        currency: normalizeCurrency(purchase.currency),
+        createdAt: purchase.createdAt,
+      })),
+    };
+  }
+
+  private resolveArticlePrices(
+    dto: { priceCents?: number; priceInrCents?: number; currency?: string },
+    existing?: { priceCents: number; priceInrCents: number; currency: string },
+  ) {
+    if (dto.currency === 'INR' && dto.priceInrCents === undefined && dto.priceCents !== undefined) {
+      const inr = Math.max(0, Math.round(dto.priceCents));
+      return { priceCents: convertCents(inr, 'INR', 'USD'), priceInrCents: inr };
+    }
+    const merged = mergeDualCents({
+      usdCents: dto.priceCents,
+      inrCents: dto.priceInrCents,
+      existingUsdCents: existing?.priceCents ?? 0,
+      existingInrCents: existing?.priceInrCents,
+      legacyCurrency: existing?.currency ?? dto.currency ?? 'USD',
+    });
+    return { priceCents: merged.usdCents, priceInrCents: merged.inrCents };
+  }
+
+  private assertPaidSettings(status: string, visibility: string, body: string, priceCents: number, priceInrCents: number) {
+    if (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 50000) {
+      throw new BadRequestException('Article price in USD must be between $0 and $500.');
+    }
+    if (!Number.isInteger(priceInrCents) || priceInrCents < 0 || priceInrCents > 5000000) {
+      throw new BadRequestException('Article price in INR must be between ₹0 and ₹50,000.');
+    }
+    if (status !== 'PUBLISHED') return;
+    const needsPrice = visibility === 'paid' || (visibility === 'everyone' && hasFirewall(body));
+    if (needsPrice && (priceCents < 1 || priceInrCents < 1)) {
+      throw new BadRequestException('Set article prices in USD and INR before publishing this paid article.');
+    }
+  }
+
+  private async viewerAccess(viewerId: string, articleIds: string[]) {
+    const [subscription, purchases] = await Promise.all([
+      this.prisma.subscription.findUnique({
+        where: { userId: viewerId },
+        select: { status: true, periodEnd: true },
+      }),
+      articleIds.length
+        ? this.prisma.articlePurchase.findMany({
+            where: { userId: viewerId, articleId: { in: articleIds } },
+            select: { articleId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    return {
+      subscribed: Boolean(subscription && subscription.status === 'ACTIVE' && subscription.periodEnd > new Date()),
+      purchased: new Set(purchases.map((purchase) => purchase.articleId)),
     };
   }
 
@@ -370,7 +537,7 @@ export class SpaceService {
   }
 
   private toArticleView(
-    article: {
+    article:     {
       id: string;
       authorId: string;
       title: string;
@@ -387,6 +554,9 @@ export class SpaceService {
       socialDescription: string;
       seoTitle: string;
       seoDescription: string;
+      priceCents: number;
+      priceInrCents: number;
+      currency: string;
       createdAt: Date;
       updatedAt: Date;
       author: AuthorRow;
@@ -394,14 +564,27 @@ export class SpaceService {
       _count: { likes: number; comments: number };
     },
     viewerId: string,
+    access: { subscribed: boolean; purchased: Set<string> },
   ) {
+    const firewall = hasFirewall(article.body);
+    const prices = pricePair(article.priceCents, article.priceInrCents, article.currency);
+    const lockKind = articleRequiresPayment(article);
+    const entitled = article.authorId === viewerId || !lockKind
+      || (lockKind === 'subscription' ? access.subscribed : access.purchased.has(article.id));
+    const locked = !entitled;
     return {
       id: article.id,
       title: article.title,
       subtitle: article.subtitle,
       category: article.category,
-      body: article.body,
+      body: locked ? (firewall ? firewallPreview(article.body) : '') : article.body,
       status: article.status,
+      locked,
+      lockReason: locked ? lockKind : null,
+      hasFirewall: firewall,
+      priceCents: prices.usdCents,
+      priceInrCents: prices.inrCents,
+      currency: 'USD',
       visibility: article.visibility,
       commentPermission: article.commentPermission,
       commentOrder: article.commentOrder,

@@ -45,6 +45,7 @@ model User {
   articles         Article[]
   articleLikes     ArticleLike[]
   articleComments  ArticleComment[]
+  articlePurchases ArticlePurchase[]
   following        AuthorFollow[]   @relation("Following")
   followers        AuthorFollow[]   @relation("Followers")
   sentMessages     DirectMessage[]  @relation("SentMessages")
@@ -63,16 +64,28 @@ enum Role {
 }
 
 model UserProfile {
-  id        String @id @default(uuid())
-  userId    String @unique
-  name      String?
-  bio       String?
-  avatarUrl String?
-  phone     String?
-  language  String?
-  country   String?
-  currency  String?
-  user      User   @relation(fields: [userId], references: [id])
+  id                       String    @id @default(uuid())
+  userId                   String    @unique
+  name                     String?
+  bio                      String?
+  avatarUrl                String?
+  phone                    String?
+  language                 String?
+  country                  String?
+  currency                 String?
+  razorpayAccountId        String?
+  stripeAccountId          String?
+  stripeOnboardingComplete Boolean?
+  razorpayKeyId            String?
+  razorpayKeySecretEnc     String?
+  razorpayWebhookSecretEnc String?
+  razorpayAccessTokenEnc   String?
+  razorpayRefreshTokenEnc  String?
+  razorpayTokenExpiresAt   DateTime?
+  stripePublishableKey     String?
+  stripeRestrictedKeyEnc   String?
+  stripeWebhookSecretEnc   String?
+  user                     User      @relation(fields: [userId], references: [id])
 }
 
 model Session {
@@ -105,7 +118,9 @@ model Book {
   isbn                  String?  @unique
   publishedAt           DateTime?
   priceCents            Int      @default(0)
+  priceInrCents         Int      @default(0)
   audiobookPriceCents   Int?
+  audiobookPriceInrCents Int?
   currency              String   @default("USD")
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
@@ -178,21 +193,48 @@ model PaymentOrder {
   id                String        @id @default(uuid())
   userId            String
   bookId            String?
-  kind              String        @default("EBOOK")
-  rentalDays        Int?
-  subscriptionPlan  String?
-  provider          String
-  providerOrderId   String?       @unique
-  providerPaymentId String?       @unique
-  amountCents       Int
-  currency          String
-  status            String        @default("PENDING")
-  createdAt         DateTime      @default(now())
+  articleId         String?
+  kind                String        @default("EBOOK")
+  rentalDays          Int?
+  subscriptionPlan    String?
+  sellerId            String?
+  authorEarningsCents Int           @default(0)
+  platformFeeCents    Int           @default(0)
+  payoutProvider      String?
+  payoutAccountId     String?
+  payoutMode          String        @default("PLATFORM")
+  provider            String
+  providerOrderId     String?       @unique
+  providerPaymentId   String?       @unique
+  amountCents         Int
+  currency            String
+  status              String        @default("PENDING")
+  createdAt           DateTime      @default(now())
   paidAt            DateTime?
   user              User          @relation(fields: [userId], references: [id])
   book              Book?         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  article           Article?      @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  articlePurchase   ArticlePurchase?
 
   @@index([userId, status])
+  @@index([articleId])
+}
+
+model ArticlePurchase {
+  id                  String        @id @default(uuid())
+  articleId           String
+  userId              String
+  paymentOrderId      String?       @unique
+  amountCents         Int
+  currency            String        @default("USD")
+  authorEarningsCents Int
+  createdAt           DateTime      @default(now())
+  article             Article       @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  paymentOrder        PaymentOrder? @relation(fields: [paymentOrderId], references: [id], onDelete: SetNull)
+
+  @@unique([articleId, userId])
+  @@index([userId, createdAt])
 }
 
 model Post {
@@ -352,12 +394,17 @@ model Article {
   socialDescription String            @default("")
   seoTitle          String            @default("")
   seoDescription    String            @default("")
+  priceCents        Int               @default(0)
+  priceInrCents     Int               @default(0)
+  currency          String            @default("USD")
   createdAt DateTime          @default(now())
   updatedAt DateTime          @updatedAt
   author    User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
   likes     ArticleLike[]
   comments  ArticleComment[]
   audioJobs AudioJob[]
+  paymentOrders PaymentOrder[]
+  purchases     ArticlePurchase[]
 
   @@index([status, createdAt])
   @@index([authorId, createdAt])
@@ -393,19 +440,27 @@ enum StudioProjectStatus {
 }
 
 model StudioProject {
-  id          String              @id @default(uuid())
-  userId      String
-  title       String              @default("Untitled book")
-  subtitle    String              @default("")
-  body        String              @default("")
-  authors     String[]            @default([])
-  genre       String              @default("Fiction")
-  description String              @default("")
-  status      StudioProjectStatus @default(DRAFT)
-  bookId      String?
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
-  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                  String              @id @default(uuid())
+  userId              String
+  title               String              @default("Untitled book")
+  subtitle            String              @default("")
+  body                String              @default("")
+  authors             String[]            @default([])
+  genre               String              @default("Fiction")
+  description         String              @default("")
+  tagline             String              @default("")
+  isbn                String              @default("")
+  publishedAt         DateTime?
+  priceCents          Int                 @default(0)
+  priceInrCents       Int                 @default(0)
+  audiobookPriceCents Int?
+  audiobookPriceInrCents Int?
+  currency            String              @default("USD")
+  status              StudioProjectStatus @default(DRAFT)
+  bookId              String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, updatedAt])
 }

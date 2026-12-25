@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateArticleDto {
   @IsOptional()
@@ -68,6 +68,22 @@ export class CreateArticleDto {
   @IsString()
   @MaxLength(1000)
   seoDescription?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50000)
+  priceCents?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5000000)
+  priceInrCents?: number;
+
+  @IsOptional()
+  @IsIn(['USD', 'INR'])
+  currency?: string;
 }
 
 export class UpdateArticleDto extends CreateArticleDto {}

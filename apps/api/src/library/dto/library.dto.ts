@@ -140,6 +140,16 @@ export class UpdateProfileDto {
   @IsString()
   @MaxLength(1000)
   avatarUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  razorpayAccountId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  stripeAccountId?: string | null;
 }
 
 export class SaveProgressDto {

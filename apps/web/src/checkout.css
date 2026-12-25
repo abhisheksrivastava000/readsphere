@@ -42,3 +42,7 @@
   .checkout-dialog { padding: 24px 20px; }
   .checkout-providers { grid-template-columns: 1fr; }
 }
+
+.checkout-currencies { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 14px; }
+.checkout-currencies button { padding: 9px 10px; border: 1px solid #e1e5dc; border-radius: 7px; background: white; color: #51584d; font: inherit; font-size: 11px; cursor: pointer; }
+.checkout-currencies button.selected { border-color: #839877; background: #f0f3ec; color: #354a33; font-weight: 600; box-shadow: 0 0 0 2px rgba(131, 152, 119, .12); }

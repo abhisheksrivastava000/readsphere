@@ -1,7 +1,14 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
-import { RENTAL_DAYS, estimateWordCount, rentalQuoteCents } from '../payments/pricing';
+import {
+  RENTAL_DAYS,
+  amountForCurrency,
+  estimateWordCount,
+  normalizeCurrency,
+  pricePair,
+  rentalQuoteCents,
+} from '../payments/pricing';
 
 @Injectable()
 export class BooksService {
@@ -24,7 +31,9 @@ export class BooksService {
         isbn: true,
         publishedAt: true,
         priceCents: true,
+        priceInrCents: true,
         audiobookPriceCents: true,
+        audiobookPriceInrCents: true,
         currency: true,
         createdAt: true,
         files: { select: { id: true, format: true, sizeBytes: true } },
@@ -52,7 +61,9 @@ export class BooksService {
         isbn: true,
         publishedAt: true,
         priceCents: true,
+        priceInrCents: true,
         audiobookPriceCents: true,
+        audiobookPriceInrCents: true,
         currency: true,
         createdAt: true,
         files: { select: { id: true, format: true, sizeBytes: true } },
@@ -60,7 +71,7 @@ export class BooksService {
     });
   }
 
-  async getRentalQuote(bookId: string, kindRaw?: string, daysRaw?: string) {
+  async getRentalQuote(bookId: string, kindRaw?: string, daysRaw?: string, currencyRaw?: string) {
     if (kindRaw && kindRaw !== 'EBOOK' && kindRaw !== 'AUDIO') {
       throw new BadRequestException('Rental kind must be EBOOK or AUDIO.');
     }
@@ -76,26 +87,37 @@ export class BooksService {
     if (!book || !book.files.some((file) => ['PDF', 'EPUB'].includes(file.format))) {
       throw new NotFoundException('This book is not available to rent.');
     }
-    const fullPrice = kind === 'AUDIO' ? book.audiobookPriceCents : book.priceCents;
-    if (!fullPrice || fullPrice <= 0) {
-      throw new BadRequestException(
-        kind === 'AUDIO' ? 'This audiobook is not available to rent.' : 'This book does not have a valid rental price.',
-      );
-    }
     if (!['USD', 'INR'].includes(book.currency)) {
       throw new BadRequestException('This book uses an unsupported payment currency.');
     }
+    const isAudio = kind === 'AUDIO';
+    if (isAudio && !book.audiobookPriceCents) {
+      throw new BadRequestException('This audiobook is not available to rent.');
+    }
+    const prices = isAudio
+      ? pricePair(book.audiobookPriceCents ?? 0, book.audiobookPriceInrCents, book.currency)
+      : pricePair(book.priceCents, book.priceInrCents, book.currency);
+    if (prices.usdCents <= 0 || prices.inrCents <= 0) {
+      throw new BadRequestException(
+        isAudio ? 'This audiobook is not available to rent.' : 'This book does not have a valid rental price.',
+      );
+    }
+    const currency = normalizeCurrency(currencyRaw ?? book.currency);
     const estimatedWords = estimateWordCount(
       book.files.reduce((sum, file) => sum + file.sizeBytes, 0),
     );
+    const usdQuote = rentalQuoteCents(prices.usdCents, estimatedWords, days);
+    const inrQuote = rentalQuoteCents(prices.inrCents, estimatedWords, days);
     return {
       bookId: book.id,
       kind,
       days,
-      priceCents: rentalQuoteCents(fullPrice, estimatedWords, days),
-      currency: book.currency,
+      priceCents: usdQuote,
+      priceInrCents: inrQuote,
+      selectedPriceCents: currency === 'INR' ? inrQuote : usdQuote,
+      currency,
       estimatedWords,
-      capCents: Math.round(fullPrice * 0.6),
+      capCents: Math.round(amountForCurrency(prices, currency) * 0.6),
     };
   }
 

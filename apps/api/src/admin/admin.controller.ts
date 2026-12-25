@@ -61,6 +61,11 @@ export class AdminController {
     return this.adminService.listUsers();
   }
 
+  @Delete('users/:id')
+  deleteUser(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
+    return this.adminService.deleteUser(id, request.user.id, request.user.role);
+  }
+
   @Patch('users/:id/block')
   blockUser(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
     return this.adminService.setUserBlocked(id, true, request.user.id, request.user.role);

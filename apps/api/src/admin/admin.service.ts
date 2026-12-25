@@ -8,6 +8,7 @@ import {
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
+import { convertCents } from '../payments/pricing';
 import { CreateBookDto } from './dto/create-book.dto';
 import { Express } from 'express';
 
@@ -46,6 +47,21 @@ export class AdminService {
       throw new BadRequestException('Title, author, and genre cannot be empty');
     }
     const storedFile = await this.bookStorage.store(file);
+    const priceCents = Math.round(Number(dto.price) * 100);
+    const priceInrCents = dto.priceInr
+      ? Math.round(Number(dto.priceInr) * 100)
+      : convertCents(priceCents, 'USD', 'INR');
+    const hasAudiobook = dto.audiobookPrice !== undefined || dto.audiobookPriceInr !== undefined;
+    const audiobookPriceCents = dto.audiobookPrice !== undefined
+      ? Math.round(Number(dto.audiobookPrice) * 100)
+      : dto.audiobookPriceInr !== undefined
+        ? convertCents(Math.round(Number(dto.audiobookPriceInr) * 100), 'INR', 'USD')
+        : null;
+    const audiobookPriceInrCents = dto.audiobookPriceInr !== undefined
+      ? Math.round(Number(dto.audiobookPriceInr) * 100)
+      : audiobookPriceCents !== null
+        ? convertCents(audiobookPriceCents, 'USD', 'INR')
+        : null;
     try {
       return await this.prisma.book.create({
         data: {
@@ -57,11 +73,11 @@ export class AdminService {
           tagline: dto.tagline?.trim() || undefined,
           isbn: dto.isbn?.trim() || undefined,
           publishedAt: dto.publishedAt ? new Date(dto.publishedAt) : undefined,
-          priceCents: Math.round(Number(dto.price) * 100),
-          audiobookPriceCents: dto.audiobookPrice === undefined
-            ? undefined
-            : Math.round(Number(dto.audiobookPrice) * 100),
-          currency: dto.currency || 'USD',
+          priceCents,
+          priceInrCents,
+          audiobookPriceCents,
+          audiobookPriceInrCents: hasAudiobook ? audiobookPriceInrCents : null,
+          currency: 'USD',
           files: {
             create: {
               format: storedFile.format,
@@ -140,6 +156,33 @@ export class AdminService {
       data: { isBlocked: blocked },
       select: { id: true, email: true, role: true, isBlocked: true },
     });
+  }
+
+  async deleteUser(id: string, actorId: string, actorRole: Role) {
+    if (id === actorId) {
+      throw new ForbiddenException('You cannot delete your own profile');
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, role: true },
+    });
+    if (!user) throw new NotFoundException('Profile not found');
+    if (user.role === Role.SUPER_ADMIN && actorRole !== Role.SUPER_ADMIN) {
+      throw new ForbiddenException('Only a super admin can delete a super admin');
+    }
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.comment.deleteMany({ where: { userId: id } });
+      await transaction.post.deleteMany({ where: { userId: id } });
+      await transaction.articlePurchase.deleteMany({ where: { userId: id } });
+      await transaction.paymentOrder.deleteMany({ where: { userId: id } });
+      await transaction.libraryItem.deleteMany({ where: { userId: id } });
+      await transaction.session.deleteMany({ where: { userId: id } });
+      await transaction.device.deleteMany({ where: { userId: id } });
+      await transaction.refreshToken.deleteMany({ where: { userId: id } });
+      await transaction.userProfile.deleteMany({ where: { userId: id } });
+      await transaction.user.delete({ where: { id } });
+    });
+    return { success: true, deletedUserId: id };
   }
 
   listPosts() {

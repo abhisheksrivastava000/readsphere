@@ -1,12 +1,16 @@
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 
-export const CHECKOUT_KINDS = ['EBOOK', 'RENT_EBOOK', 'RENT_AUDIO', 'AUDIOBOOK', 'SUBSCRIPTION'] as const;
+export const CHECKOUT_KINDS = ['EBOOK', 'RENT_EBOOK', 'RENT_AUDIO', 'AUDIOBOOK', 'SUBSCRIPTION', 'ARTICLE'] as const;
 export const SUBSCRIPTION_PLAN_IDS = ['MONTHLY', 'YEARLY'] as const;
 
 export class CreatePaymentDto {
   @IsOptional()
   @IsUUID()
   bookId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  articleId?: string;
 
   @IsOptional()
   @IsIn(CHECKOUT_KINDS)
@@ -21,4 +25,8 @@ export class CreatePaymentDto {
   @IsOptional()
   @IsIn(SUBSCRIPTION_PLAN_IDS)
   plan?: (typeof SUBSCRIPTION_PLAN_IDS)[number];
+
+  @IsOptional()
+  @IsIn(['USD', 'INR'])
+  currency?: 'USD' | 'INR';
 }

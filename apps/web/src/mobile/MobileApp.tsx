@@ -4,6 +4,7 @@ import { Icon } from '../components/Icon';
 import type { Book } from '../data/books';
 import { MarkdownBody } from '../pages/PreviewPages';
 import { apiJson, apiPath, authenticatedFetch, responseError } from '../utils/apiClient';
+import { dualCents, formatDualMoney } from '../utils/pricing';
 import './mobile.css';
 
 type MArticle = {
@@ -19,6 +20,11 @@ type MArticle = {
   commentCount: number;
   liked: boolean;
   mine: boolean;
+  locked?: boolean;
+  lockReason?: 'subscription' | 'purchase' | null;
+  priceCents?: number;
+  priceInrCents?: number;
+  currency?: string;
 };
 type MWriter = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
 type MComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
@@ -30,7 +36,9 @@ type MBook = {
   description: string | null;
   tagline: string | null;
   priceCents: number;
+  priceInrCents: number;
   audiobookPriceCents: number | null;
+  audiobookPriceInrCents: number | null;
   currency: string;
   files: { id: string; format: string }[];
 };
@@ -148,17 +156,13 @@ function RichText({ text }: { text: string }) {
   return <>{nodes}</>;
 }
 
-function formatPrice(priceCents: number, currency: string) {
-  return new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency: currency || 'USD',
-    maximumFractionDigits: priceCents % 100 === 0 ? 0 : 2,
-  }).format(priceCents / 100);
-}
-
 function toMobileBook(book: MBook, index: number): Book {
   const [cover, accent] = COVER_STYLES[index % COVER_STYLES.length];
   const formats = book.files.map((file) => file.format);
+  const prices = dualCents(book.priceCents, book.priceInrCents, book.currency);
+  const audioPrices = book.audiobookPriceCents === null && book.audiobookPriceInrCents === null
+    ? null
+    : dualCents(book.audiobookPriceCents ?? 0, book.audiobookPriceInrCents, book.currency);
   return {
     id: book.id,
     title: book.title,
@@ -170,9 +174,11 @@ function toMobileBook(book: MBook, index: number): Book {
     ratingCount: 0,
     readTime: formats.length ? `${formats.join(' / ')} edition` : 'New title',
     wordCount: 0,
-    price: book.priceCents / 100,
-    currency: book.currency,
-    audiobookPrice: book.audiobookPriceCents === null ? null : book.audiobookPriceCents / 100,
+    price: prices.USD / 100,
+    priceInr: prices.INR / 100,
+    currency: 'USD',
+    audiobookPrice: audioPrices === null ? null : audioPrices.USD / 100,
+    audiobookPriceInr: audioPrices === null ? null : audioPrices.INR / 100,
     formats,
     uploaded: true,
     cover,
@@ -458,6 +464,7 @@ export function MobileApp() {
   const selectedWriterName = writers.find((writer) => writer.id === selectedWriter)?.name;
   const totalUnread = conversations.reduce((total, item) => total + item.unreadCount, 0);
   const displayName = profile?.profile?.name?.trim() || profile?.email?.split('@')[0] || 'Reader';
+  const isAdmin = profile?.role === 'ADMIN' || profile?.role === 'SUPER_ADMIN';
   const query = searchQuery.trim().toLowerCase();
   const writerResults = query ? writers.filter((writer) => writer.name.toLowerCase().includes(query)) : [];
   const postResults = query ? published.filter((article) => [article.title, article.subtitle, article.body, article.author.name].some((value) => value.toLowerCase().includes(query))) : [];
@@ -576,6 +583,41 @@ export function MobileApp() {
       showToast('Post deleted.');
     } catch (cause) {
       showToast(errorText(cause, 'Could not delete the post.'));
+    }
+  };
+
+  const deleteComment = async (comment: MComment) => {
+    if (!selectedArticle) return;
+    if (!window.confirm(comment.mine ? 'Delete your comment?' : 'Delete this comment?')) return;
+    try {
+      await apiJson(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments/${encodeURIComponent(comment.id)}`, { method: 'DELETE' });
+      setComments((current) => current.filter((item) => item.id !== comment.id));
+      const id = selectedArticle.id;
+      setArticles((current) => current.map((article) => article.id === id ? { ...article, commentCount: Math.max(0, article.commentCount - 1) } : article));
+      setSelectedArticle((current) => current && current.id === id ? { ...current, commentCount: Math.max(0, current.commentCount - 1) } : current);
+      showToast('Comment deleted.');
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not delete the comment.'));
+    }
+  };
+
+  const deleteProfile = async (authorId: string, name: string) => {
+    if (!window.confirm(`Delete ${name}'s profile and all of their posts, comments and activity? This cannot be undone.`)) return;
+    try {
+      await apiJson(`/admin/users/${encodeURIComponent(authorId)}`, { method: 'DELETE' });
+      setArticles((current) => current.filter((item) => item.author.id !== authorId));
+      setWriters((current) => current.filter((writer) => writer.id !== authorId));
+      setConversations((current) => current.filter((item) => item.id !== authorId));
+      setComments((current) => current.filter((comment) => comment.author.id !== authorId));
+      setSelectedArticle((current) => current && current.author.id === authorId ? null : current);
+      setMenuArticle((current) => current && current.author.id === authorId ? null : current);
+      if (chatUser?.id === authorId) {
+        setChatUser(null);
+        setMessages([]);
+      }
+      showToast(`${name}'s profile was deleted.`);
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not delete this profile.'));
     }
   };
 
@@ -712,6 +754,7 @@ export function MobileApp() {
       <button type="button" className={`m-pill-button ${writer.following ? 'following' : ''}`} onClick={() => void toggleFollow(writer.id, writer.name)}>
         {writer.following ? 'Following' : 'Follow'}
       </button>
+      {isAdmin && writer.id !== profile?.id && <button type="button" className="m-admin-delete" onClick={() => void deleteProfile(writer.id, writer.name)}>Delete profile</button>}
     </div>
   );
 
@@ -755,7 +798,15 @@ export function MobileApp() {
             </div>
             {selectedArticle.category.toLowerCase() === 'article' && selectedArticle.title && <h1 className="m-detail-title">{selectedArticle.title}</h1>}
             {selectedArticle.category.toLowerCase() === 'article' && selectedArticle.subtitle && <p className="m-detail-subtitle">{selectedArticle.subtitle}</p>}
-            <div className="m-detail-body"><MarkdownBody body={selectedArticle.body} /></div>
+            <div className="m-detail-body">{selectedArticle.body ? <MarkdownBody body={selectedArticle.body} /> : selectedArticle.locked && <p className="m-muted">There is no free preview for this article.</p>}</div>
+            {selectedArticle.locked && <section className="m-paywall" aria-label="Paid content">
+              <span className="m-paywall-badge">{selectedArticle.lockReason === 'subscription' ? '◫ Paid members only' : '▢ Firewall · Paid article'}</span>
+              <h3>{selectedArticle.lockReason === 'subscription' ? 'This full article is for paid members.' : 'This article is locked.'}</h3>
+              {selectedArticle.lockReason === 'subscription'
+                ? <p>Join ReadSphere membership to read every members-only article.</p>
+                : <><strong className="m-paywall-price">{formatDualMoney(selectedArticle.priceCents || 0, selectedArticle.priceInrCents, selectedArticle.currency)}</strong><p>Pay once in USD or INR to unlock the full article. You keep access after payment.</p></>}
+              <small>{selectedArticle.lockReason === 'subscription' ? 'Open ReadSphere on the web to manage your membership.' : 'Open ReadSphere on the web to buy this article.'}</small>
+            </section>}
             <div className="m-post-actions m-detail-actions">
               <button type="button" className={`m-action ${selectedArticle.liked ? 'liked' : ''}`} onClick={() => void toggleLike(selectedArticle)} aria-label={selectedArticle.liked ? 'Unlike' : 'Like'} aria-pressed={selectedArticle.liked}>
                 <Icon name="heart" size={21} filled={selectedArticle.liked} /><span>{selectedArticle.likeCount}</span>
@@ -775,6 +826,7 @@ export function MobileApp() {
                   <div>
                     <strong>{comment.author.name}</strong><span className="m-comment-time">{postDate(comment.createdAt)}</span>
                     <p>{comment.body}</p>
+                    {(comment.mine || isAdmin) && <button type="button" className="m-comment-delete" onClick={() => void deleteComment(comment)}>Delete comment</button>}
                   </div>
                 </div>
               ))}
@@ -1117,7 +1169,7 @@ export function MobileApp() {
                   <span className="m-book-genre">{selectedBook.genre}</span>
                   <h2>{selectedBook.title}</h2>
                   <p className="m-book-author">{selectedBook.author}</p>
-                  <p className="m-book-price">{selectedBook.priceCents === 0 ? 'Free' : formatPrice(selectedBook.priceCents, selectedBook.currency)}</p>
+                  <p className="m-book-price">{selectedBook.priceCents === 0 && selectedBook.priceInrCents === 0 ? 'Free' : formatDualMoney(selectedBook.priceCents, selectedBook.priceInrCents, selectedBook.currency)}</p>
                 </div>
               </div>
               <p className="m-book-desc">{selectedBook.description || selectedBook.tagline || 'More details coming soon.'}</p>
@@ -1173,9 +1225,14 @@ export function MobileApp() {
             <button type="button" className="m-menu-row" onClick={() => { void shareArticle(menuArticle); setMenuArticle(null); }}>
               <Icon name="share" size={18} /> Share post
             </button>
-            {menuArticle.mine && (
+            {(menuArticle.mine || isAdmin) && (
               <button type="button" className="m-menu-row danger" onClick={() => void deleteArticle(menuArticle)}>
                 <Icon name="close" size={18} /> Delete post
+              </button>
+            )}
+            {isAdmin && menuArticle.author.id !== profile?.id && (
+              <button type="button" className="m-menu-row danger" onClick={() => { const target = menuArticle; setMenuArticle(null); void deleteProfile(target.author.id, target.author.name); }}>
+                <Icon name="close" size={18} /> Delete profile
               </button>
             )}
             <button type="button" className="m-menu-row m-menu-cancel" onClick={() => setMenuArticle(null)}>Cancel</button>

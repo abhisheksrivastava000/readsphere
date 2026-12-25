@@ -37,10 +37,19 @@ export class CreateBookDto {
   @Matches(/^(?=.*[1-9])\d+(?:\.\d{1,2})?$/)
   price!: string;
 
+  @IsNumberString()
+  @Matches(/^(?=.*[1-9])\d+(?:\.\d{1,2})?$/)
+  priceInr!: string;
+
   @IsOptional()
   @IsNumberString()
   @Matches(/^(?=.*[1-9])\d+(?:\.\d{1,2})?$/)
   audiobookPrice?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  @Matches(/^(?=.*[1-9])\d+(?:\.\d{1,2})?$/)
+  audiobookPriceInr?: string;
 
   @IsOptional()
   @IsIn(['USD', 'INR'])

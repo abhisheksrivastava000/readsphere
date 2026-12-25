@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icon';
 import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
+import { formatDualMoney, formatMoney } from '../utils/pricing';
 import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
 import '../space.css';
 
-type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; createdAt: string; updatedAt: string };
-type SpaceComment = { id: string; body: string; createdAt: string; author: string; mine: boolean };
+type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; locked: boolean; lockReason: 'subscription' | 'purchase' | null; hasFirewall: boolean; priceCents: number; priceInrCents: number; currency: string; createdAt: string; updatedAt: string };
+type ArticleCheckoutRequest = { kind: 'ARTICLE'; articleId: string; title: string; prices: { USD: number; INR: number } };
+type AuthorEarnings = {
+  usd: { totalCents: number; grossCents: number; sales: number };
+  inr: { totalCents: number; grossCents: number; sales: number };
+  totalCents: number; grossCents: number; sales: number; currency: string; sharePercent: number;
+  recent: { id: string; articleId: string; title: string; amountCents: number; authorEarningsCents: number; currency: string; createdAt: string }[];
+};
+type SpaceComment = { id: string; body: string; createdAt: string; author: string; authorId: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
 type ChatConversation = { id: string; name: string; following: boolean; unreadCount: number; lastMessage: { body: string; createdAt: string; mine: boolean } | null };
 type ChatMessage = { id: string; body: string; createdAt: string; mine: boolean };
@@ -80,6 +88,12 @@ function toSpaceArticle(article: ApiArticle): SpaceArticle {
     likeCount: article.likeCount,
     commentCount: article.commentCount,
     mine: article.mine,
+    locked: Boolean(article.locked),
+    lockReason: article.lockReason ?? null,
+    hasFirewall: Boolean(article.hasFirewall),
+    priceCents: article.priceCents ?? 0,
+    priceInrCents: article.priceInrCents ?? 0,
+    currency: article.currency ?? 'USD',
     createdAt: article.createdAt,
     updatedAt: article.updatedAt,
   };
@@ -96,7 +110,13 @@ function settingsFromArticle(article: SpaceArticle): PostSettings {
     socialDescription: article.socialDescription ?? '',
     seoTitle: article.seoTitle ?? '',
     seoDescription: article.seoDescription ?? '',
+    priceCents: article.priceCents ?? 0,
+    priceInrCents: article.priceInrCents ?? 0,
   };
+}
+
+function hasFirewallMarker(body: string) {
+  return /^\s*:::freewall\s*$/im.test(body);
 }
 
 function postFormat(category: string): PostFormat {
@@ -116,6 +136,7 @@ function extractBodyImage(body: string) {
 
 function plainText(body: string, preserveLines = false) {
   const cleaned = body
+    .replace(/^\s*:::freewall\s*$/gim, ' ')
     .replace(BODY_IMAGE_PATTERN, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -143,7 +164,9 @@ function timeAgo(iso: string) {
   return new Date(iso).toLocaleDateString();
 }
 
-export function SpacePage({ onNotify }: { onNotify: (message: string) => void }) {
+export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, viewerId }: { onNotify: (message: string) => void; onCheckout?: (request: ArticleCheckoutRequest) => void; refreshTick?: number; isAdmin?: boolean; viewerId?: string }) {
+  const navigate = useNavigate();
+  const [earnings, setEarnings] = useState<AuthorEarnings | null>(null);
   const [tab, setTab] = useState<'Read' | 'Listen' | 'Chat' | 'My writing'>('Read');
   const [articles, setArticles] = useState<SpaceArticle[]>([]);
   const [articlesLoading, setArticlesLoading] = useState(true);
@@ -192,6 +215,27 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     return () => { active = false; };
   }, []);
   useEffect(() => {
+    if (!refreshTick) return;
+    let active = true;
+    apiJson<ApiArticle[]>('/space/articles')
+      .then((list) => {
+        if (!active) return;
+        const mapped = list.map(toSpaceArticle);
+        setArticles(mapped);
+        setSelectedArticle((current) => current ? mapped.find((item) => item.id === current.id) ?? current : current);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [refreshTick]);
+  useEffect(() => {
+    if (tab !== 'My writing') return;
+    let active = true;
+    apiJson<AuthorEarnings>('/space/me/earnings')
+      .then((result) => { if (active) setEarnings(result); })
+      .catch(() => { if (active) setEarnings(null); });
+    return () => { active = false; };
+  }, [tab, refreshTick]);
+  useEffect(() => {
     if (!focusTick) return;
     composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     composerRef.current?.focus({ preventScroll: true });
@@ -215,7 +259,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     let active = true;
     apiJson<ApiComment[]>(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments`)
       .then((list) => {
-        if (active) setSelectedComments(list.map((comment) => ({ id: comment.id, body: comment.body, createdAt: comment.createdAt, author: comment.author.name, mine: comment.mine })));
+        if (active) setSelectedComments(list.map((comment) => ({ id: comment.id, body: comment.body, createdAt: comment.createdAt, author: comment.author.name, authorId: comment.author.id, mine: comment.mine })));
       })
       .catch((cause: unknown) => { if (active) setSpaceError(errorText(cause, 'Could not load comments.')); });
     return () => { active = false; };
@@ -237,10 +281,18 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       // Chat list will be retried when the Chat tab opens.
     }
   };
+  const refreshFeed = async () => {
+    try {
+      const list = await apiJson<ApiArticle[]>('/space/articles');
+      setArticles(list.map(toSpaceArticle));
+    } catch {
+      // Keep the current order if the refresh fails.
+    }
+  };
 
   const persistArticleDraft = async () => {
     const hasText = Boolean(title.trim() || subtitle.trim() || body.trim());
-    const settingsChanged = postSettings.visibility !== 'everyone' || postSettings.commentPermission !== 'everyone' || postSettings.commentOrder !== 'newest' || postSettings.tags.length > 0 || Boolean(postSettings.socialTitle.trim() || postSettings.socialDescription.trim() || postSettings.seoTitle.trim() || postSettings.seoDescription.trim());
+    const settingsChanged = postSettings.visibility !== 'everyone' || postSettings.commentPermission !== 'everyone' || postSettings.commentOrder !== 'newest' || postSettings.tags.length > 0 || postSettings.priceCents > 0 || postSettings.priceInrCents > 0 || Boolean(postSettings.socialTitle.trim() || postSettings.socialDescription.trim() || postSettings.seoTitle.trim() || postSettings.seoDescription.trim());
     if (!draftIdRef.current && !hasText && !settingsChanged) return;
     const payload = { title: title.trim(), subtitle: subtitle.trim(), body, category: 'Article', status: 'DRAFT' as const, ...postSettings };
     const saved = draftIdRef.current
@@ -443,6 +495,11 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       onNotify('Add a title and some text to publish your article.');
       return;
     }
+    const needsPrice = postSettings.visibility === 'paid' || (postSettings.visibility !== 'subscribers' && hasFirewallMarker(body));
+    if (needsPrice && (postSettings.priceCents < 1 || postSettings.priceInrCents < 1)) {
+      onNotify('Set article prices in USD and INR in Settings before publishing this paid article.');
+      return;
+    }
     const draftSaved = await autosave.flush();
     if (!draftSaved) {
       onNotify('Could not save your draft. Check your connection and try again.');
@@ -595,6 +652,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
       setArticles((current) => current.map((item) => item.authorId === authorId ? { ...item, authorFollowing: result.following } : item));
       setConversations((current) => current.map((item) => item.id === authorId ? { ...item, following: result.following } : item));
       setSelectedArticle((current) => current && current.authorId === authorId ? { ...current, authorFollowing: result.following } : current);
+      void refreshFeed();
       onNotify(result.following ? `You now follow ${name}.` : `You stopped following ${name}.`);
     } catch (cause) {
       onNotify(cause instanceof Error ? cause.message : 'Could not update the follow.');
@@ -614,6 +672,39 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
     }
   };
 
+  const deleteArticleComment = async (comment: SpaceComment) => {
+    if (!selectedArticle) return;
+    if (!window.confirm(comment.mine ? 'Delete your comment?' : 'Delete this comment?')) return;
+    try {
+      await apiJson(`/space/articles/${encodeURIComponent(selectedArticle.id)}/comments/${encodeURIComponent(comment.id)}`, { method: 'DELETE' });
+      setSelectedComments((current) => current.filter((item) => item.id !== comment.id));
+      const drop = (item: SpaceArticle) => item.id === selectedArticle.id ? { ...item, commentCount: Math.max(0, item.commentCount - 1) } : item;
+      setArticles((current) => current.map(drop));
+      setSelectedArticle((current) => current && current.id === selectedArticle.id ? { ...current, commentCount: Math.max(0, current.commentCount - 1) } : current);
+    } catch (cause) {
+      onNotify(errorText(cause, 'Could not delete the comment.'));
+    }
+  };
+
+  const deleteProfile = async (authorId: string, name: string) => {
+    if (!window.confirm(`Delete ${name}'s profile and all of their posts, comments and activity? This cannot be undone.`)) return;
+    try {
+      await apiJson(`/admin/users/${encodeURIComponent(authorId)}`, { method: 'DELETE' });
+      setArticles((current) => current.filter((item) => item.authorId !== authorId));
+      setWriters((current) => current.filter((writer) => writer.id !== authorId));
+      setConversations((current) => current.filter((item) => item.id !== authorId));
+      setSelectedComments((current) => current.filter((comment) => comment.authorId !== authorId));
+      setSelectedArticle((current) => current && current.authorId === authorId ? null : current);
+      if (chatUser?.id === authorId) {
+        setChatUser(null);
+        setChatMessages([]);
+      }
+      onNotify(`${name}'s profile was deleted.`);
+    } catch (cause) {
+      onNotify(errorText(cause, 'Could not delete this profile.'));
+    }
+  };
+
   const submitArticleComment = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedArticle || !commentDraft.trim()) return;
@@ -622,7 +713,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
         method: 'POST',
         body: JSON.stringify({ body: commentDraft.trim() }),
       });
-      setSelectedComments((current) => [...current, { id: created.id, body: created.body, createdAt: created.createdAt, author: created.author.name, mine: created.mine }]);
+      setSelectedComments((current) => [...current, { id: created.id, body: created.body, createdAt: created.createdAt, author: created.author.name, authorId: created.author.id, mine: created.mine }]);
       const bump = (item: SpaceArticle) => item.id === selectedArticle.id ? { ...item, commentCount: item.commentCount + 1 } : item;
       setArticles((current) => current.map(bump));
       setSelectedArticle((current) => current && current.id === selectedArticle.id ? { ...current, commentCount: current.commentCount + 1 } : current);
@@ -692,18 +783,25 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
   const followingCount = publishedArticles.filter((article) => article.authorFollowing).length;
   const totalUnread = conversations.reduce((total, item) => total + item.unreadCount, 0);
 
+  const lockLabel = (article: SpaceArticle) => article.locked
+    ? article.lockReason === 'subscription'
+      ? '◫ Paid members'
+      : `▢ Paid · ${formatDualMoney(article.priceCents, article.priceInrCents)}`
+    : '';
+
   const renderAuthorRow = (article: SpaceArticle) => <div className="space-author-row">
     <span className="avatar space-avatar">{article.author.charAt(0).toUpperCase()}</span>
-    <span className="space-author-copy"><strong>{article.author}</strong><small>{formatLabel(article.category)} · {timeAgo(article.createdAt)}</small></span>
+    <span className="space-author-copy"><strong>{article.author}</strong><small>{formatLabel(article.category)} · {timeAgo(article.createdAt)}{article.locked ? ` · ${lockLabel(article)}` : ''}</small></span>
     {!article.mine && <button type="button" className={`space-follow-mini ${article.authorFollowing ? 'following' : ''}`} onClick={() => void toggleFollow(article.authorId, article.author)}>{article.authorFollowing ? 'Following' : 'Follow'}</button>}
     {!article.mine && <button type="button" className="space-message-mini" onClick={() => void openChat({ id: article.authorId, name: article.author })}>Message</button>}
+    {isAdmin && article.authorId !== viewerId && <button type="button" className="space-admin-delete" onClick={() => void deleteProfile(article.authorId, article.author)}>Delete profile</button>}
   </div>;
 
   const renderActions = (article: SpaceArticle) => <div className="space-post-actions">
     <button type="button" className={article.liked ? 'article-liked' : ''} aria-pressed={article.liked} onClick={() => void toggleArticleLike(article)}>{article.liked ? '♥' : '♡'} {article.likeCount}</button>
     <button type="button" onClick={() => openArticle(article)}><Icon name="message" size={14} /> {article.commentCount}</button>
     <button type="button" onClick={() => void toggleNarration(article)}>{narrationLoadingFor === article.id ? 'Preparing…' : playing === article.id ? '■ Stop' : '▶ Listen'}</button>
-    {article.mine && <button type="button" className="space-post-delete" onClick={() => void deleteArticle(article)}>Delete</button>}
+    {(article.mine || isAdmin) && <button type="button" className="space-post-delete" onClick={() => void deleteArticle(article)}>{article.mine ? 'Delete' : 'Delete post'}</button>}
   </div>;
 
   const renderFeedCard = (article: SpaceArticle, index: number) => {
@@ -757,15 +855,24 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
           <span className="eyebrow space-reading-eyebrow">{formatLabel(selectedArticle.category).toUpperCase()} · {readMinutes(selectedArticle.body)} MIN READ</span>
           {postFormat(selectedArticle.category) === 'article' && <h2>{selectedArticle.title}</h2>}
           {postFormat(selectedArticle.category) === 'article' && selectedArticle.subtitle && <p className="article-reading-subtitle">{selectedArticle.subtitle}</p>}
-          <div className={`article-reading-body ${postFormat(selectedArticle.category) !== 'article' ? `space-reading-${postFormat(selectedArticle.category)}` : ''}`}><MarkdownBody body={selectedArticle.body} /></div>
+          <div className={`article-reading-body ${postFormat(selectedArticle.category) !== 'article' ? `space-reading-${postFormat(selectedArticle.category)}` : ''}`}>{selectedArticle.body ? <MarkdownBody body={selectedArticle.body} /> : selectedArticle.locked && <p className="article-preview-empty">There is no free preview for this article.</p>}</div>
+          {selectedArticle.locked && <section className="article-paywall" aria-label="Paid content">
+            <span className="article-paywall-badge">{selectedArticle.lockReason === 'subscription' ? '◫ Paid members only' : '▢ Firewall · Paid article'}</span>
+            <h3>{selectedArticle.lockReason === 'subscription' ? 'This full article is for paid members.' : 'This article is locked.'}</h3>
+            <p>{selectedArticle.lockReason === 'subscription' ? 'Join ReadSphere membership to read every members-only article.' : `Pay once to unlock the full article and support ${selectedArticle.author}. You keep access after payment.`}</p>
+            {selectedArticle.lockReason === 'subscription'
+              ? <button type="button" className="button button-dark" onClick={() => navigate('/membership')}>See membership plans <span>↗</span></button>
+              : <><strong className="article-paywall-price">{formatDualMoney(selectedArticle.priceCents, selectedArticle.priceInrCents)}</strong><button type="button" className="button button-dark" disabled={selectedArticle.priceCents < 1 || selectedArticle.priceInrCents < 1 || !onCheckout} onClick={() => { if (!onCheckout || selectedArticle.priceCents < 1 || selectedArticle.priceInrCents < 1) { onNotify('Checkout is not ready for this article.'); return; } onCheckout({ kind: 'ARTICLE', articleId: selectedArticle.id, title: selectedArticle.title || 'ReadSphere article', prices: { USD: selectedArticle.priceCents, INR: selectedArticle.priceInrCents } }); }}>Buy this article <span>↗</span></button></>}
+            <small>{selectedArticle.lockReason === 'subscription' ? 'Already a member? Sign in with the account that has the membership.' : 'The writer earns 90% of each sale.'}</small>
+          </section>}
           <div className="article-reading-actions">
             <button type="button" className={`button button-outline ${selectedArticle.liked ? 'article-liked' : ''}`} aria-pressed={selectedArticle.liked} onClick={() => void toggleArticleLike(selectedArticle)}>{selectedArticle.liked ? '♥ Liked' : '♡ Like'} · {selectedArticle.likeCount}</button>
-            <button type="button" className="button button-outline" onClick={() => void toggleNarration(selectedArticle)}>{narrationLoadingFor === selectedArticle.id ? 'Preparing audio…' : playing === selectedArticle.id ? 'Stop narration' : 'Listen'}</button>
-            {selectedArticle.mine && <button type="button" className="button button-outline" onClick={() => void deleteArticle(selectedArticle)}>Delete post</button>}
+            <button type="button" className="button button-outline" disabled={selectedArticle.locked} onClick={() => { if (selectedArticle.locked) { onNotify('Unlock this article before listening.'); return; } void toggleNarration(selectedArticle); }}>{selectedArticle.locked ? 'Listen locked' : narrationLoadingFor === selectedArticle.id ? 'Preparing audio…' : playing === selectedArticle.id ? 'Stop narration' : 'Listen'}</button>
+            {(selectedArticle.mine || isAdmin) && <button type="button" className="button button-outline" onClick={() => void deleteArticle(selectedArticle)}>Delete post</button>}
           </div>
           <section className="article-comments">
             <h3>Conversation <span>{selectedComments.length}</span></h3>
-            {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><time>{new Date(comment.createdAt).toLocaleDateString()}</time></div></article>)}
+            {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><div className="article-comment-foot"><time>{new Date(comment.createdAt).toLocaleDateString()}</time>{(comment.mine || isAdmin) && <button type="button" className="article-comment-delete" onClick={() => void deleteArticleComment(comment)}>Delete comment</button>}</div></div></article>)}
             <form className="article-comment-form" onSubmit={(event) => void submitArticleComment(event)}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
           </section>
           <p className="article-narration-note">Listen plays stored audio when it is ready. Otherwise it uses your browser’s voice.</p>
@@ -812,7 +919,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
             </article>}
 
             {feed.length > 0 && <div className="space-feed-head">
-              <h2>{feedFilter === 'all' ? 'Latest posts' : feedFilter === 'following' ? 'From writers you follow' : FORMAT_FILTERS.find((item) => item.id === feedFilter)?.label}</h2>
+              <h2>{feedFilter === 'all' ? 'For you' : feedFilter === 'following' ? 'From writers you follow' : FORMAT_FILTERS.find((item) => item.id === feedFilter)?.label}</h2>
               <span>{feed.length} {feed.length === 1 ? 'post' : 'posts'}</span>
             </div>}
 
@@ -837,7 +944,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
             <section className="space-rail-card">
               <span className="eyebrow">BROWSE</span>
               <div className="space-browse-list">
-                <button type="button" className={feedFilter === 'all' ? 'active' : ''} onClick={() => { setFeedFilter('all'); setSelectedArticle(null); }}><span>All posts</span><strong>{publishedArticles.length}</strong></button>
+                <button type="button" className={feedFilter === 'all' ? 'active' : ''} onClick={() => { setFeedFilter('all'); setSelectedArticle(null); }}><span>For you</span><strong>{publishedArticles.length}</strong></button>
                 {formatCounts.map((item) => <button key={item.id} type="button" className={feedFilter === item.id ? 'active' : ''} onClick={() => { setFeedFilter(item.id); setSelectedArticle(null); }}><span>{item.label}</span><strong>{item.count}</strong></button>)}
                 <button type="button" className={feedFilter === 'following' ? 'active' : ''} onClick={() => { setFeedFilter('following'); setSelectedArticle(null); }}><span>Following</span><strong>{followingCount}</strong></button>
               </div>
@@ -849,6 +956,7 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
                 <span className="avatar space-avatar">{writer.name.charAt(0).toUpperCase()}</span>
                 <span className="space-writer-copy"><strong>{writer.name}</strong><small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small></span>
                 <button type="button" className={`space-follow-button ${writer.following ? 'following' : ''}`} onClick={() => void toggleFollow(writer.id, writer.name)}>{writer.following ? 'Following' : 'Follow'}</button>
+                {isAdmin && writer.id !== viewerId && <button type="button" className="space-admin-delete" title={`Delete ${writer.name}'s profile`} onClick={() => void deleteProfile(writer.id, writer.name)}>Delete profile</button>}
               </div>)}
               {!writersError && !writers.length && <p className="space-rail-empty">When other readers publish, their names will appear here.</p>}
             </section>
@@ -864,6 +972,13 @@ export function SpacePage({ onNotify }: { onNotify: (message: string) => void })
         <div><span className="eyebrow">YOUR WRITING</span><h2>Drafts and published posts</h2><p>Half-written articles save here automatically. Open a draft to keep writing.</p></div>
         <button type="button" className="button button-dark" onClick={startNewArticle}><Icon name="pen" size={15} /> New article</button>
       </div>
+      {earnings && <section className="space-earnings-card" aria-label="Your article earnings">
+        <div className="space-earnings-total"><span className="eyebrow">YOUR EARNINGS</span><strong>{formatMoney(earnings.usd.totalCents, 'USD')} · {formatMoney(earnings.inr.totalCents, 'INR')}</strong><small>{earnings.sales} paid {earnings.sales === 1 ? 'sale' : 'sales'} · {earnings.sharePercent}% writer share</small></div>
+        <div className="space-earnings-recent">
+          <p>Add USD and INR prices to paid articles or add a firewall while writing. You earn {earnings.sharePercent}% of each sale.</p>
+          {earnings.recent.length > 0 ? <ul>{earnings.recent.map((sale) => <li key={sale.id}><span>{sale.title}</span><strong>+{formatMoney(sale.authorEarningsCents, sale.currency)}</strong></li>)}</ul> : <small>No paid article sales yet.</small>}
+        </div>
+      </section>}
       {myDrafts.length > 0 && <section className="space-writing-section">
         <div className="space-feed-head"><h2>Drafts</h2><span>{myDrafts.length} {myDrafts.length === 1 ? 'draft' : 'drafts'}</span></div>
         <div className="space-writing-grid">{myDrafts.map((article) => <article className="space-writing-card" key={article.id}>

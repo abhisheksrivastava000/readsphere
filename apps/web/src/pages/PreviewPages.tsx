@@ -3,14 +3,15 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { books } from '../data/books';
 import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
-import { apiJson } from '../utils/apiClient';
+import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
+import { formatDualMoney } from '../utils/pricing';
 
 type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
-export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean };
-export type PostSettings = { visibility: 'everyone' | 'subscribers' | 'paid'; commentPermission: 'everyone' | 'subscribers' | 'none'; commentOrder: 'top' | 'newest' | 'oldest'; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string };
+export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean; locked?: boolean; lockReason?: 'subscription' | 'purchase' | null; hasFirewall?: boolean; priceCents?: number; priceInrCents?: number; currency?: string };
+export type PostSettings = { visibility: 'everyone' | 'subscribers' | 'paid'; commentPermission: 'everyone' | 'subscribers' | 'none'; commentOrder: 'top' | 'newest' | 'oldest'; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; priceCents: number; priceInrCents: number };
 export function newDraftToken() { return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; }
-export function defaultPostSettings(): PostSettings { return { visibility: 'everyone', commentPermission: 'everyone', commentOrder: 'newest', tags: [], draftToken: newDraftToken(), socialTitle: '', socialDescription: '', seoTitle: '', seoDescription: '' }; }
+export function defaultPostSettings(): PostSettings { return { visibility: 'everyone', commentPermission: 'everyone', commentOrder: 'newest', tags: [], draftToken: newDraftToken(), socialTitle: '', socialDescription: '', seoTitle: '', seoDescription: '', priceCents: 0, priceInrCents: 0 }; }
 export type ApiComment = { id: string; body: string; createdAt: string; author: { id: string; name: string }; mine: boolean };
 type ApiActivity = {
   posts: ApiArticle[];
@@ -107,6 +108,11 @@ export function MarkdownBody({ body }: { body: string }) {
   while (index < lines.length) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
+    if (/^:::freewall\s*$/i.test(line.trim())) {
+      blocks.push(<div className="markdown-firewall" key={`firewall-line-${index}`}><span>▢ Firewall · Paid content below</span></div>);
+      index += 1;
+      continue;
+    }
     const widget = /^:::(poll|prediction|freewall|math|align|pullquote|callout)\s*(.*)$/.exec(line);
     if (widget) {
       const content: string[] = [];
@@ -119,7 +125,7 @@ export function MarkdownBody({ body }: { body: string }) {
         const selected = pollVotes[prompt];
         blocks.push(<section className="markdown-vote" key={`${widget[1]}-${index}`}><h3>{prompt}</h3>{options.map((option) => <button type="button" className={selected === option ? 'selected' : ''} aria-pressed={selected === option} key={option} onClick={() => setPollVotes({ ...pollVotes, [prompt]: option })}>{option}<span>{selected === option ? 'Your vote' : 'Vote'}</span></button>)}</section>);
       } else if (widget[1] === 'freewall') {
-        blocks.push(<aside className="markdown-freewall" key={`freewall-${index}`}><strong>▢ Members-only content</strong><p>{content.join('\n')}</p><small>Access controls become available when memberships are connected.</small></aside>);
+        blocks.push(<div className="markdown-firewall-block" key={`freewall-${index}`}><div className="markdown-firewall"><span>▢ Firewall · Paid content below</span></div><MarkdownBody body={content.join('\n')} /></div>);
       } else if (widget[1] === 'align') {
         blocks.push(<div className={`markdown-aligned markdown-${widget[2] || 'left'}`} key={`align-${index}`}><MarkdownBody body={content.join('\n')} /></div>);
       } else if (widget[1] === 'pullquote') {
@@ -281,6 +287,12 @@ export function RichEditor({
   onContinue,
   continueLabel,
   onExport,
+  exportLabel,
+  epubMode,
+  titlePlaceholder,
+  subtitlePlaceholder,
+  bodyPlaceholder,
+  onDetails,
   saveStatus,
   secondaryLabel,
   onSecondary,
@@ -300,6 +312,12 @@ export function RichEditor({
   onContinue: (event: FormEvent) => void;
   continueLabel: string;
   onExport?: () => void;
+  exportLabel?: string;
+  epubMode?: boolean;
+  titlePlaceholder?: string;
+  subtitlePlaceholder?: string;
+  bodyPlaceholder?: string;
+  onDetails?: () => void;
   saveStatus?: string;
   secondaryLabel?: string;
   onSecondary?: () => void;
@@ -353,7 +371,9 @@ export function RichEditor({
     if (onSettingsChange) onSettingsChange(patch);
     else setLocalSettings((current) => ({ ...current, ...patch }));
   };
-  const { visibility, commentPermission, commentOrder, tags: postTags, draftToken, socialTitle, socialDescription, seoTitle, seoDescription } = postSettings;
+  const { visibility, commentPermission, commentOrder, tags: postTags, draftToken, socialTitle, socialDescription, seoTitle, seoDescription, priceCents, priceInrCents } = postSettings;
+  const [priceInput, setPriceInput] = useState(() => (priceCents ? (priceCents / 100).toString() : ''));
+  const [priceInrInput, setPriceInrInput] = useState(() => (priceInrCents ? (priceInrCents / 100).toString() : ''));
   const [tagQuery, setTagQuery] = useState('');
   const [tagsOpen, setTagsOpen] = useState(false);
   const [testEmail, setTestEmail] = useState('');
@@ -545,6 +565,29 @@ export function RichEditor({
   const addSnippet = (snippet: string) => {
     insertMarkdown('\n\n', '\n\n', snippet);
     setMoreOpen(false);
+  };
+
+  const addFirewall = () => {
+    if (/^\s*:::freewall\s*$/im.test(body)) {
+      setEditorError('This article already has a firewall. Remove the existing firewall line before adding another.');
+      return;
+    }
+    const textarea = textArea.current;
+    const start = textarea?.selectionStart ?? body.length;
+    const end = textarea?.selectionEnd ?? body.length;
+    const before = body.slice(0, start).trimEnd();
+    const after = body.slice(end).trimStart();
+    const marker = ':::freewall';
+    const next = `${before ? `${before}\n\n` : ''}${marker}\n\n${after}`;
+    updateBody(next);
+    if (visibility === 'everyone') updatePostSettings({ visibility: 'paid' });
+    setEditorError('');
+    setMoreOpen(false);
+    const caret = (before ? before.length + 2 : 0) + marker.length + 2;
+    window.requestAnimationFrame(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(caret, caret);
+    });
   };
 
   const addAudienceSnippet = (audience: string) => {
@@ -1068,6 +1111,7 @@ export function RichEditor({
         <div className="rich-editor-save"><span /> {saveStatus ?? 'Draft'}</div>
         <div className="rich-editor-actions">
           <button type="button" className={`rich-preview-button ${previewing ? 'active' : ''}`} onClick={() => setPreviewing((current) => !current)}>Preview</button>
+          {onDetails && <button type="button" className="rich-secondary-button" onClick={onDetails}>Book details</button>}
           {secondaryLabel && <button type="button" className="rich-secondary-button" onClick={onSecondary}>{secondaryLabel}</button>}
           <button type="submit" className="rich-continue-button">{continueLabel}</button>
         </div>
@@ -1132,6 +1176,7 @@ export function RichEditor({
               <button type="button" role="menuitem" onClick={() => applyQuoteBlock('callout')}>Callout block</button>
             </div>}
           </div>
+          {!epubMode && <button type="button" className="toolbar-firewall" onClick={addFirewall} aria-label="Add firewall" title="Add firewall. Readers must pay to see content below this line.">▢ Firewall</button>}
         </div>
         <span className="toolbar-divider" />
         <div className="toolbar-cluster toolbar-lists">
@@ -1163,10 +1208,10 @@ export function RichEditor({
               <button type="button" onClick={() => addSnippet('---')}>—　Divider</button>
               <button type="button" onClick={() => addSnippet('Text[^1]\n\n[^1]: Add footnote text')}>＊　Footnote</button>
             </div>
-            <div className="toolbar-menu-group">
+            {!epubMode && <div className="toolbar-menu-group">
               <button type="button" aria-expanded={audienceOpen} onClick={() => setAudienceOpen(true)}>◫　Audience-specific content <span>›</span></button>
-              <button type="button" onClick={() => addSnippet(':::freewall\nMembers-only content\n:::')}>♙　Freewall</button>
-            </div>
+              <button type="button" onClick={() => addFirewall}>♙　Freewall</button>
+            </div>}
             <div className="toolbar-menu-group">
               <button type="button" onClick={() => addSnippet('```text\nWrite code here\n```')}>{'{}'}　Code block</button>
               <button type="button" onClick={() => addSnippet('```chart\nCategory,Value\nFirst,10\nSecond,20\n```')}>▥　Financial chart</button>
@@ -1179,7 +1224,7 @@ export function RichEditor({
             </div>
             <div className="toolbar-menu-group">
             <button type="button" onClick={() => { setMoreOpen(false); pickMedia('attachment'); }}>＋　Attachment…</button>
-            {onExport && <button type="button" onClick={() => { onExport(); setMoreOpen(false); }}>↓　Export .md</button>}
+            {onExport && <button type="button" onClick={() => { onExport(); setMoreOpen(false); }}>↓　{exportLabel || 'Export .md'}</button>}
             </div>
             </>}
           </div>}
@@ -1200,14 +1245,14 @@ export function RichEditor({
               <span className="folder-icon">▱</span>
               Email header / footer
             </button>
-            <input className="rich-editor-title" aria-label="Article title" placeholder="Title" value={title} onChange={(event) => setTitle(event.target.value)} />
-            <input className="rich-editor-subtitle" aria-label="Article subtitle" placeholder="Add a subtitle..." value={subtitle} onChange={(event) => setSubtitle(event.target.value)} />
+            <input className="rich-editor-title" aria-label="Article title" placeholder={titlePlaceholder || 'Title'} value={title} onChange={(event) => setTitle(event.target.value)} />
+            <input className="rich-editor-subtitle" aria-label="Article subtitle" placeholder={subtitlePlaceholder || 'Add a subtitle...'} value={subtitle} onChange={(event) => setSubtitle(event.target.value)} />
             <div className="rich-editor-author">
               {authors.length ? authors.map((author) => <span className="author-tag" key={author}>{author}<button type="button" aria-label={`Remove ${author}`} onClick={() => setAuthors(authors.filter((item) => item !== author))}>×</button></span>) : <span className="author-tag author-placeholder">Author</span>}
               {authorInputOpen && <div className="author-input-form"><input autoFocus aria-label="Author name" placeholder="Author name" value={authorInput} onChange={(event) => setAuthorInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setAuthorInputOpen(false); if (event.key === 'Enter') { event.preventDefault(); addAuthor(); } }} /><button type="button" onClick={addAuthor}>Add</button></div>}
               <button type="button" className="author-add" aria-label="Add author" title="Add author" onClick={() => setAuthorInputOpen(true)}>+</button>
             </div>
-            <textarea ref={textArea} className="rich-editor-body" aria-label="Article body" placeholder="Start writing..." value={body} style={{ fontSize }} onChange={(event) => updateBody(event.target.value, true)} onKeyDown={handleBodyKeyDown} />
+            <textarea ref={textArea} className="rich-editor-body" aria-label="Article body" placeholder={bodyPlaceholder || 'Start writing...'} value={body} style={{ fontSize }} onChange={(event) => updateBody(event.target.value, true)} onKeyDown={handleBodyKeyDown} />
           </div>
         )}
         <input ref={fileInput} className="editor-file-input" type="file" onChange={(event) => { void attachFile(event); }} />
@@ -1220,9 +1265,9 @@ export function RichEditor({
           <button type="button" aria-label="Editor information" title="Editor information" onClick={() => setEditorPanel(editorPanel === 'info' ? null : 'info')}>ⓘ</button>
         </div>
         {editorPanel && editorPanel !== 'settings' && <div className="editor-status-panel" role="status">{editorPanel === 'info' ? `${body.trim() ? body.trim().split(/\s+/).length : 0} words · ${body.length} characters` : `${undoStack.length} undo step${undoStack.length === 1 ? '' : 's'} available`}</div>}
-        <button type="button" className="rich-editor-settings" aria-expanded={editorPanel === 'settings'} onClick={() => { setEditorPanel(editorPanel === 'settings' ? null : 'settings'); setSettingsNotice(''); }}><span>⚙</span> Settings</button>
+        {!epubMode && <button type="button" className="rich-editor-settings" aria-expanded={editorPanel === 'settings'} onClick={() => { setEditorPanel(editorPanel === 'settings' ? null : 'settings'); setSettingsNotice(''); }}><span>⚙</span> Settings</button>}
       </footer>
-      {editorPanel === 'settings' && <div className="post-settings-overlay" role="dialog" aria-modal="true" aria-labelledby="post-settings-title" onKeyDown={(event) => { if (event.key === 'Escape') setEditorPanel(null); }}>
+      {!epubMode && editorPanel === 'settings' && <div className="post-settings-overlay" role="dialog" aria-modal="true" aria-labelledby="post-settings-title" onKeyDown={(event) => { if (event.key === 'Escape') setEditorPanel(null); }}>
         <div className="post-settings-header">
           <h2 id="post-settings-title">Post settings</h2>
           <button type="button" className="post-settings-done" onClick={() => setEditorPanel(null)}>Done</button>
@@ -1238,14 +1283,27 @@ export function RichEditor({
               </label>
               <label className={`post-settings-option${visibility === 'subscribers' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5.5a3 3 0 0 1 0 5.5" /><path d="M19 20a5 5 0 0 0-3-4.5" /></svg></span>
-                <span className="post-settings-option-copy"><strong>Subscribers only</strong><small>Anyone who is subscribed to you, free or paid</small></span>
-                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Subscribers only" checked={visibility === 'subscribers'} onChange={() => updatePostSettings({ visibility: 'subscribers' })} />
+                <span className="post-settings-option-copy"><strong>Paid members only</strong><small>Active ReadSphere members can read the full post</small></span>
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Paid members only" checked={visibility === 'subscribers'} onChange={() => updatePostSettings({ visibility: 'subscribers' })} />
               </label>
-              <label className={`post-settings-option disabled${visibility === 'paid' ? ' selected' : ''}`}>
+              <label className={`post-settings-option${visibility === 'paid' ? ' selected' : ''}`}>
                 <span className="post-settings-option-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v18" /><path d="M16 7.5C15.3 5.5 13.7 5 12 5c-2.2 0-4 1.3-4 3.2 0 4 8 2 8 6 0 1.9-1.8 3.3-4 3.3-1.8 0-3.4-.7-4.2-2.5" /></svg></span>
-                <span className="post-settings-option-copy"><strong>Paid subscribers only</strong><button type="button" className="post-settings-link" onClick={(event) => { event.preventDefault(); setSettingsNotice('Paid subscriptions are not active in this preview.'); }}>Turn on paid subscriptions</button><small>Anyone who has a paid subscription to you</small></span>
-                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Paid subscribers only" disabled checked={visibility === 'paid'} onChange={() => updatePostSettings({ visibility: 'paid' })} />
+                <span className="post-settings-option-copy"><strong>Paid article</strong><small>Readers pay your price once to unlock the full post</small></span>
+                <input type="radio" className="post-settings-radio" name="post-visibility" aria-label="Paid article" checked={visibility === 'paid'} onChange={() => updatePostSettings({ visibility: 'paid' })} />
               </label>
+              {(visibility === 'paid' || (visibility === 'everyone' && /^\s*:::freewall\s*$/im.test(body))) && <div className="post-settings-price">
+                <div className="post-settings-price-pair">
+                  <div>
+                    <label htmlFor="post-settings-price">Article price (USD)</label>
+                    <div className="post-settings-price-row"><span>$</span><input id="post-settings-price" type="number" min="1" max="500" step="0.01" placeholder="2.99" aria-label="Article price in US dollars" value={priceInput} onChange={(event) => { const next = event.target.value; setPriceInput(next); const value = Number(next); updatePostSettings({ priceCents: Number.isFinite(value) && value > 0 ? Math.min(50000, Math.round(value * 100)) : 0 }); }} /></div>
+                  </div>
+                  <div>
+                    <label htmlFor="post-settings-price-inr">Article price (INR)</label>
+                    <div className="post-settings-price-row"><span>₹</span><input id="post-settings-price-inr" type="number" min="1" max="50000" step="0.01" placeholder="249.00" aria-label="Article price in Indian rupees" value={priceInrInput} onChange={(event) => { const next = event.target.value; setPriceInrInput(next); const value = Number(next); updatePostSettings({ priceInrCents: Number.isFinite(value) && value > 0 ? Math.min(5000000, Math.round(value * 100)) : 0 }); }} /></div>
+                  </div>
+                </div>
+                <small>{visibility === 'everyone' ? 'Your firewall still locks the content below it as a paid article. Set both prices to publish.' : 'Readers pay once in USD or INR. You earn 90% of each sale.'}</small>
+              </div>}
             </section>
             <section className="post-settings-card">
               <h3>Who can comment</h3>
@@ -1596,7 +1654,7 @@ export function NotepadPage() {
   </div>;
 }
 
-type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; status: 'DRAFT' | 'PUBLISHED'; bookId: string | null; createdAt: string; updatedAt: string };
+type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; tagline: string; isbn: string; publishedAt: string | null; priceCents: number; priceInrCents: number; audiobookPriceCents: number | null; audiobookPriceInrCents: number | null; currency: string; status: 'DRAFT' | 'PUBLISHED'; bookId: string | null; createdAt: string; updatedAt: string };
 
 export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message: string) => void; onPublished?: () => void }) {
   const [projects, setProjects] = useState<StudioProject[]>([]);
@@ -1608,7 +1666,73 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
   const [authors, setAuthors] = useState<string[]>([]);
+  const [genre, setGenre] = useState('');
+  const [description, setDescription] = useState('');
+  const [tagline, setTagline] = useState('');
+  const [isbn, setIsbn] = useState('');
+  const [publishedAt, setPublishedAt] = useState('');
+  const [price, setPrice] = useState('');
+  const [priceInr, setPriceInr] = useState('');
+  const [audiobookPrice, setAudiobookPrice] = useState('');
+  const [audiobookPriceInr, setAudiobookPriceInr] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
+  const [exporting, setExporting] = useState(false);
   const activeIdRef = useRef<string | null>(null);
+  const centsFromInput = (value: string) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) : 0;
+  };
+  const priceInputFromCents = (cents: number | null | undefined) => (cents && cents > 0 ? (cents / 100).toString() : '');
+  const projectFields = () => ({
+    title: title.trim() || 'Untitled book',
+    subtitle: subtitle.trim(),
+    body,
+    authors: authors.map((author) => author.trim()).filter(Boolean),
+    genre: genre.trim(),
+    description: description.trim(),
+    tagline: tagline.trim(),
+    isbn: isbn.trim(),
+    publishedAt: publishedAt || null,
+    priceCents: centsFromInput(price),
+    priceInrCents: centsFromInput(priceInr),
+    audiobookPriceCents: audiobookPrice.trim() && centsFromInput(audiobookPrice) > 0 ? centsFromInput(audiobookPrice) : null,
+    audiobookPriceInrCents: audiobookPriceInr.trim() && centsFromInput(audiobookPriceInr) > 0 ? centsFromInput(audiobookPriceInr) : null,
+    currency: 'USD',
+  });
+  const applyProject = (project: StudioProject) => {
+    activeIdRef.current = project.id;
+    setTitle(project.title);
+    setSubtitle(project.subtitle ?? '');
+    setBody(project.body);
+    setAuthors(project.authors ?? []);
+    setGenre(project.genre ?? '');
+    setDescription(project.description ?? '');
+    setTagline(project.tagline ?? '');
+    setIsbn(project.isbn ?? '');
+    setPublishedAt(project.publishedAt ? project.publishedAt.slice(0, 10) : '');
+    setPrice(priceInputFromCents(project.priceCents));
+    setPriceInr(priceInputFromCents(project.priceInrCents));
+    setAudiobookPrice(priceInputFromCents(project.audiobookPriceCents));
+    setAudiobookPriceInr(priceInputFromCents(project.audiobookPriceInrCents));
+  };
+  const resetFields = () => {
+    activeIdRef.current = null;
+    setTitle('');
+    setSubtitle('');
+    setBody('');
+    setAuthors([]);
+    setGenre('');
+    setDescription('');
+    setTagline('');
+    setIsbn('');
+    setPublishedAt('');
+    setPrice('');
+    setPriceInr('');
+    setAudiobookPrice('');
+    setAudiobookPriceInr('');
+    setDetailsError('');
+  };
   useEffect(() => {
     let mounted = true;
     const load = async () => {
@@ -1639,20 +1763,71 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
     return () => { mounted = false; };
   }, []);
   const persistProject = async () => {
-    if (!title.trim() && !subtitle.trim() && !body.trim() && !authors.length) return;
+    if (!title.trim() && !subtitle.trim() && !body.trim() && !authors.length && !description.trim() && !tagline.trim() && !genre.trim() && !isbn.trim() && !price.trim()) return;
     const saved = await apiJson<StudioProject>('/me/studio/projects', {
       method: 'POST',
-      body: JSON.stringify({ ...(activeIdRef.current ? { id: activeIdRef.current } : {}), title: title.trim() || 'Untitled book', subtitle: subtitle.trim(), body, authors }),
+      body: JSON.stringify({ ...(activeIdRef.current ? { id: activeIdRef.current } : {}), ...projectFields() }),
     });
     activeIdRef.current = saved.id;
     setProjects((current) => [saved, ...current.filter((project) => project.id !== saved.id)]);
     setError('');
   };
-  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body, authors }), writing, persistProject);
+  const autosave = useAutoSave(JSON.stringify({ title, subtitle, body, authors, genre, description, tagline, isbn, publishedAt, price, priceInr, audiobookPrice, audiobookPriceInr }), writing, persistProject);
   const saveStatus = autosave.status === 'saving' ? 'Saving…' : autosave.status === 'saved' ? 'Draft saved' : autosave.status === 'error' ? 'Draft not saved' : 'Draft';
-  const startNew = () => { activeIdRef.current = null; setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); setWriting(true); };
+  const downloadProjectEpub = async (id: string, fallbackTitle: string) => {
+    setExporting(true);
+    try {
+      const response = await authenticatedFetch(`/me/studio/projects/${encodeURIComponent(id)}/export`);
+      if (!response.ok) throw new Error(await responseError(response));
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const fileBase = (fallbackTitle || 'book').replace(/[^a-z0-9-_ ]/gi, '').trim().replace(/\s+/g, '-') || 'book';
+      link.href = url;
+      link.download = `${fileBase}.epub`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotify?.('EPUB downloaded.');
+    } catch (cause) {
+      const text = errorText(cause, 'Could not export this EPUB.');
+      setError(text);
+      onNotify?.(text);
+    } finally {
+      setExporting(false);
+    }
+  };
+  const exportFromEditor = async () => {
+    if (!title.trim() || !body.trim()) {
+      onNotify?.('Add a title and some text before exporting.');
+      return;
+    }
+    const saved = await autosave.flush();
+    if (!saved) {
+      onNotify?.('Could not save this draft. Check your connection and try again.');
+      return;
+    }
+    const id = activeIdRef.current;
+    if (id) await downloadProjectEpub(id, title);
+  };
+  const validateBookDetails = () => {
+    const authorNames = authors.map((author) => author.trim()).filter(Boolean);
+    if (!title.trim() || title.trim() === 'Untitled book') return 'Add a book title.';
+    if (!authorNames.length) return 'Add the author name.';
+    if (!genre.trim()) return 'Add a genre.';
+    if (!description.trim()) return 'Write a description of what the book is about.';
+    if (centsFromInput(price) < 1) return 'Set an ebook price in USD of at least 0.01.';
+    if (centsFromInput(priceInr) < 1) return 'Set an ebook price in INR of at least 0.01.';
+    if (audiobookPrice.trim() && centsFromInput(audiobookPrice) < 1) return 'Set a valid audiobook price in USD or leave it blank.';
+    if (audiobookPriceInr.trim() && centsFromInput(audiobookPriceInr) < 1) return 'Set a valid audiobook price in INR or leave it blank.';
+    if (Boolean(audiobookPrice.trim()) !== Boolean(audiobookPriceInr.trim())) return 'Set both audiobook prices (USD and INR), or leave both blank.';
+    if (!body.trim()) return 'Write some text in the manuscript.';
+    return '';
+  };
+  const startNew = () => { resetFields(); setWriting(true); };
   const openProject = (project: StudioProject) => {
-    activeIdRef.current = project.id; setTitle(project.title); setSubtitle(project.subtitle ?? ''); setBody(project.body); setAuthors(project.authors ?? []); setWriting(true);
+    applyProject(project); setWriting(true);
   };
   const saveDraftAndClose = async () => {
     const saved = await autosave.flush();
@@ -1662,29 +1837,10 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
       return;
     }
     autosave.cancel();
-    setWriting(false); activeIdRef.current = null; setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
+    setWriting(false);
+    resetFields();
   };
-  const publishProject = async (id: string) => {
-    if (publishing) return false;
-    setPublishing(true);
-    try {
-      const published = await apiJson<StudioProject>(`/me/studio/projects/${encodeURIComponent(id)}/publish`, { method: 'POST' });
-      setProjects((current) => [published, ...current.filter((project) => project.id !== published.id)]);
-      setError('');
-      onPublished?.();
-      onNotify?.(`“${published.title}” is now live in the store.`);
-      return true;
-    } catch (cause) {
-      const text = errorText(cause, 'Could not publish this book.');
-      setError(text);
-      onNotify?.(text);
-      return false;
-    } finally {
-      setPublishing(false);
-    }
-  };
-  const publishFromEditor = async (event: FormEvent) => {
-    event.preventDefault();
+  const openDetailsFromEditor = async () => {
     if (!title.trim() || !body.trim()) {
       onNotify?.('Add a title and some text before publishing.');
       return;
@@ -1695,19 +1851,54 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
       return;
     }
     autosave.cancel();
-    const id = activeIdRef.current;
-    if (!id) return;
-    const ok = await publishProject(id);
-    if (ok) {
-      setWriting(false); activeIdRef.current = null; setTitle(''); setSubtitle(''); setBody(''); setAuthors([]);
-    }
+    setDetailsError('');
+    setDetailsOpen(true);
   };
-  const publishFromList = (project: StudioProject) => {
+  const openDetailsForProject = (project: StudioProject) => {
     if (!project.title.trim() || project.title.trim() === 'Untitled book' || !project.body.trim()) {
       onNotify?.('Open this draft and add a title and some text before publishing.');
       return;
     }
-    void publishProject(project.id);
+    applyProject(project);
+    setDetailsError('');
+    setDetailsOpen(true);
+  };
+  const submitBookDetails = async (event: FormEvent) => {
+    event.preventDefault();
+    if (publishing) return;
+    const validation = validateBookDetails();
+    if (validation) {
+      setDetailsError(validation);
+      onNotify?.(validation);
+      return;
+    }
+    const id = activeIdRef.current;
+    if (!id) {
+      setDetailsError('Save the draft before publishing.');
+      return;
+    }
+    setPublishing(true);
+    setDetailsError('');
+    try {
+      await apiJson<StudioProject>('/me/studio/projects', { method: 'POST', body: JSON.stringify({ id, ...projectFields() }) });
+      const published = await apiJson<StudioProject>(`/me/studio/projects/${encodeURIComponent(id)}/publish`, { method: 'POST' });
+      setProjects((current) => [published, ...current.filter((project) => project.id !== published.id)]);
+      setError('');
+      setDetailsOpen(false);
+      if (writing) {
+        setWriting(false);
+        resetFields();
+      }
+      onPublished?.();
+      onNotify?.(`“${published.title}” is now live in the store as an EPUB.`);
+    } catch (cause) {
+      const text = errorText(cause, 'Could not publish this book.');
+      setDetailsError(text);
+      setError(text);
+      onNotify?.(text);
+    } finally {
+      setPublishing(false);
+    }
   };
   const removeProject = async (project: StudioProject) => {
     if (!window.confirm('Delete this draft?')) return;
@@ -1719,9 +1910,46 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
       setError(errorText(cause, 'Could not delete this draft.'));
     }
   };
-  return <div className="listing-page feature-page"><PageIntro label="YOUR WRITING DESK" title="Book Studio" description="Write a manuscript, keep drafts saved as you go, and publish it to the store when it is ready." />
+  return <div className="listing-page feature-page"><PageIntro label="EPUB BOOK STUDIO" title="Book Studio" description="Write your book in EPUB format. Add the book details and publish your EPUB directly to the store." />
     {error && <p className="login-error" role="alert">{error}</p>}
-    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onContinue={(event) => { void publishFromEditor(event); }} onExport={() => downloadMarkdown(title || 'manuscript', `# ${title || 'Untitled book'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Publish to store" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">MANUSCRIPT · {project.status}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => publishFromList(project)}>{publishing ? 'Publishing…' : 'Publish to store'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link><button className="note-export" disabled={publishing} onClick={() => publishFromList(project)}>{publishing ? 'Publishing…' : 'Publish changes'}</button></>}<button className="note-export" onClick={() => downloadMarkdown(project.title, `# ${project.title}${project.subtitle ? `\n\n${project.subtitle}` : ''}\n\n${project.body}`)}>Export .md</button>{project.status === 'DRAFT' && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start a manuscript. Your draft saves as you write, and you can publish it to the store when it is ready.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
+    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} epubMode titlePlaceholder="Book title" subtitlePlaceholder="Add a subtitle (optional)..." bodyPlaceholder="Chapter 1" secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onDetails={() => { void openDetailsFromEditor(); }} onContinue={(event) => { event.preventDefault(); void openDetailsFromEditor(); }} onExport={() => { void exportFromEditor(); }} exportLabel="Export EPUB" continueLabel="Publish to store" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">EPUB · {project.status}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<span className="studio-meta-line">EPUB · {project.priceCents > 0 || project.priceInrCents > 0 ? formatDualMoney(project.priceCents, project.priceInrCents) : 'Price not set'} · {project.genre || 'Genre not set'}{project.description ? '' : ' · Details needed'}</span><div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish to store'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link><button className="note-export" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish changes'}</button></>}<button className="note-export" disabled={exporting} onClick={() => { void downloadProjectEpub(project.id, project.title); }}>{exporting ? 'Preparing EPUB…' : 'Export EPUB'}</button>{project.status === 'DRAFT' && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start an EPUB manuscript. Your draft saves as you write. Fill in the book details and price before you publish it to the store.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
+    {detailsOpen && <div className="studio-details-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !publishing) setDetailsOpen(false); }}>
+      <section className="studio-details-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-details-title">
+        <div className="studio-details-head">
+          <div>
+            <span className="eyebrow">EPUB BOOK DETAILS</span>
+            <h2 id="studio-details-title">Tell readers about your book</h2>
+            <p>Fill in every detail before publishing. These are the same details the admin upload form asks for.</p>
+          </div>
+          <button type="button" className="studio-details-close" aria-label="Close book details" disabled={publishing} onClick={() => setDetailsOpen(false)}>×</button>
+        </div>
+        <form className="studio-details-form" onSubmit={(event) => void submitBookDetails(event)}>
+          <datalist id="studio-genre-list">
+            <option value="Literary fiction" /><option value="Fantasy" /><option value="Science fiction" /><option value="Mystery" /><option value="Thriller" /><option value="Romance" /><option value="Historical fiction" /><option value="Horror" /><option value="Poetry" /><option value="Biography" /><option value="Self-help" /><option value="Business" /><option value="Non-fiction" /><option value="Children" />
+          </datalist>
+          <div className="studio-details-grid">
+            <label>Title <span>*</span><input required maxLength={300} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Book title" /></label>
+            <label>Author <span>*</span><input required maxLength={200} value={authors.join(', ')} onChange={(event) => setAuthors(event.target.value.split(',').map((value) => value.trimStart()))} placeholder="Author name" /></label>
+            <label>Genre <span>*</span><input list="studio-genre-list" required maxLength={100} value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="Fiction, Poetry, Business..." /></label>
+            <label>Subtitle<input maxLength={250} value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="Optional subtitle" /></label>
+            <label className="studio-details-full">Short tagline<input maxLength={250} value={tagline} onChange={(event) => setTagline(event.target.value)} placeholder="One line that sells the book" /></label>
+            <label className="studio-details-full">Description <span>*</span><textarea required rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What is the book about?" /></label>
+            <label>ISBN<input maxLength={40} value={isbn} onChange={(event) => setIsbn(event.target.value)} placeholder="Optional" /></label>
+            <label>Publication date<input type="date" value={publishedAt} onChange={(event) => setPublishedAt(event.target.value)} /></label>
+            <label>Ebook price (USD) <span>*</span><input type="number" required min="0.01" max="999999" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="9.99" /></label>
+            <label>Ebook price (INR) <span>*</span><input type="number" required min="0.01" max="999999" step="0.01" value={priceInr} onChange={(event) => setPriceInr(event.target.value)} placeholder="829.00" /></label>
+            <label>Audiobook price (USD)<input type="number" min="0.01" max="999999" step="0.01" value={audiobookPrice} onChange={(event) => setAudiobookPrice(event.target.value)} placeholder="Leave blank if there is no audiobook" /></label>
+            <label>Audiobook price (INR)<input type="number" min="0.01" max="999999" step="0.01" value={audiobookPriceInr} onChange={(event) => setAudiobookPriceInr(event.target.value)} placeholder="Leave blank if there is no audiobook" /><small>Optional. Set both audiobook prices or leave both blank.</small></label>
+          </div>
+          <p className="studio-epub-ready">▤ Your manuscript will be packaged as a real <strong>.epub</strong> file and published to the store when you press publish.</p>
+          {detailsError && <p className="studio-details-error" role="alert">{detailsError}</p>}
+          <div className="studio-details-actions">
+            <button type="button" className="button button-outline" disabled={publishing} onClick={() => setDetailsOpen(false)}>Cancel</button>
+            <button type="submit" className="button button-dark" disabled={publishing}>{publishing ? 'Building EPUB…' : 'Publish EPUB to store'}</button>
+          </div>
+        </form>
+      </section>
+    </div>}
   </div>;
 }
 
@@ -1896,8 +2124,207 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
   const toggle = (key: keyof typeof enabled) => { const next = { ...enabled, [key]: !enabled[key] }; setEnabled(next); save('readsphere-settings', next); };
-  return <div className="listing-page feature-page"><PageIntro label="MAKE IT YOURS" title="Settings" description="Reading preferences and account security." /><DemoLabel />
-    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} /><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><div className="security-card"><span className="eyebrow">ACCOUNT SECURITY</span><h3>Two-factor authentication</h3><p>Use an authenticator app as a second step at sign-in. Real TOTP enrollment and backup codes require the authentication service.</p><button className="button button-outline" onClick={() => setTwoFactorOpen(!twoFactorOpen)}>{twoFactorOpen ? 'Close setup preview' : 'Set up 2FA'}</button>{twoFactorOpen && <div className="two-factor-preview"><div className="qr-placeholder"><Icon name="settings" size={27} /><span>QR setup unavailable</span></div><div><strong>Connect an authenticator app</strong><p>A production flow will generate a unique secret, verify a time-based code, and offer single-use backup codes. No secret or code is generated in this preview.</p><label>6-digit verification code<input inputMode="numeric" maxLength={6} value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, ''))} placeholder="000000" /></label><button className="button button-dark" disabled={verificationCode.length !== 6}>Verification requires authentication service</button></div></div>}</div></div>
+  return <div className="listing-page feature-page"><PageIntro label="MAKE IT YOURS" title="Settings" description="Reading preferences, payouts and account security." /><DemoLabel />
+    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} /><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><PayoutSettingsCard /></div>
+  </div>;
+}
+
+type PayoutSettingsResponse = {
+  razorpay: {
+    connected: boolean;
+    accountId: string | null;
+    manual: { configured: boolean; keyId: string | null; hasKeySecret: boolean; hasWebhookSecret: boolean };
+    connectAvailable: boolean;
+  };
+  stripe: {
+    connected: boolean;
+    pending: boolean;
+    accountId: string | null;
+    manual: { configured: boolean; publishableKey: string | null; hasRestrictedKey: boolean; hasWebhookSecret: boolean };
+    connectAvailable: boolean;
+  };
+};
+
+function PayoutSettingsCard() {
+  const location = useLocation();
+  const [settings, setSettings] = useState<PayoutSettingsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState<'razorpay' | 'stripe' | null>(null);
+  const [razorpayForm, setRazorpayForm] = useState({ keyId: '', keySecret: '', webhookSecret: '' });
+  const [stripeForm, setStripeForm] = useState({ publishableKey: '', restrictedKey: '', webhookSecret: '' });
+  const payoutResult = new URLSearchParams(location.search).get('payout');
+
+  useEffect(() => {
+    let active = true;
+    apiJson<PayoutSettingsResponse>('/payments/payout/settings')
+      .then((result) => {
+        if (!active) return;
+        setSettings(result);
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(errorText(cause, 'Could not load payout settings.'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!payoutResult) return;
+    setStatus('');
+    setError('');
+    if (payoutResult === 'razorpay_connected') {
+      setStatus('Razorpay account connected. Readers now pay directly into your account.');
+    } else if (payoutResult === 'stripe_connected') {
+      setStatus('Stripe account connected. Readers now pay directly into your account.');
+    } else if (payoutResult === 'stripe_pending') {
+      setError('Stripe onboarding is not finished. Click “Continue Stripe setup” to complete it.');
+    } else if (payoutResult === 'razorpay_cancelled') {
+      setError('Razorpay connection was cancelled. No changes were saved.');
+    } else if (payoutResult === 'razorpay_unavailable' || payoutResult === 'stripe_unavailable') {
+      setError('Account connection is not set up on this site. Ask the site admin to configure it, or enter your own credentials.');
+    } else if (payoutResult === 'razorpay_failed' || payoutResult === 'stripe_failed') {
+      setError('Could not connect your account. Please try again or enter your own credentials.');
+    }
+  }, [payoutResult]);
+
+  const connect = async (provider: 'razorpay' | 'stripe') => {
+    setBusy(`connect-${provider}`);
+    setStatus('');
+    setError('');
+    try {
+      const result = await apiJson<{ url: string }>(`/payments/payout/connect/${provider}/start`, { method: 'POST' });
+      if (!result.url) throw new Error('The payment provider did not return a connection link.');
+      window.location.assign(result.url);
+    } catch (cause) {
+      setError(errorText(cause, `Could not start ${provider === 'razorpay' ? 'Razorpay' : 'Stripe'} connection.`));
+      setBusy('');
+    }
+  };
+
+  const disconnect = async (provider: 'razorpay' | 'stripe') => {
+    const label = provider === 'razorpay' ? 'Razorpay' : 'Stripe';
+    if (!window.confirm(`Disconnect ${label} and remove its saved credentials?`)) return;
+    setBusy(`disconnect-${provider}`);
+    setStatus('');
+    setError('');
+    try {
+      const result = await apiJson<PayoutSettingsResponse>(`/payments/payout/${provider}`, { method: 'DELETE' });
+      setSettings(result);
+      setEditing(null);
+      setStatus(`${label} disconnected and saved credentials removed.`);
+    } catch (cause) {
+      setError(errorText(cause, `Could not disconnect ${label}.`));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveRazorpay = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy('save-razorpay');
+    setStatus('');
+    setError('');
+    try {
+      const result = await apiJson<PayoutSettingsResponse>('/payments/payout/credentials/razorpay', {
+        method: 'PUT',
+        body: JSON.stringify(razorpayForm),
+      });
+      setSettings(result);
+      setRazorpayForm({ keyId: '', keySecret: '', webhookSecret: '' });
+      setEditing(null);
+      setStatus('Razorpay credentials saved. Sales now go straight to your Razorpay account.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not save Razorpay credentials.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveStripe = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy('save-stripe');
+    setStatus('');
+    setError('');
+    try {
+      const result = await apiJson<PayoutSettingsResponse>('/payments/payout/credentials/stripe', {
+        method: 'PUT',
+        body: JSON.stringify(stripeForm),
+      });
+      setSettings(result);
+      setStripeForm({ publishableKey: '', restrictedKey: '', webhookSecret: '' });
+      setEditing(null);
+      setStatus('Stripe credentials saved. Sales now go straight to your Stripe account.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not save Stripe credentials.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const actionsDisabled = Boolean(busy);
+  return <div className="security-card payout-card">
+    <span className="eyebrow">YOUR PAYOUTS</span>
+    <h3>Get paid directly</h3>
+    <p>Connect Razorpay or Stripe, or enter your own gateway credentials. Sales of your books and paid articles go straight to your account. Connected accounts keep the ReadSphere 10% fee. With your own credentials, your gateway account receives each sale directly.</p>
+    {loading ? <p>Loading payout details…</p> : settings && <div className="payout-provider-grid">
+      <section className="payout-provider-card">
+        <div className="payout-provider-head">
+          <div><span className="eyebrow">RAZORPAY</span><h4>Razorpay</h4></div>
+          <span className={`payout-badge ${settings.razorpay.manual.configured || settings.razorpay.connected ? 'connected' : ''}`}>
+            {settings.razorpay.manual.configured ? 'Using your own credentials' : settings.razorpay.connected ? 'Connected' : 'Not connected'}
+          </span>
+        </div>
+        {settings.razorpay.manual.configured && <p className="payout-connected-note">Key ID: <strong>{settings.razorpay.manual.keyId}</strong>. Your Razorpay account receives each sale directly.</p>}
+        {settings.razorpay.connected && <p className="payout-connected-note">Connected account: <strong>{settings.razorpay.accountId}</strong>. ReadSphere keeps 10% of each sale.</p>}
+        {!settings.razorpay.connected && !settings.razorpay.manual.configured && <p className="payout-provider-help">Connect your Razorpay account, or save your own API credentials below.</p>}
+        <div className="payout-actions">
+          {!settings.razorpay.connected && !settings.razorpay.manual.configured && <button type="button" className="button button-dark" disabled={!settings.razorpay.connectAvailable || actionsDisabled} onClick={() => void connect('razorpay')}>{!settings.razorpay.connectAvailable ? 'Connect unavailable' : busy === 'connect-razorpay' ? 'Opening Razorpay…' : 'Connect Razorpay'}</button>}
+          {settings.razorpay.connected && <button type="button" className="button button-dark" disabled={actionsDisabled} onClick={() => void disconnect('razorpay')}>{busy === 'disconnect-razorpay' ? 'Disconnecting…' : 'Disconnect'}</button>}
+          <button type="button" className="button button-outline" disabled={actionsDisabled} onClick={() => setEditing(editing === 'razorpay' ? null : 'razorpay')}>{settings.razorpay.manual.configured ? (editing === 'razorpay' ? 'Hide credential form' : 'Replace credentials') : editing === 'razorpay' ? 'Hide credential form' : 'Use your own credentials'}</button>
+          {settings.razorpay.manual.configured && <button type="button" className="button button-outline" disabled={actionsDisabled} onClick={() => void disconnect('razorpay')}>{busy === 'disconnect-razorpay' ? 'Removing…' : 'Remove credentials'}</button>}
+        </div>
+        {!settings.razorpay.connectAvailable && !settings.razorpay.connected && !settings.razorpay.manual.configured && <p className="payout-hint">Account connection is not set up yet. Ask the site admin to configure Razorpay Partner OAuth, or enter your own credentials.</p>}
+        {editing === 'razorpay' && <form className="profile-form payout-form" onSubmit={(event) => void saveRazorpay(event)}>
+          <label>Key ID<input required value={razorpayForm.keyId} onChange={(event) => { setRazorpayForm({ ...razorpayForm, keyId: event.target.value }); setStatus(''); }} placeholder="rzp_live_... or rzp_test_..." autoComplete="off" /></label>
+          <label>Key Secret<input required type="password" value={razorpayForm.keySecret} onChange={(event) => { setRazorpayForm({ ...razorpayForm, keySecret: event.target.value }); setStatus(''); }} placeholder="Your Razorpay Key Secret" autoComplete="new-password" /></label>
+          <label>Webhook Secret<input required type="password" value={razorpayForm.webhookSecret} onChange={(event) => { setRazorpayForm({ ...razorpayForm, webhookSecret: event.target.value }); setStatus(''); }} placeholder="Your Razorpay Webhook Secret" autoComplete="new-password" /><small className="payout-field-note">Find these in Razorpay Dashboard → Account &amp; Settings → API Keys and Webhooks. Point your webhook to /payments/razorpay/webhook on the API host.</small></label>
+          <div className="payout-form-actions"><button className="button button-dark" type="submit" disabled={actionsDisabled}>{busy === 'save-razorpay' ? 'Saving…' : 'Save Razorpay credentials'}</button><button type="button" className="button button-outline" onClick={() => setEditing(null)}>Cancel</button></div>
+        </form>}
+      </section>
+      <section className="payout-provider-card">
+        <div className="payout-provider-head">
+          <div><span className="eyebrow">STRIPE</span><h4>Stripe</h4></div>
+          <span className={`payout-badge ${settings.stripe.pending ? 'pending' : settings.stripe.manual.configured || settings.stripe.connected ? 'connected' : ''}`}>
+            {settings.stripe.pending ? 'Onboarding not finished' : settings.stripe.manual.configured ? 'Using your own credentials' : settings.stripe.connected ? 'Connected' : 'Not connected'}
+          </span>
+        </div>
+        {settings.stripe.manual.configured && <p className="payout-connected-note">Publishable key: <strong>{settings.stripe.manual.publishableKey}</strong>. Your Stripe account receives each sale directly.</p>}
+        {settings.stripe.connected && <p className="payout-connected-note">Connected account: <strong>{settings.stripe.accountId}</strong>. ReadSphere keeps 10% of each sale.</p>}
+        {settings.stripe.pending && <p className="payout-connected-note">Stripe account <strong>{settings.stripe.accountId}</strong> is waiting for onboarding. Click “Continue Stripe setup” to finish.</p>}
+        {!settings.stripe.connected && !settings.stripe.pending && !settings.stripe.manual.configured && <p className="payout-provider-help">Connect your Stripe account, or save your own restricted API credentials below.</p>}
+        <div className="payout-actions">
+          {!settings.stripe.connected && !settings.stripe.manual.configured && <button type="button" className="button button-dark" disabled={!settings.stripe.connectAvailable || actionsDisabled} onClick={() => void connect('stripe')}>{!settings.stripe.connectAvailable ? 'Connect unavailable' : busy === 'connect-stripe' ? 'Opening Stripe…' : settings.stripe.pending ? 'Continue Stripe setup' : 'Connect Stripe'}</button>}
+          {settings.stripe.connected && <button type="button" className="button button-dark" disabled={actionsDisabled} onClick={() => void disconnect('stripe')}>{busy === 'disconnect-stripe' ? 'Disconnecting…' : 'Disconnect'}</button>}
+          <button type="button" className="button button-outline" disabled={actionsDisabled} onClick={() => setEditing(editing === 'stripe' ? null : 'stripe')}>{settings.stripe.manual.configured ? (editing === 'stripe' ? 'Hide credential form' : 'Replace credentials') : editing === 'stripe' ? 'Hide credential form' : 'Use your own credentials'}</button>
+          {settings.stripe.manual.configured && <button type="button" className="button button-outline" disabled={actionsDisabled} onClick={() => void disconnect('stripe')}>{busy === 'disconnect-stripe' ? 'Removing…' : 'Remove credentials'}</button>}
+        </div>
+        {!settings.stripe.connectAvailable && !settings.stripe.connected && !settings.stripe.manual.configured && <p className="payout-hint">Account connection is not set up yet. Ask the site admin to configure Stripe Connect platform keys, or enter your own credentials.</p>}
+        {editing === 'stripe' && <form className="profile-form payout-form" onSubmit={(event) => void saveStripe(event)}>
+          <label>Publishable key<input required value={stripeForm.publishableKey} onChange={(event) => { setStripeForm({ ...stripeForm, publishableKey: event.target.value }); setStatus(''); }} placeholder="pk_live_... or pk_test_..." autoComplete="off" /></label>
+          <label>Restricted key<input required type="password" value={stripeForm.restrictedKey} onChange={(event) => { setStripeForm({ ...stripeForm, restrictedKey: event.target.value }); setStatus(''); }} placeholder="rk_live_... or rk_test_..." autoComplete="new-password" /><small className="payout-field-note">Use a restricted key (rk_...), never a full secret key (sk_...). Find these in Stripe Dashboard → Developers → API keys and Webhooks.</small></label>
+          <label>Webhook signing secret<input required type="password" value={stripeForm.webhookSecret} onChange={(event) => { setStripeForm({ ...stripeForm, webhookSecret: event.target.value }); setStatus(''); }} placeholder="whsec_..." autoComplete="new-password" /><small className="payout-field-note">Point your Stripe webhook to /payments/stripe/webhook on the API host for checkout.session.completed events.</small></label>
+          <div className="payout-form-actions"><button className="button button-dark" type="submit" disabled={actionsDisabled}>{busy === 'save-stripe' ? 'Saving…' : 'Save Stripe credentials'}</button><button type="button" className="button button-outline" onClick={() => setEditing(null)}>Cancel</button></div>
+        </form>}
+      </section>
+    </div>}
+    {status && <p className="form-success payout-feedback" role="status">{status}</p>}
+    {error && <p className="login-error" role="alert">{error}</p>}
+    <p className="payout-note">Credentials are encrypted and stored on the server only. We never show secrets again after saving. For Stripe, use a restricted key (rk_...) and never enter a full secret key (sk_...). Account connection requires the site payment provider keys and the seller to approve access. Use Disconnect or Remove credentials at any time to replace them.</p>
   </div>;
 }
 
@@ -2026,10 +2453,10 @@ export function DictionaryPage() {
   </div>;
 }
 
-type SubscriptionCheckout = { kind: 'SUBSCRIPTION'; plan: 'MONTHLY' | 'YEARLY'; title: string; priceCents: number; currency: string };
+type SubscriptionCheckout = { kind: 'SUBSCRIPTION'; plan: 'MONTHLY' | 'YEARLY'; title: string; prices: { USD: number; INR: number } };
 type SubscriptionApi = {
   subscription: { plan: 'MONTHLY' | 'YEARLY'; status: string; periodEnd: string; active: boolean } | null;
-  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; currency: string; days: number }[];
+  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number }[];
 };
 
 export function SubscriptionPage({ onCheckout }: { onCheckout: (request: SubscriptionCheckout) => void }) {
@@ -2048,7 +2475,7 @@ export function SubscriptionPage({ onCheckout }: { onCheckout: (request: Subscri
     {error && <p className="login-error" role="alert">{error}</p>}
     {activeSubscription && <section className="commerce-note"><strong>Membership active</strong><span> · {activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.</span></section>}
     <div className="plans-grid">
-      {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access.</p><strong>{new Intl.NumberFormat(undefined, { style: 'currency', currency: plan.currency }).format(plan.priceCents / 100)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, priceCents: plan.priceCents, currency: plan.currency })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
+      {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access.</p><strong>{formatDualMoney(plan.priceCents, plan.priceInrCents)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, prices: { USD: plan.priceCents, INR: plan.priceInrCents } })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
     </div>
     {!data && !error && <p className="pricing-explainer">Loading membership plans…</p>}
     <p className="pricing-explainer">Book rentals are priced by book length for 7, 14 or 30 days. Choose “Rent to read” or “Rent audiobook” on a book page. Access ends automatically when the rental period ends.</p>

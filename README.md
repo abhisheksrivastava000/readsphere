@@ -176,6 +176,30 @@ dialog. Prices are read from the database, payment confirmation is verified
 server-side, and purchased ebook files are available to that account from **My shelf**.
 The API does not store card or UPI details.
 
+### Seller payouts and Connect
+
+Writers can receive sales directly in **Settings → Get paid directly**. They can connect a
+Razorpay or Stripe account, or save their own gateway credentials. Saved secrets are
+encrypted with AES-256-GCM on the server and are never returned by the API.
+
+- **Razorpay Connect:** Register a Razorpay Technology Partner app and set
+  `RAZORPAY_OAUTH_CLIENT_ID`, `RAZORPAY_OAUTH_CLIENT_SECRET`, and
+  `RAZORPAY_OAUTH_REDIRECT_URI` in `infra/.env`. Whitelist that redirect URI in the
+  Razorpay partner app. Sellers click **Connect Razorpay** and approve access.
+  The app stores their account ID and uses Razorpay Route transfers to send their share.
+- **Stripe Connect:** Set `STRIPE_SECRET_KEY` (a platform key with Connect enabled) and
+  `API_BASE_URL`. Sellers click **Connect Stripe** to complete Stripe Express onboarding.
+  The app stores their connected account ID (`acct_...`) and creates destination charges
+  with the app fee.
+- **Own credentials:** Sellers can save Razorpay Key ID, Key Secret, and Webhook Secret,
+  or Stripe publishable key, restricted key (`rk_...`), and webhook signing secret
+  (`whsec_...`). Full Stripe secret keys (`sk_...`) are rejected. With own credentials,
+  checkout runs on the seller's gateway account, so the seller receives the full sale.
+  Point seller webhooks to `/payments/razorpay/webhook` or `/payments/stripe/webhook`.
+- Set `PAYOUT_ENCRYPTION_KEY` to a long random value in production. If it is missing, the
+  server falls back to `JWT_REFRESH_SECRET`. Sellers can disconnect or replace credentials
+  at any time in Settings.
+
 ### Preview vs. production
 
 This is a product-design prototype, not a production reading/publishing service. Local sample content, comments, ratings, goals, notes, article drafts, and conversations are saved in this browser only. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; the web preview does not call the audiobook-generation API. The dictionary contains a few demo terms. Story search uses local text matching, not an AI model.

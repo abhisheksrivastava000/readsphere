@@ -33,7 +33,15 @@ export class LibraryService {
         id: true,
         email: true,
         role: true,
-        profile: { select: { name: true, bio: true, avatarUrl: true } },
+        profile: {
+          select: {
+            name: true,
+            bio: true,
+            avatarUrl: true,
+            razorpayAccountId: true,
+            stripeAccountId: true,
+          },
+        },
       },
     });
     if (!user) throw new NotFoundException('User not found');
@@ -45,6 +53,8 @@ export class LibraryService {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
       ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl.trim() || null } : {}),
+      ...(dto.razorpayAccountId !== undefined ? { razorpayAccountId: this.normalizePayoutAccountId(dto.razorpayAccountId, 'Razorpay', /^acc_[A-Za-z0-9]{4,}$/, 'acc_') } : {}),
+      ...(dto.stripeAccountId !== undefined ? { stripeAccountId: this.normalizePayoutAccountId(dto.stripeAccountId, 'Stripe', /^acct_[A-Za-z0-9]{4,}$/, 'acct_') } : {}),
     };
     await this.prisma.userProfile.upsert({
       where: { userId },
@@ -52,6 +62,15 @@ export class LibraryService {
       update: data,
     });
     return this.getProfile(userId);
+  }
+
+  private normalizePayoutAccountId(value: string | null, label: string, pattern: RegExp, prefix: string) {
+    const trimmed = value?.trim() ?? '';
+    if (!trimmed) return null;
+    if (!pattern.test(trimmed)) {
+      throw new BadRequestException(`${label} account ID must start with ${prefix}.`);
+    }
+    return trimmed;
   }
 
   async listPassages(userId: string, kind?: string) {

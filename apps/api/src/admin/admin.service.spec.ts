@@ -73,8 +73,9 @@ describe('AdminService', () => {
         author: '  An Author ',
         genre: ' Fantasy ',
         price: '12.99',
+        priceInr: '1079.00',
         audiobookPrice: '18.50',
-        currency: 'INR',
+        audiobookPriceInr: '1535.50',
       },
       {
         originalname: 'story.epub',
@@ -89,8 +90,10 @@ describe('AdminService', () => {
           author: 'An Author',
           genre: 'Fantasy',
           priceCents: 1299,
+          priceInrCents: 107900,
           audiobookPriceCents: 1850,
-          currency: 'INR',
+          audiobookPriceInrCents: 153550,
+          currency: 'USD',
         }),
       }),
     );

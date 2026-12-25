@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,6 +12,7 @@ import { AudioJob } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AudiobooksService } from '../audiobooks/audiobooks.service';
 import { BookStorageService } from '../storage/book-storage.service';
+import { articleRequiresPayment } from '../space/article-access';
 
 const DEFAULT_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 const AUDIO_PREFIX = 'audio/';
@@ -71,10 +73,27 @@ export class NarrationService implements OnModuleInit, OnModuleDestroy {
   private async assertArticleVisible(viewerId: string, articleId: string) {
     const article = await this.prisma.article.findUnique({
       where: { id: articleId },
-      select: { id: true, authorId: true, status: true },
+      select: { id: true, authorId: true, status: true, visibility: true, body: true },
     });
     if (!article || (article.status === 'DRAFT' && article.authorId !== viewerId)) {
       throw new NotFoundException('Article not found');
+    }
+    if (article.authorId !== viewerId) {
+      const requirement = articleRequiresPayment(article);
+      if (requirement === 'subscription') {
+        const subscription = await this.prisma.subscription.findUnique({
+          where: { userId: viewerId },
+          select: { status: true, periodEnd: true },
+        });
+        const active = Boolean(subscription && subscription.status === 'ACTIVE' && subscription.periodEnd > new Date());
+        if (!active) throw new ForbiddenException('Become a paid member to listen to this article.');
+      } else if (requirement === 'purchase') {
+        const purchase = await this.prisma.articlePurchase.findUnique({
+          where: { articleId_userId: { articleId, userId: viewerId } },
+          select: { id: true },
+        });
+        if (!purchase) throw new ForbiddenException('Buy this article to listen to it.');
+      }
     }
     return article;
   }
@@ -89,7 +108,7 @@ export class NarrationService implements OnModuleInit, OnModuleDestroy {
   }
 
   async requestArticleNarration(viewerId: string, articleId: string): Promise<NarrationStatus> {
-    await this.assertArticleVisible(viewerId, articleId);
+    const article = await this.assertArticleVisible(viewerId, articleId);
     if (!this.isConfigured()) {
       throw new ServiceUnavailableException(
         'Generated audio is not configured. Set ELEVENLABS_API_KEY to enable stored narration.',
@@ -102,11 +121,7 @@ export class NarrationService implements OnModuleInit, OnModuleDestroy {
     if (latest && (latest.status === 'READY' || latest.status === 'QUEUED' || latest.status === 'PROCESSING')) {
       return this.toStatus(articleId, latest);
     }
-    const article = await this.prisma.article.findUnique({
-      where: { id: articleId },
-      select: { body: true },
-    });
-    if (!article || !article.body.trim()) {
+    if (!article.body.trim()) {
       throw new NotFoundException('This post has no text to narrate.');
     }
     const job = await this.prisma.audioJob.create({

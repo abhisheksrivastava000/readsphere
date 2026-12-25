@@ -17,7 +17,9 @@ describe('BooksService', () => {
     isbn: '1234567890',
     publishedAt: null,
     priceCents: 999,
+    priceInrCents: 82917,
     audiobookPriceCents: null,
+    audiobookPriceInrCents: null,
     currency: 'USD',
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -91,7 +93,9 @@ describe('BooksService', () => {
       orderBy: { createdAt: 'desc' },
       select: expect.objectContaining({
         priceCents: true,
+        priceInrCents: true,
         audiobookPriceCents: true,
+        audiobookPriceInrCents: true,
         files: { select: { id: true, format: true, sizeBytes: true } },
       }),
     });

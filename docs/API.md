@@ -172,6 +172,20 @@ clients cannot set the purchase price.
 | `POST` | `/payments/stripe/sessions` | Create or resume a Stripe Checkout session. Uses the same body as Razorpay orders. Returns a hosted checkout URL. |
 | `GET` | `/payments/stripe/sessions/:sessionId` | Verify an authenticated user's Checkout session and grant the library entitlement only after payment. |
 | `POST` | `/payments/stripe/webhook` | Verify Stripe `checkout.session.completed` and `checkout.session.async_payment_succeeded` webhooks. |
+| `GET` | `/payments/payout/settings` | Authenticated seller payout status. Shows connected accounts and whether saved credentials exist, without returning secrets. |
+| `PUT` | `/payments/payout/credentials/razorpay` | Save seller Razorpay Key ID, Key Secret and Webhook Secret (encrypted). Body: `{ "keyId", "keySecret", "webhookSecret" }`. |
+| `PUT` | `/payments/payout/credentials/stripe` | Save seller Stripe publishable key, restricted key (`rk_...`) and webhook signing secret (encrypted). Body: `{ "publishableKey", "restrictedKey", "webhookSecret" }`. Full `sk_...` keys are rejected. |
+| `DELETE` | `/payments/payout/:provider` | Disconnect Razorpay or Stripe and remove its saved credentials. |
+| `POST` | `/payments/payout/connect/:provider/start` | Start account connection. Returns `{ "url" }` for Razorpay Partner OAuth or Stripe Connect onboarding. |
+| `GET` | `/payments/payout/connect/razorpay/callback` | Razorpay OAuth redirect. Verifies state, exchanges the code on the server, and stores the seller account ID. |
+| `GET` | `/payments/payout/connect/stripe/return` | Stripe Connect onboarding return. Marks the seller account active after onboarding is submitted. |
+| `GET` | `/payments/payout/connect/stripe/refresh` | Creates a fresh Stripe onboarding link when the previous link expires. |
+
+`GET /payments/options` also accepts optional `bookId` or `articleId` to include providers
+configured through the seller's own saved credentials. Seller credential secrets are
+encrypted with `PAYOUT_ENCRYPTION_KEY` and are never logged or returned. Direct connected
+accounts use platform checkout keys and route the seller share; own-credential checkouts
+use the seller's gateway keys and send the full sale to the seller.
 
 Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` to enable
 Razorpay. Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` to enable Stripe. Both

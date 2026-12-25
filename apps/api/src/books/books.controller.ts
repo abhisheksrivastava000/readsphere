@@ -48,8 +48,9 @@ export class BooksController {
     @Param('id') id: string,
     @Query('kind') kind?: string,
     @Query('days') days?: string,
+    @Query('currency') currency?: string,
   ) {
-    return this.booksService.getRentalQuote(id, kind, days);
+    return this.booksService.getRentalQuote(id, kind, days, currency);
   }
 
   @Get(':id')

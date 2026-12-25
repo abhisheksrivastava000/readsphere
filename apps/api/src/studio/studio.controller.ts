@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { Request } from 'express';
+import { Body, Controller, Delete, Get, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { StudioService } from './studio.service';
 import { SaveStudioProjectDto } from './dto/studio.dto';
@@ -19,6 +19,18 @@ export class StudioController {
   @Post('projects')
   saveProject(@Req() req: AuthedRequest, @Body() dto: SaveStudioProjectDto) {
     return this.studio.saveProject(req.user.id, dto);
+  }
+
+  @Get('projects/:id/export')
+  async exportProject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const file = await this.studio.exportProject(req.user.id, id);
+    res.setHeader('Content-Type', 'application/epub+zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
   }
 
   @Delete('projects/:id')

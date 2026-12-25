@@ -5,6 +5,11 @@ type EpubInput = {
   author: string;
   subtitle?: string;
   body: string;
+  description?: string;
+  genre?: string;
+  isbn?: string;
+  publishedAt?: Date | string | null;
+  language?: string;
 };
 
 function escapeXml(value: string) {
@@ -118,15 +123,21 @@ function zipStore(entries: { name: string; data: Buffer }[]) {
   return Buffer.concat([...parts, directory, end]);
 }
 
-export function buildEpub({ title, author, subtitle, body }: EpubInput) {
+export function buildEpub({ title, author, subtitle, body, description, genre, isbn, publishedAt, language }: EpubInput) {
   const identifier = `urn:uuid:${randomUUID()}`;
   const safeTitle = escapeXml(title);
   const safeAuthor = escapeXml(author);
   const safeSubtitle = subtitle ? escapeXml(subtitle) : '';
+  const safeLanguage = escapeXml(language || 'en');
+  const safeDescription = description ? escapeXml(description) : '';
+  const safeGenre = genre ? escapeXml(genre) : '';
+  const safeIsbn = isbn ? escapeXml(isbn.replace(/^urn:isbn:/i, '')) : '';
+  const published = publishedAt ? new Date(publishedAt) : null;
+  const safeDate = published && !Number.isNaN(published.getTime()) ? published.toISOString().slice(0, 10) : '';
   const content = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE html>',
-    '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">',
+    `<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${safeLanguage}" lang="${safeLanguage}">`,
     `<head><title>${safeTitle}</title><link rel="stylesheet" type="text/css" href="style.css" /></head>`,
     '<body>',
     `<h1>${safeTitle}</h1>`,
@@ -141,8 +152,13 @@ export function buildEpub({ title, author, subtitle, body }: EpubInput) {
     '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">',
     `<dc:title>${safeTitle}</dc:title>`,
     `<dc:creator>${safeAuthor}</dc:creator>`,
-    '<dc:language>en</dc:language>',
+    `<dc:language>${safeLanguage}</dc:language>`,
     `<dc:identifier id="bookid">${identifier}</dc:identifier>`,
+    safeIsbn ? `<dc:identifier>urn:isbn:${safeIsbn}</dc:identifier>` : '',
+    safeDescription ? `<dc:description>${safeDescription}</dc:description>` : '',
+    safeGenre ? `<dc:subject>${safeGenre}</dc:subject>` : '',
+    safeDate ? `<dc:date>${safeDate}</dc:date>` : '',
+    '<dc:publisher>ReadSphere</dc:publisher>',
     '</metadata>',
     '<manifest>',
     '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />',
@@ -151,7 +167,7 @@ export function buildEpub({ title, author, subtitle, body }: EpubInput) {
     '</manifest>',
     '<spine toc="ncx"><itemref idref="content" /></spine>',
     '</package>',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   const toc = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">',

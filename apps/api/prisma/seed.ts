@@ -31,6 +31,38 @@ async function main() {
   });
   console.log('✅ Super-admin credentials synchronized from environment');
 
+  const moderatorEmail = process.env.SPACE_ADMIN_EMAIL?.trim() || 'moderator@example.com';
+  const moderatorPassword = process.env.SPACE_ADMIN_PASSWORD || 'ModeratorPassword1';
+  if (moderatorPassword.length < 12) {
+    throw new Error('SPACE_ADMIN_PASSWORD must be at least 12 characters long.');
+  }
+  const moderatorPasswordHash = await argon2.hash(moderatorPassword);
+  const moderator = await prisma.user.upsert({
+    where: { email: moderatorEmail },
+    create: {
+      email: moderatorEmail,
+      passwordHash: moderatorPasswordHash,
+      role: Role.ADMIN,
+      profile: {
+        create: {
+          name: 'Maya',
+          bio: 'Book lover and evening reader.',
+        },
+      },
+    },
+    update: {
+      passwordHash: moderatorPasswordHash,
+      role: Role.ADMIN,
+    },
+    include: { profile: true },
+  });
+  if (!moderator.profile) {
+    await prisma.userProfile.create({
+      data: { userId: moderator.id, name: 'Maya', bio: 'Book lover and evening reader.' },
+    });
+  }
+  console.log('✅ Space moderator account ready');
+
   const customers = [
     { email: 'alice@example.com', password: 'AlicePassword1' },
     { email: 'bob@example.com', password: 'BobPassword1' },
