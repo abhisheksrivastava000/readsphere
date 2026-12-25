@@ -52,6 +52,46 @@ in [apps/web/capacitor.config.ts](./apps/web/capacitor.config.ts) when setting u
 store listings and signing. Store submission still requires developer accounts,
 signing/provisioning, store metadata, and final app icons/screenshots.
 
+### Run on an iPhone
+
+1. Install Xcode from the App Store and open it once. Select it with
+   `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` and follow
+   the prompt to install the iOS platform.
+2. In Xcode, open **Settings → Accounts** and add your Apple ID. A free Personal
+   Team can install on your own iPhone for 7 days. A paid Apple Developer account
+   is needed for TestFlight and the App Store.
+3. Connect the iPhone with a USB cable, unlock it, and tap **Trust**. Turn on
+   **Developer Mode** in iPhone **Settings → Privacy & Security → Developer Mode**,
+   then restart the phone.
+4. Start the local API on the Mac. The iPhone must be on the same Wi-Fi network.
+   Find the Mac address with `ipconfig getifaddr en0` (for example
+   `192.168.1.7`).
+5. Put the API URL in `apps/web/.env.production.local` (this file is not committed):
+
+   ```dotenv
+   VITE_API_URL=http://192.168.1.7:3000
+   ```
+
+   `App/Info.plist` allows local HTTP only for the IP address in
+   `NSExceptionDomains`. Update that entry if your Mac address changes. Use an
+   HTTPS API URL and remove this exception for release builds.
+6. Build and sync the web app into the iOS project, then open it in Xcode:
+
+   ```bash
+   pnpm --filter web mobile:sync
+   pnpm --filter web mobile:open:ios
+   ```
+7. In Xcode, select the **App** target, open **Signing & Capabilities**, enable
+   **Automatically manage signing**, and choose your Team. Change the bundle
+   identifier (`com.readsphere.app`) if Xcode reports that it is already in use.
+8. Choose your iPhone as the run destination and press **Run** (⌘R). Allow local
+   network access when the phone asks. If the phone blocks the app, trust your
+   developer certificate in **Settings → General → VPN & Device Management**.
+
+Google sign-in needs a public callback URL, so use email and password on a phone
+that reaches the API over the local network. Hosted payment returns also need a
+phone-accessible `WEB_BASE_URL`.
+
 ## Configure local environment
 
 Requirements: Docker Desktop, Node.js 20 or newer, and pnpm. Create the local
