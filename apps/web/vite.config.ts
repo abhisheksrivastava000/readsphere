@@ -65,6 +65,24 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/search': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+        // Only forward API calls. Browser page loads for the /search route must get the web app.
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
+        },
+      },
+      '/dictionary': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+        // Browser page loads for the /dictionary route must get the web app.
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
+        },
+      },
       '/space': {
         target: 'http://localhost:3000',
         changeOrigin: true,

@@ -106,11 +106,30 @@ Publishing builds an EPUB file, stores it in the book bucket, and creates or upd
 | `DELETE` | `/me/studio/projects/:id` | Delete a draft project. Published projects stay linked to the store book. |
 | `POST` | `/me/studio/projects/:id/publish` | Publish the project to the store. Requires a title and body. Returns the project with `status: "PUBLISHED"` and `bookId`. |
 
+## Discovery and AI (Protected)
+
+All `/search`, `/dictionary` and `/ai` endpoints require a bearer access token.
+AI and audio requests use per-user usage caps and return `429` when a limit is reached.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/search/story` | Body `{ "query": string }`. Sends the catalog and query to OpenRouter and returns `{ mode, items: [{ bookId, reason }], message? }`. Falls back to local catalog matching when OpenRouter is not configured or fails. |
+| `GET` | `/search/recommendations` | Returns up to four `{ mode, items: [{ bookId, reason }] }` recommendations from the reader's library, rentals, reading progress, ratings and genres. Unread readers get catalog picks. |
+| `GET` | `/dictionary/:word` | Looks up one English word. Returns `{ word, pronunciation, part, meaning, example, synonyms, source }`. Uses `DICTIONARY_API_URL` with a 24-hour in-memory cache and demo-word fallback. |
+| `POST` | `/ai/ask` | Book companion answer for a selected passage. Body `{ "context": string (max 6000), "question": string (max 1000) }`. Returns `{ answer }`. Requires `OPENROUTER_API_KEY`. |
+| `GET` | `/ai/books/:bookId/chat` | Returns the reader's saved chat for one book and their saved reading progress. Each message has `role`, `body`, `citations` and `createdAt`. |
+| `POST` | `/ai/books/:bookId/chat` | Body `{ "message": string (max 2000), "spoilerSafe"?: boolean }`. Saves the question and answer, and returns the two new messages. Spoiler-safe mode (default) limits the context to the saved reading position. Citations list the source page, section, saved passage or book details used. Full book text is used only when the reader has access to the book. |
+| `DELETE` | `/ai/books/:bookId/chat` | Clear the reader's saved chat for one book. |
+
+Set `AI_RATE_LIMIT_PER_MINUTE`, `AI_DAILY_LIMIT`, `AUDIO_RATE_LIMIT_PER_MINUTE` and
+`AUDIO_DAILY_LIMIT` to change the usage limits. Limits are tracked in memory per API
+process. Book chat context size can be adjusted with `BOOK_CHAT_CONTEXT_CHARS`.
+
 ## Audiobooks (Protected)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/audiobooks/generate` | Sends supplied book text to ElevenLabs and returns an MP3 attachment. Requires JWT auth and an `ELEVENLABS_API_KEY` configured on the API server. |
+| `POST` | `/audiobooks/generate` | Sends supplied book text to ElevenLabs and returns an MP3 attachment. Requires JWT auth and an `ELEVENLABS_API_KEY` configured on the API server. Uses the audio per-minute and daily usage limits. |
 
 ### Generate an audiobook
 

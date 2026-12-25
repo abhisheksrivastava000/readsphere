@@ -157,13 +157,13 @@ applies migrations, seeds the database, and starts the customer API on port **30
 and web app on **http://localhost:5173**. Press Ctrl+C to stop those processes. Shared
 Docker services stay running so the admin app can use them concurrently.
 
-Set `ELEVENLABS_API_KEY` in `infra/.env` to enable the authenticated audiobook-generation API.
-Set `OPENROUTER_API_KEY` in `infra/.env` to enable book companion questions and contextual word meanings. The optional `OPENROUTER_MODEL` setting defaults to `openai/gpt-4o-mini`. Keep both settings server-side.
+Set `ELEVENLABS_API_KEY` in `infra/.env` to enable stored article narration. Set `OPENROUTER_API_KEY` in `infra/.env` to enable AI story search, book chat and book companion questions. The optional `OPENROUTER_MODEL` setting defaults to `openai/gpt-4o-mini`. Keep both settings server-side. AI and audio endpoints have per-user usage limits; adjust them with `AI_RATE_LIMIT_PER_MINUTE`, `AI_DAILY_LIMIT`, `AUDIO_RATE_LIMIT_PER_MINUTE` and `AUDIO_DAILY_LIMIT`. Dictionary lookup uses the free Dictionary API by default and can be changed with `DICTIONARY_API_URL`.
 
 The preview includes:
 
-- **Store:** book discovery, title/author/genre search, local story-description matching, curated recommendations, book descriptions, and read-list actions.
-- **Book details:** sample reading, ratings, text-only comments, book chat entry, ebook/audio buy and rental choices, and length-based example rental quotes.
+- **Store:** book discovery, title/author/genre search, AI story search with local fallback, server-backed recommendations with reasons, book descriptions, and read-list actions.
+- **Book details:** sample reading, ratings, text-only comments, persisted book chat with citations and a spoiler-safe reading-position limit, ebook/audio buy and rental choices, and length-based example rental quotes.
+- **Dictionary:** word lookup from a dictionary provider with a small cache and demo-word fallback.
 - **Reader:** original sample passages, adjustable type size, typeface, line spacing and theme, bookmarks, word lookup, passage selection, and actions for highlights, notes, quotes, and asking the book companion.
 - **Shelf and overflow:** local sample shelf, read-list, highlights, saved quotes, goals, dictionary, private Markdown notepad, Book Studio drafts, book requests, membership, profile, settings, sign-in, and 2FA setup preview.
 - **Space:** Read, Listen, Chat, and My writing sections; open full articles with local image/audio/video attachments, browser-voice narration, Markdown article composition, and local demo conversations.
@@ -242,9 +242,11 @@ encrypted with AES-256-GCM on the server and are never returned by the API.
 
 ### Preview vs. production
 
-This is a product-design prototype, not a production reading/publishing service. Local sample content, comments, ratings, goals, notes, article drafts, and conversations are saved in this browser only. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; the web preview does not call the audiobook-generation API. The dictionary contains a few demo terms. Story search uses local text matching, not an AI model.
+This is a product-design prototype, not a production reading/publishing service. Article media is held in temporary browser object URLs and is not uploaded or persisted. Article narration uses browser speech synthesis when available; stored narration needs `ELEVENLABS_API_KEY`.
 
-Google authentication, TOTP/backup-code verification, EPUB rendering, cloud sync, AI chat, publisher catalog, subscriptions, and rental checkout remain unconnected. Email/password accounts are available in the checkout flow. Ebook payments require configured provider credentials; Razorpay checkout additionally verifies each payment server-side, while its webhook is recommended for reconciliation. Stripe requires its webhook signing secret. No payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
+AI story search, book chat and book companion answers require `OPENROUTER_API_KEY`. Without it, story search uses local catalog matching, the dictionary uses the demo words, and book chat shows a clear setup error. Book chat history is saved per account and book. Spoiler-safe mode limits content to the reader's saved reading position and full book text is used only when the reader has access to the book. Usage limits are kept in memory per API process; use a shared store before running multiple API instances.
+
+Google sign-in inside the mobile app, TOTP/backup-code verification, stored audiobook files, podcast feeds, and some launch hardening remain open. Email/password accounts are available in the checkout flow. Ebook payments require configured provider credentials; Razorpay checkout additionally verifies each payment server-side, while its webhook is recommended for reconciliation. Stripe requires its webhook signing secret. No payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
 
 ## Checks
 

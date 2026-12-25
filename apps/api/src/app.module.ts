@@ -13,10 +13,13 @@ import { NarrationModule } from './narration/narration.module';
 import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
 import { AiModule } from './ai/ai.module';
+import { DiscoveryModule } from './discovery/discovery.module';
+import { UsageModule } from './usage/usage.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    UsageModule,
     PrismaModule,
     AuthModule,
     MeModule,
@@ -30,6 +33,7 @@ import { AiModule } from './ai/ai.module';
     AdminModule,
     PaymentsModule,
     AiModule,
+    DiscoveryModule,
   ],
   controllers: [],
   providers: [],

@@ -52,6 +52,7 @@ model User {
   receivedMessages DirectMessage[]  @relation("ReceivedMessages")
   rentals          Rental[]
   subscription     Subscription?
+  bookChatMessages BookChatMessage[]
 }
 
 enum Role {
@@ -513,4 +514,22 @@ model DirectMessage {
 
   @@index([senderId, recipientId, createdAt])
   @@index([recipientId, readAt])
+}
+
+enum BookChatRole {
+  USER
+  ASSISTANT
+}
+
+model BookChatMessage {
+  id        String        @id @default(uuid())
+  userId    String
+  bookId    String
+  role      BookChatRole
+  body      String
+  citations Json?
+  createdAt DateTime      @default(now())
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, bookId, createdAt])
 }

@@ -1936,3 +1936,39 @@ body:has(.app-frame.theme-dark) { background: #141a16; }
 
 .post-settings-price-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 640px) { .post-settings-price-pair { grid-template-columns: 1fr; } }
+
+.recommendation-reason { display: block; margin-top: 3px; color: #8d9585; font-size: 8px; line-height: 1.45; }
+.book-ai-panel { width: 100%; display: grid; gap: 10px; margin-top: 6px; padding-top: 12px; border-top: 1px solid #dfe4da; }
+.book-chat-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.book-chat-clear { padding: 0; border: 0; background: transparent; color: #7d8773; font-size: 9px; text-decoration: underline; cursor: pointer; }
+.book-chat-hint, .book-chat-status { margin: 0; color: #8b9284; font-size: 9px; line-height: 1.5; }
+.book-chat-messages { display: grid; gap: 7px; max-height: 320px; overflow-y: auto; padding: 10px; border: 1px solid #e1e5dc; border-radius: 6px; background: #fbfbf8; }
+.book-chat-message { padding: 8px 10px; border-radius: 6px; background: #eef2ea; }
+.book-chat-message.mine { margin-left: 32px; background: #e3ebdf; }
+.book-chat-message > span { display: block; margin-bottom: 3px; color: #7a8670; font-size: 8px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.book-chat-message p { margin: 0; color: #4b5545; font-size: 10px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.book-chat-citations { display: grid; gap: 4px; margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(98,116,88,.16); }
+.book-chat-citations strong { color: #6f7b66; font-size: 8px; letter-spacing: .05em; text-transform: uppercase; }
+.book-chat-citation { display: grid; gap: 1px; padding-left: 7px; border-left: 2px solid #bfcbb6; }
+.book-chat-citation b { color: #64745c; font-size: 8px; font-weight: 600; }
+.book-chat-citation small { color: #8b9284; font-size: 8px; line-height: 1.5; }
+.book-chat-form { display: flex; gap: 7px; }
+.book-chat-form input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #e2e5dc; border-radius: 5px; background: #fbfbf8; color: #454b40; font-size: 10px; }
+.book-chat-note { color: #969b8f; font-size: 8px; line-height: 1.5; }
+.dictionary-submit { height: 29px; padding: 0 10px; border: 0; border-radius: 4px; background: #516448; color: #fff; font-size: 9px; cursor: pointer; }
+.dictionary-submit:disabled { opacity: .55; cursor: not-allowed; }
+.dictionary-error { margin-top: 12px; }
+.dictionary-loading { margin-top: 18px; color: #8b9284; font-size: 10px; }
+.app-frame.theme-dark .book-ai-panel { border-color: #414a42; }
+.app-frame.theme-dark .book-chat-messages { border-color: #414a42; background: #222824; }
+.app-frame.theme-dark .book-chat-message { background: #2f3731; }
+.app-frame.theme-dark .book-chat-message.mine { background: #354238; }
+.app-frame.theme-dark .book-chat-message p,
+.app-frame.theme-dark .book-chat-citations b { color: #dfe5dc; }
+.app-frame.theme-dark .book-chat-citation small,
+.app-frame.theme-dark .book-chat-note,
+.app-frame.theme-dark .book-chat-hint,
+.app-frame.theme-dark .book-chat-status { color: #aab2a6; }
+.app-frame.theme-dark .book-chat-form input { border-color: #465047; background: #222824; color: #e0e5dc; }
+.app-frame.theme-dark .book-chat-clear { color: #bdcfb4; }
+.app-frame.theme-dark .recommendation-reason { color: #aab2a6; }

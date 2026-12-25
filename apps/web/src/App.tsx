@@ -109,6 +109,12 @@ type Entitlements = {
   subscription: SubscriptionInfo['subscription'];
 };
 
+type DiscoveryItem = { bookId: string; reason: string };
+type DiscoveryResult = { mode: 'ai' | 'local' | 'personalized' | 'popular'; items: DiscoveryItem[]; message?: string };
+type BookChatCitation = { label: string; excerpt: string };
+type BookChatMessage = { id: string; role: 'USER' | 'ASSISTANT'; body: string; citations: BookChatCitation[]; createdAt: string };
+type BookChatHistory = { messages: BookChatMessage[]; progress: { position: string; percent: number } | null };
+
 const coverStyles = [
   ['cover-rose', 'island'],
   ['cover-sage', 'sun'],
@@ -557,7 +563,7 @@ function SectionHeading({ eyebrow, title, action }: { eyebrow?: string; title: s
   return <div className="section-heading"><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2></div>{action}</div>;
 }
 
-function BookCard({ book, saved, onToggleWishlist }: { book: Book; saved: boolean; onToggleWishlist: (id: string) => void }) {
+function BookCard({ book, saved, onToggleWishlist, reason }: { book: Book; saved: boolean; onToggleWishlist: (id: string) => void; reason?: string }) {
   return (
     <article className="book-card">
       <div className="book-card-cover-wrap">
@@ -570,6 +576,7 @@ function BookCard({ book, saved, onToggleWishlist }: { book: Book; saved: boolea
         <span className="book-genre">{book.genre}</span>
         <Link className="book-card-title" to={`/book/${book.id}`}>{book.title}</Link>
         <span className="book-author">{book.author}</span>
+        {reason && <span className="recommendation-reason">{reason}</span>}
         <div className="book-meta"><span className="rating">{book.rating ? <><span aria-hidden="true">★</span> {book.rating.toFixed(1)}</> : 'New'}</span><span>{book.readTime}</span></div>
         <span className="catalog-price">{formatBookPrice(book)}{book.audiobookPrice != null && <small> · Audio {formatBookPrice(book, book.audiobookPrice, book.audiobookPriceInr)}</small>}</span>
       </div>
@@ -577,14 +584,14 @@ function BookCard({ book, saved, onToggleWishlist }: { book: Book; saved: boolea
   );
 }
 
-function BookRow({ title, eyebrow, items, wishlistIds, onToggleWishlist, action }: {
-  title: string; eyebrow?: string; items: Book[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void; action?: ReactNode;
+function BookRow({ title, eyebrow, items, wishlistIds, onToggleWishlist, action, reasons }: {
+  title: string; eyebrow?: string; items: Book[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void; action?: ReactNode; reasons?: Record<string, string>;
 }) {
   return (
     <section className="book-row-section">
       <SectionHeading eyebrow={eyebrow} title={title} action={action} />
       <div className="book-grid">
-        {items.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />)}
+        {items.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} reason={reasons?.[book.id]} />)}
       </div>
     </section>
   );
@@ -593,9 +600,25 @@ function BookRow({ title, eyebrow, items, wishlistIds, onToggleWishlist, action 
 function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlistIds, shelfIds, onToggleWishlist }: { catalog: Book[]; uploadedBooks: Book[]; catalogError: string; onOpenSample: (id: string) => void; wishlistIds: string[]; shelfIds: string[]; onToggleWishlist: (id: string) => void }) {
   const featured = catalog.find((book) => book.featured) ?? catalog[0];
   const recentBook = catalog.find((book) => shelfIds.includes(book.id));
-  const recommendations = recentBook
+  const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
+  useEffect(() => {
+    let active = true;
+    apiJson<DiscoveryResult>('/search/recommendations')
+      .then((result) => { if (active) setDiscovery(result); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  const serverRecommendations = (discovery?.items ?? [])
+    .map((item) => ({ book: catalog.find((book) => book.id === item.bookId), reason: item.reason }))
+    .filter((entry): entry is { book: Book; reason: string } => Boolean(entry.book));
+  const localRecommendations = recentBook
     ? catalog.filter((book) => book.id !== recentBook.id && (book.genre === recentBook.genre || book.author === recentBook.author)).slice(0, 4)
     : catalog.filter((book) => book.rating >= 4.8).slice(0, 4);
+  const recommendations = serverRecommendations.length
+    ? serverRecommendations.map((entry) => entry.book)
+    : localRecommendations;
+  const recommendationReasons = Object.fromEntries(serverRecommendations.map((entry) => [entry.book.id, entry.reason]));
+  const personalized = discovery?.mode === 'personalized' || Boolean(recentBook);
   const moodTiles = MOODS
     .map((mood) => ({ ...mood, count: uploadedBooks.filter((book) => matchesMood(book, mood.id)).length }))
     .filter((mood) => mood.count > 0);
@@ -638,7 +661,7 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
 
       {uploadedBooks.length > 0 && <BookRow eyebrow="JUST ADDED" title="New in the library" items={uploadedBooks} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} action={<Link className="text-link" to="/search">Browse all titles <span>↗</span></Link>} />}
       <BookRow eyebrow="PICKED FOR YOU" title="A good place to begin" items={catalog.slice(0, 4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} action={<Link className="text-link" to="/search">See all books <span>↗</span></Link>} />
-      <BookRow eyebrow={recentBook ? `BECAUSE YOU READ ${recentBook.title.toUpperCase()}` : 'READER FAVORITES'} title={recentBook ? 'A few more in that spirit' : 'Readers are loving these'} items={recommendations.length ? recommendations : catalog.filter((book) => book.id !== recentBook?.id).slice(0, 4)} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />
+      <BookRow eyebrow={personalized ? (recentBook ? `BECAUSE YOU READ ${recentBook.title.toUpperCase()}` : 'PICKED FOR YOU') : 'READER FAVORITES'} title={personalized ? 'A few more in that spirit' : 'Readers are loving these'} items={recommendations.length ? recommendations : catalog.filter((book) => book.id !== recentBook?.id).slice(0, 4)} reasons={recommendationReasons} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />
 
       {moodTiles.length > 0 && <section className="genre-section">
         <SectionHeading eyebrow="FOLLOW YOUR CURIOSITY" title="Browse by mood" />
@@ -660,28 +683,87 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
 function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void }) {
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
+  const trimmedQuery = query.trim();
   const genre = params.get('genre') ?? '';
   const mood = MOODS.find((item) => item.id === params.get('mood')) ?? null;
   const [mode, setMode] = useState<'title' | 'author' | 'genre' | 'story'>('title');
   const [sort, setSort] = useState('recommended');
+  const [storyResult, setStoryResult] = useState<DiscoveryResult | null>(null);
+  const [storyLoading, setStoryLoading] = useState(false);
+  const [storyError, setStoryError] = useState('');
   const genreOptions = useMemo(() => [...new Set(catalog.map((book) => book.genre).filter(Boolean))], [catalog]);
-  const results = useMemo(() => {
-    const filtered = catalog.filter((book) => {
+
+  useEffect(() => {
+    if (mode !== 'story' || !trimmedQuery) {
+      setStoryResult(null);
+      setStoryLoading(false);
+      setStoryError('');
+      return;
+    }
+    let active = true;
+    setStoryLoading(true);
+    setStoryError('');
+    setStoryResult(null);
+    const timer = window.setTimeout(() => {
+      apiJson<DiscoveryResult>('/search/story', { method: 'POST', body: JSON.stringify({ query: trimmedQuery }) })
+        .then((result) => { if (active) setStoryResult(result); })
+        .catch((cause: unknown) => {
+          if (active) setStoryError(cause instanceof Error ? cause.message : 'AI story search is unavailable.');
+        })
+        .finally(() => { if (active) setStoryLoading(false); });
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [mode, trimmedQuery]);
+
+  const baseFiltered = useMemo(() => {
+    return catalog.filter((book) => {
       const haystack = mode === 'author' ? book.author : mode === 'genre' ? book.genre : mode === 'story' ? `${book.description} ${book.tagline} ${book.genre}` : book.title;
       const matchesQuery = !query || haystack.toLowerCase().includes(query.toLowerCase());
       const matchesGenre = !genre || book.genre === genre;
       const matchesMoodFilter = !mood || matchesMood(book, mood.id);
       return matchesQuery && matchesGenre && matchesMoodFilter;
     });
-    if (sort === 'rating') return filtered.sort((a, b) => b.rating - a.rating);
-    if (sort === 'title') return filtered.sort((a, b) => a.title.localeCompare(b.title));
+  }, [catalog, query, genre, mood, mode]);
+
+  const storyEntries = useMemo(() => {
+    if (mode !== 'story' || !trimmedQuery || !storyResult) return null;
+    return storyResult.items
+      .map((item) => ({ book: catalog.find((book) => book.id === item.bookId), reason: item.reason }))
+      .filter((entry): entry is { book: Book; reason: string } => {
+        const book = entry.book;
+        return book !== undefined
+          && (!genre || book.genre === genre)
+          && (!mood || matchesMood(book, mood.id));
+      });
+  }, [catalog, genre, mode, mood, storyResult, trimmedQuery]);
+
+  const results = useMemo(() => {
+    const filtered = storyEntries ? storyEntries.map((entry) => entry.book) : baseFiltered;
+    if (sort === 'rating') return [...filtered].sort((a, b) => b.rating - a.rating);
+    if (sort === 'title') return [...filtered].sort((a, b) => a.title.localeCompare(b.title));
     return filtered;
-  }, [catalog, query, genre, mood, sort, mode]);
+  }, [baseFiltered, sort, storyEntries]);
+
+  const reasonFor = (id: string) => storyEntries?.find((entry) => entry.book.id === id)?.reason;
+  let storyNote = '';
+  if (mode === 'story') {
+    if (!trimmedQuery) storyNote = 'Describe a mood, theme, or story idea. AI story search matches the catalog when the server has an OpenRouter key; otherwise local matching is used.';
+    else if (storyLoading) storyNote = 'Reading the catalog for story matches…';
+    else if (storyError) storyNote = `${storyError} Showing local catalog matches.`;
+    else if (storyResult?.message) storyNote = storyResult.message;
+    else if (storyResult?.mode === 'ai') storyNote = storyResult.items.length
+      ? 'AI story search matched these books to your request.'
+      : 'AI story search found no matching books. Try a different idea.';
+    else if (storyResult?.mode === 'local') storyNote = storyResult.items.length
+      ? 'Story search used local catalog matching.'
+      : 'No local catalog matches found. Try a different idea.';
+  }
+
   return (
     <div className="listing-page">
       <div className="page-intro"><span className="eyebrow">THE BOOKSHELF</span><h1>{mood ? mood.label : genre || (query ? 'Search results' : 'Explore the collection')}</h1><p>{mood ? `${mood.hint}. Books that fit this mood.` : 'Good books for wherever your mind wants to wander.'}</p></div>
       <div className="search-modes" role="tablist" aria-label="Search type">{([{ id: 'title', label: 'Title' }, { id: 'author', label: 'Author' }, { id: 'genre', label: 'Genre' }, { id: 'story', label: 'AI story search' }] as const).map((item) => <button key={item.id} role="tab" aria-selected={mode === item.id} className={mode === item.id ? 'active' : ''} onClick={() => setMode(item.id)}>{item.label}</button>)}</div>
-      {mode === 'story' && <div className="ai-preview-note"><Icon name="sparkle" size={16} /> Story matching is a local catalogue preview. AI search will be connected to the book catalogue later.</div>}
+      {mode === 'story' && <div className="ai-preview-note"><Icon name="sparkle" size={16} /> {storyNote}</div>}
       <div className="filter-bar">
         <div className="filter-chips">
           <button className={`filter-chip ${!genre && !mood ? 'selected' : ''}`} onClick={() => setParams(query ? { q: query } : {})}>All books</button>
@@ -690,7 +772,7 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
         </div>
         <label className="sort-control">Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}><option value="recommended">Recommended</option><option value="rating">Top rated</option><option value="title">Title A–Z</option></select></label>
       </div>
-      {results.length ? <div className="book-grid search-grid">{results.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} />)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>No books found</h2><p>Try a different title, author, or genre.</p><button className="button button-outline" onClick={() => setParams({})}>Clear filters</button></div>}
+      {results.length ? <div className="book-grid search-grid">{results.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} reason={reasonFor(book.id)} />)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>No books found</h2><p>{mode === 'story' ? 'Try a different story idea, or clear the filters.' : 'Try a different title, author, or genre.'}</p><button className="button button-outline" onClick={() => setParams({})}>Clear filters</button></div>}
     </div>
   );
 }
@@ -748,8 +830,6 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
       onNotify(cause instanceof Error ? cause.message : 'Could not save your rating.');
     }
   };
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [aiOpen, setAiOpen] = useState(false);
   const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
   const [rentalDays, setRentalDays] = useState(7);
   const [rentalOpen, setRentalOpen] = useState(false);
@@ -860,7 +940,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
         <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>{ratingSummary.count > 0 ? `${ratingSummary.average.toFixed(1)} average from ${ratingSummary.count} reader rating${ratingSummary.count === 1 ? '' : 's'}. ` : 'Be the first to rate this book. '}Your rating is shared with other readers.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => void rateBook(star)}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
         <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={(event) => void submitComment(event)}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item) => <article className="reader-comment" key={item.id}><span className="avatar">{item.author.name.charAt(0).toUpperCase()}</span><div><strong>{item.author.name} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p>{(item.mine || isAdmin) && <button className="reader-comment-delete" onClick={() => void deleteComment(item.id)}>Delete comment</button>}</div></article>)}</div>
       </section>
-      <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode is shown as the default. AI chat is not connected in this preview.</p></div><button className="button button-outline" onClick={() => setAiOpen((open) => !open)}>{aiOpen ? 'Close book chat' : 'Ask about this book'} <span>↗</span></button>{aiOpen && <div className="book-ai-form"><label className="spoiler-toggle"><input type="checkbox" defaultChecked /> Spoiler-safe · answers stop at your reading position</label><div className="prompt-chips">{['Discuss a character', 'Explain a theme', 'Recap so far'].map((prompt) => <button key={prompt} onClick={() => setAiPrompt(prompt)}>{prompt}</button>)}</div><form onSubmit={(event) => { event.preventDefault(); onNotify('Book AI is not connected yet. Your prompt was not sent.'); setAiPrompt(''); }}><input aria-label="Question about this book" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder={`Ask something about ${book.title}...`} /><button className="button button-dark" type="submit">Ask</button></form></div>}</section>
+      <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode stops at your saved reading position, and answers show the sources they use.</p></div><BookChatPanel book={book} /></section>
       <section className="detail-extra"><div className="detail-extra-copy"><span className="eyebrow">A NOTE FROM THE EDITORS</span><h2>For the days when<br />you want to get lost.</h2><p>We think the best stories meet you where you are, then leave you somewhere new. This one does both.</p></div><div className="quote-card"><span className="quote-mark">“</span><p>{book.tagline}</p><span>— from the ReadSphere editors</span></div></section>
       {related.length > 0 && <BookRow eyebrow="KEEP EXPLORING" title="More in this corner" items={related} wishlistIds={wishlistIds} onToggleWishlist={onToggleWishlist} />}
     </div>
@@ -983,6 +1063,104 @@ function ReaderSelectionActions({
       </div>
     </aside>
   );
+}
+
+function BookChatPanel({ book }: { book: Book }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [messages, setMessages] = useState<BookChatMessage[]>([]);
+  const [progress, setProgress] = useState<BookChatHistory['progress']>(null);
+  const [question, setQuestion] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [spoilerSafe, setSpoilerSafe] = useState(true);
+  const chatPath = `/ai/books/${encodeURIComponent(book.id)}/chat`;
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setLoading(true);
+    setError('');
+    apiJson<BookChatHistory>(chatPath)
+      .then((result) => {
+        if (!active) return;
+        setMessages(result.messages);
+        setProgress(result.progress);
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Could not load this book chat.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [chatPath, open]);
+
+  const send = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const prompt = question.trim();
+    if (!prompt || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await apiJson<{ messages: BookChatMessage[] }>(chatPath, {
+        method: 'POST',
+        body: JSON.stringify({ message: prompt, spoilerSafe }),
+      });
+      setMessages((current) => [...current, ...result.messages]);
+      setQuestion('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The book companion could not answer right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clear = async () => {
+    if (!window.confirm('Clear this book chat?')) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiJson(chatPath, { method: 'DELETE' });
+      setMessages([]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not clear this book chat.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const positionLabel = progress
+    ? progress.position.startsWith('page:')
+      ? `page ${progress.position.slice(5)} · ${Math.round(progress.percent)}%`
+      : `${Math.round(progress.percent)}% read`
+    : 'no reading position saved yet';
+
+  return <>
+    <button className="button button-outline" type="button" onClick={() => setOpen((value) => !value)}>{open ? 'Close book chat' : 'Ask about this book'} <span>↗</span></button>
+    {open && <div className="book-ai-panel">
+      <div className="book-chat-meta">
+        <label className="spoiler-toggle"><input type="checkbox" checked={spoilerSafe} onChange={(event) => setSpoilerSafe(event.target.checked)} /> Spoiler-safe{progress ? ` · answers stop at ${positionLabel}` : ' · no reading position saved yet'}</label>
+        {messages.length > 0 && <button type="button" className="book-chat-clear" disabled={busy} onClick={() => void clear()}>Clear chat</button>}
+      </div>
+      {spoilerSafe && !progress && <p className="book-chat-hint">Open the reader to save a reading position. Until then, spoiler-safe answers use the book description only.</p>}
+      <div className="prompt-chips">{['Discuss a character', 'Explain a theme', 'Recap so far'].map((prompt) => <button type="button" key={prompt} onClick={() => setQuestion(prompt)}>{prompt}</button>)}</div>
+      {loading ? <p className="book-chat-status" role="status">Loading your conversation…</p> : messages.length > 0 && <div className="book-chat-messages">
+        {messages.map((message) => <article key={message.id} className={`book-chat-message ${message.role === 'USER' ? 'mine' : 'assistant'}`}>
+          <span>{message.role === 'USER' ? 'You' : 'Companion'}</span>
+          <p>{message.body}</p>
+          {message.citations.length > 0 && <div className="book-chat-citations">
+            <strong>Sources</strong>
+            {message.citations.map((citation, index) => <div key={`${message.id}-${index}`} className="book-chat-citation"><b>{citation.label}</b><small>{citation.excerpt}</small></div>)}
+          </div>}
+        </article>)}
+      </div>}
+      <form className="book-chat-form" onSubmit={(event) => void send(event)}>
+        <input aria-label={`Question about ${book.title}`} value={question} maxLength={2000} onChange={(event) => { setQuestion(event.target.value); if (error) setError(''); }} placeholder={`Ask something about ${book.title}...`} />
+        <button className="button button-dark" type="submit" disabled={busy || !question.trim()}>{busy ? 'Thinking…' : 'Ask'}</button>
+      </form>
+      {error && <p className="reader-ai-error" role="alert">{error}</p>}
+      <small className="book-chat-note">Your question and the allowed book context are sent to the AI service. Chat history is saved to your account for this book.</small>
+    </div>}
+  </>;
 }
 
 function BookCompanion({

@@ -149,13 +149,22 @@ Notes:
 
 ## Phase 5 — Discovery and AI
 
-- [ ] AI story search: `POST /search/story` sends the query to OpenRouter, returns catalog book IDs with short reasons. Keep current local search as fallback.
-- [ ] Recommendations: server endpoint using recent shelf books, ratings and genre; replace the local row.
-- [ ] Dictionary: connect a dictionary provider with a small cache. Keep the demo words as fallback.
-- [ ] Book chat: persist chat history per user and book, enforce spoiler-safe context up to the saved reading position, show citations.
-- [ ] Rate limits and usage caps on `/ai/*` and `/audiobooks/*`; require a valid user.
+- [x] AI story search: `POST /search/story` sends the query to OpenRouter, returns catalog book IDs with short reasons. Keep current local search as fallback.
+- [x] Recommendations: server endpoint using recent shelf books, ratings and genre; replace the local row.
+- [x] Dictionary: connect a dictionary provider with a small cache. Keep the demo words as fallback.
+- [x] Book chat: persist chat history per user and book, enforce spoiler-safe context up to the saved reading position, show citations.
+- [x] Rate limits and usage caps on `/ai/*` and `/audiobooks/*`; require a valid user.
 
 Done when: each AI feature has a server endpoint, limits, and clear errors when the provider is unavailable.
+
+Notes:
+- Migration `20261230000000_discovery_ai_book_chat` adds `BookChatMessage`.
+- `apps/api/src/discovery`: story search, recommendations, dictionary lookup and controllers.
+- `apps/api/src/ai`: `BookTextService` extracts PDF/EPUB text; `BookChatService` saves history and limits spoiler-safe context to the reader's saved position. Full text is used only when the reader has book access.
+- `apps/api/src/usage`: in-memory per-user rate and daily caps for AI and audio calls. Configure with `AI_RATE_LIMIT_PER_MINUTE`, `AI_DAILY_LIMIT`, `AUDIO_RATE_LIMIT_PER_MINUTE` and `AUDIO_DAILY_LIMIT`. Use a shared store before running multiple API instances.
+- Dictionary uses `DICTIONARY_API_URL` (free Dictionary API by default), caches results for 24 hours, and falls back to the demo words.
+- Web: Store recommendations, AI story search results with reasons, dictionary lookup and persisted book chat with citations.
+- AI story search and book chat need `OPENROUTER_API_KEY`. Without it, story search uses local catalog matching and book chat returns a clear configuration error; recommendations and dictionary lookup still work.
 
 ---
 

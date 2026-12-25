@@ -2438,18 +2438,50 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
   </main>;
 }
 
+type DictionaryLookup = {
+  word: string;
+  pronunciation: string;
+  part: string;
+  meaning: string;
+  example: string;
+  synonyms: string[];
+  source: 'provider' | 'fallback';
+};
+
+const DICTIONARY_DEMO_WORDS = ['quiet', 'island', 'promise', 'belonging'];
+
 export function DictionaryPage() {
   const [word, setWord] = useState('');
-  const words: Record<string, { pronunciation: string; part: string; meaning: string; example: string }> = {
-    quiet: { pronunciation: '/ˈkwīət/', part: 'adjective', meaning: 'Making little or no noise; calm or still.', example: '“The quiet harbor waited beneath the evening sky.”' },
-    island: { pronunciation: '/ˈīlənd/', part: 'noun', meaning: 'A piece of land surrounded by water.', example: '“She returned to the island where she grew up.”' },
-    promise: { pronunciation: '/ˈpräməs/', part: 'noun', meaning: 'A declaration or assurance that one will do something.', example: '“The island had a way of keeping promises for you.”' },
-    belonging: { pronunciation: '/bəˈlôNGiNG/', part: 'noun', meaning: 'The feeling of being accepted and at home in a place or group.', example: '“The story explored memory, belonging, and home.”' },
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState<DictionaryLookup | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const lookup = async (raw: string) => {
+    const term = raw.trim();
+    if (!term) {
+      setResult(null);
+      setError('');
+      return;
+    }
+    setQuery(term);
+    setLoading(true);
+    setError('');
+    try {
+      const entry = await apiJson<DictionaryLookup>(`/dictionary/${encodeURIComponent(term)}`);
+      setResult(entry);
+    } catch (cause) {
+      setResult(null);
+      setError(errorText(cause, 'Could not look up this word.'));
+    } finally {
+      setLoading(false);
+    }
   };
-  const result = words[word.toLowerCase().trim()];
-  return <div className="listing-page feature-page"><PageIntro label="A WORD, IN CONTEXT" title="Dictionary" description="Look up a word, or select one while reading to see its meaning." /><DemoLabel />
-    <form className="dictionary-search" onSubmit={(event) => event.preventDefault()}><Icon name="search" size={18} /><input autoFocus aria-label="Look up a word" value={word} onChange={(event) => setWord(event.target.value)} placeholder="Type a word to look up..." /><span>EN</span></form>
-    {result ? <article className="dictionary-result"><span className="eyebrow">DEMO DICTIONARY · ENGLISH</span><h2>{word} <small>{result.pronunciation}</small></h2><span className="dictionary-part">{result.part}</span><p>{result.meaning}</p><blockquote>{result.example}</blockquote><div className="dictionary-extra"><span>Synonyms</span><p>Context suggestions become available when a licensed dictionary is connected.</p></div></article> : word ? <div className="empty-state dictionary-empty"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>No preview definition found</h2><p>Try “quiet”, “island”, “promise”, or “belonging”.</p></div> : <div className="dictionary-hint-card"><span className="eyebrow">TRY A WORD</span><div>{Object.keys(words).map((item) => <button key={item} onClick={() => setWord(item)}>{item}</button>)}</div></div>}
+
+  return <div className="listing-page feature-page"><PageIntro label="A WORD, IN CONTEXT" title="Dictionary" description="Look up a word, or select one while reading to see its meaning." />
+    <form className="dictionary-search" onSubmit={(event) => { event.preventDefault(); void lookup(word); }}><Icon name="search" size={18} /><input autoFocus aria-label="Look up a word" value={word} onChange={(event) => setWord(event.target.value)} placeholder="Type a word to look up..." /><button className="dictionary-submit" type="submit" disabled={loading || !word.trim()}>{loading ? 'Looking…' : 'Look up'}</button><span>EN</span></form>
+    {error && <p className="login-error dictionary-error" role="alert">{error}</p>}
+    {loading ? <div className="dictionary-loading" role="status">Looking up “{query}”…</div> : result ? <article className="dictionary-result"><span className="eyebrow">{result.source === 'provider' ? 'DICTIONARY · ENGLISH' : 'DEMO DICTIONARY · ENGLISH'}</span><h2>{result.word} <small>{result.pronunciation}</small></h2><span className="dictionary-part">{result.part}</span><p>{result.meaning}</p>{result.example && <blockquote>{result.example}</blockquote>}<div className="dictionary-extra"><span>Synonyms</span><p>{result.synonyms.length ? result.synonyms.join(', ') : 'No synonyms listed for this definition.'}</p></div></article> : word.trim() && !error ? <div className="empty-state dictionary-empty"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>Look up a word</h2><p>Press Enter or choose “Look up” to see its meaning.</p></div> : !error ? <div className="dictionary-hint-card"><span className="eyebrow">TRY A WORD</span><div>{DICTIONARY_DEMO_WORDS.map((item) => <button key={item} onClick={() => { setWord(item); void lookup(item); }}>{item}</button>)}</div></div> : null}
   </div>;
 }
 

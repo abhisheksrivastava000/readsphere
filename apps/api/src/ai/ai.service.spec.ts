@@ -63,4 +63,18 @@ describe('AiService', () => {
       .rejects.toBeInstanceOf(BadRequestException);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('requests a JSON response and token limit when asked', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '{"matches":[]}' } }] }),
+    });
+
+    await expect(service.complete('System prompt.', 'User prompt.', { json: true, maxTokens: 300 }))
+      .resolves.toBe('{"matches":[]}');
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body);
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    expect(body.max_tokens).toBe(300);
+    expect(service.isConfigured()).toBe(true);
+  });
 });
