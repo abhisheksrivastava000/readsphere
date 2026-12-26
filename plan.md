@@ -206,13 +206,22 @@ Notes:
 
 ## Phase 8 — Mobile and launch
 
-- [ ] Test Google and email sign-in inside the Capacitor app (deep link back to the app after OAuth).
-- [ ] Mobile checkout policy (web-only purchase or store billing).
-- [ ] Run `pnpm -C apps/web build`, `cap sync`, and smoke test on iOS and Android.
-- [ ] Production secrets, backups, monitoring, support/refund/moderation procedures.
-- [ ] Staging smoke test of the full purchase-to-read flow.
+- [x] Google and email sign-in in the Capacitor app: Google opens in the system browser and returns through the `readsphere://auth/callback` deep link. Email/password and 2FA work in the mobile login screen.
+- [~] Test Google and email sign-in on iOS and Android devices. The deep link scheme is registered in both native projects, but this machine has no Xcode and no Android SDK.
+- [x] Mobile checkout policy: web-only purchase. The app has no checkout, shows a web-only note on books and locked articles, and can open the web book page when `VITE_WEB_URL` is set.
+- [~] Run `pnpm -C apps/web build` and `cap sync` (done). Device smoke test on iOS and Android is open.
+- [x] Production secrets, backups, monitoring, support/refund/moderation procedures: see `docs/LAUNCH.md`, `scripts/backup.sh`.
+- [~] Staging smoke test: read-only checks are scripted in `scripts/smoke.sh`; the full purchase-to-read run needs staging provider test keys and a manual test payment.
 
 Done when: the same build passes web, iOS and Android checks and all launch gates are met.
+
+Notes:
+- API: `GET /auth/google?client=mobile` stores the client in the signed OAuth state. The callback redirects to `MOBILE_DEEP_LINK_URL` (default `readsphere://auth/callback`) with tokens in the fragment, or `?google_error=...` on failure. Web sign-in is unchanged.
+- Web: mobile app uses `@capacitor/app` (deep-link listener) and `@capacitor/browser` (system browser). Native scheme `readsphere` is registered in `Info.plist` and `AndroidManifest.xml`.
+- Env: `MOBILE_DEEP_LINK_URL`; optional web build `VITE_WEB_URL` for the web purchase link. Native builds need an absolute `VITE_API_URL`.
+- Tests: `auth.integration.spec.ts` covers mobile OAuth state, deep-link token return and deep-link error return.
+- `scripts/smoke.sh` checks health, catalog, payment options, profile, library, rentals, subscription and an owned book read. `scripts/backup.sh` backs up PostgreSQL and optionally the object-storage volume.
+- Still open before launch: device smoke tests, provider test purchase run, production env and HTTPS, backup restore test, uptime alerts, support/privacy/terms pages, store metadata.
 
 ---
 

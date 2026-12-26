@@ -376,9 +376,9 @@ export class AuthService {
     return this.issueTokens(userId, email);
   }
 
-  createGoogleOAuthState(returnTo: string) {
+  createGoogleOAuthState(returnTo: string, client: 'web' | 'mobile' = 'web') {
     return this.jwtService.sign(
-      { purpose: 'google_oauth', returnTo },
+      { purpose: 'google_oauth', returnTo, client },
       {
         secret: this.config.get<string>('JWT_REFRESH_SECRET'),
         expiresIn: '10m',
@@ -387,9 +387,9 @@ export class AuthService {
   }
 
   verifyGoogleOAuthState(state: string) {
-    let payload: { purpose: string; returnTo: string };
+    let payload: { purpose?: string; returnTo?: string; client?: string };
     try {
-      payload = this.jwtService.verify<{ purpose: string; returnTo: string }>(state, {
+      payload = this.jwtService.verify<{ purpose?: string; returnTo?: string; client?: string }>(state, {
         secret: this.config.get<string>('JWT_REFRESH_SECRET'),
       });
     } catch {
@@ -403,7 +403,10 @@ export class AuthService {
     ) {
       throw new UnauthorizedException('Invalid Google sign-in state');
     }
-    return payload.returnTo;
+    return {
+      returnTo: payload.returnTo,
+      client: payload.client === 'mobile' ? 'mobile' as const : 'web' as const,
+    };
   }
 
   getGoogleAuthorizationUrl(state: string) {

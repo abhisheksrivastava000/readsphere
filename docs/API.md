@@ -14,8 +14,8 @@
 | `POST` | `/auth/2fa/enable` | Body: `{ "code": string }`. Confirms the authenticator code, turns on two-factor authentication, and returns eight one-time `backupCodes`.
 | `POST` | `/auth/2fa/disable` | Body: `{ "code": string }`. Turns off two-factor authentication with a current authenticator or backup code.
 | `POST` | `/auth/2fa/verify` | Body: `{ "challengeToken": string, "code": string }`. Completes sign-in with a 6-digit code or backup code and returns `{ accessToken, refreshToken, emailVerified }`.
-| `GET` | `/auth/google` | Start Google OAuth sign-in. Accepts an optional `returnTo` path and redirects to Google.
-| `GET` | `/auth/google/callback` | Google OAuth callback. Verifies the Google identity, creates or signs in the user, then redirects to the web login page with session tokens in the URL fragment.
+| `GET` | `/auth/google` | Start Google OAuth sign-in. Accepts an optional `returnTo` path and `client=mobile` for the native app, then redirects to Google.
+| `GET` | `/auth/google/callback` | Google OAuth callback. Verifies the Google identity, creates or signs in the user, then redirects to the web login page with session tokens in the URL fragment. When the state has `client=mobile`, it redirects to `MOBILE_DEEP_LINK_URL` (default `readsphere://auth/callback`) instead, with tokens in the fragment or `google_error` in the query.
 | `POST` | `/auth/refresh` | Exchange a valid refresh token for a new access/refresh pair. Body: `{ "refreshToken": string }`. Returns `{ accessToken, refreshToken }`.
 
 Auth routes are rate limited per IP and account. After five failed password
@@ -32,7 +32,8 @@ attempts (default), the account is locked for 15 minutes. Tune with
 Google sign-in requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
 `GOOGLE_CALLBACK_URL` in the API environment. Register the callback URL as an
 authorized redirect URI for the Google OAuth client. `WEB_BASE_URL` controls
-where the API redirects after sign-in.
+where the API redirects after web sign-in. `MOBILE_DEEP_LINK_URL` controls the
+deep link for native app sign-in and defaults to `readsphere://auth/callback`.
 
 ## User
 

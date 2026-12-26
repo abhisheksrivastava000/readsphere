@@ -101,8 +101,15 @@ export class AuthController {
   }
 
   @Get('google')
-  google(@Query('returnTo') returnTo: string | undefined, @Res() response: Response) {
-    const state = this.authService.createGoogleOAuthState(this.safeReturnTo(returnTo));
+  google(
+    @Query('returnTo') returnTo: string | undefined,
+    @Query('client') client: string | undefined,
+    @Res() response: Response,
+  ) {
+    const state = this.authService.createGoogleOAuthState(
+      this.safeReturnTo(returnTo),
+      client === 'mobile' ? 'mobile' : 'web',
+    );
     response.cookie(this.googleStateCookie, state, {
       httpOnly: true,
       sameSite: 'lax',
@@ -114,7 +121,7 @@ export class AuthController {
       return response.redirect(this.authService.getGoogleAuthorizationUrl(state));
     } catch (error) {
       if (error instanceof ServiceUnavailableException) {
-        return this.redirectToLogin(response, 'not_configured');
+        return this.redirectToLogin(response, 'not_configured', client === 'mobile' ? 'mobile' : 'web');
       }
       throw error;
     }
@@ -129,7 +136,8 @@ export class AuthController {
     @Res() response: Response,
   ) {
     response.clearCookie(this.googleStateCookie, { path: '/auth/google/callback' });
-    if (oauthError) return this.redirectToLogin(response, 'access_denied');
+    const stateClient = this.clientFromState(state);
+    if (oauthError) return this.redirectToLogin(response, 'access_denied', stateClient);
 
     const cookieState = request.headers.cookie
       ?.split(';')
@@ -137,21 +145,21 @@ export class AuthController {
       .find((cookie) => cookie.startsWith(`${this.googleStateCookie}=`))
       ?.slice(this.googleStateCookie.length + 1);
     if (!code || !state || !cookieState || !this.statesMatch(state, cookieState)) {
-      return this.redirectToLogin(response, 'invalid_state');
+      return this.redirectToLogin(response, 'invalid_state', stateClient);
     }
 
     try {
-      const returnTo = this.authService.verifyGoogleOAuthState(state);
+      const { returnTo, client } = this.authService.verifyGoogleOAuthState(state);
       const tokens = await this.authService.loginWithGoogle(code);
-      const destination = new URL('/login', this.webBaseUrl());
+      const destination = this.loginDestination(client);
       destination.hash = new URLSearchParams({ ...tokens, returnTo }).toString();
       return response.redirect(destination.toString());
     } catch (error) {
       if (error instanceof ForbiddenException) {
-        return this.redirectToLogin(response, 'account_blocked');
+        return this.redirectToLogin(response, 'account_blocked', stateClient);
       }
       if (error instanceof UnauthorizedException) {
-        return this.redirectToLogin(response, 'google_signin_failed');
+        return this.redirectToLogin(response, 'google_signin_failed', stateClient);
       }
       throw error;
     }
@@ -190,8 +198,32 @@ export class AuthController {
     return this.config.get<string>('WEB_BASE_URL') || 'http://localhost:5173';
   }
 
-  private redirectToLogin(response: Response, error: string) {
-    const destination = new URL('/login', this.webBaseUrl());
+  private clientFromState(state: string | undefined): 'web' | 'mobile' {
+    if (!state) return 'web';
+    try {
+      return this.authService.verifyGoogleOAuthState(state).client;
+    } catch {
+      return 'web';
+    }
+  }
+
+  private loginDestination(client: 'web' | 'mobile') {
+    if (client === 'mobile') return new URL(this.mobileDeepLink());
+    return new URL('/login', this.webBaseUrl());
+  }
+
+  private mobileDeepLink() {
+    const configured = this.config.get<string>('MOBILE_DEEP_LINK_URL') || 'readsphere://auth/callback';
+    try {
+      const url = new URL(configured);
+      return url.toString();
+    } catch {
+      return 'readsphere://auth/callback';
+    }
+  }
+
+  private redirectToLogin(response: Response, error: string, client: 'web' | 'mobile' = 'web') {
+    const destination = this.loginDestination(client);
     destination.searchParams.set('google_error', error);
     return response.redirect(destination.toString());
   }

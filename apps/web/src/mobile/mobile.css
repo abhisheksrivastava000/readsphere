@@ -259,6 +259,10 @@
 .m-primary:disabled { opacity: .5; box-shadow: none; }
 .m-small { width: auto; min-height: 44px; padding: 0 20px; border-radius: 22px; font-size: 14.5px; }
 .m-text-button { margin-top: 4px; color: #b2572f; font-size: 14px; font-weight: 600; }
+.m-google-button { width: 100%; min-height: 52px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; padding: 0 20px; border: 1px solid #e5dccd; border-radius: 26px; background: #fff; color: var(--m-ink); font-size: 15px; font-weight: 650; }
+.m-google-button span { display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 50%; background: #f4efe6; color: #b2572f; font-size: 13px; font-weight: 800; }
+.m-login-divider { display: flex; align-items: center; gap: 10px; margin: 2px 0; color: #9b9284; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; }
+.m-login-divider::before, .m-login-divider::after { content: ''; flex: 1; height: 1px; background: #ece3d5; }
 .m-error { margin: 0; padding: 10px 12px; border-radius: 12px; background: #fff1ec; color: #b23c1d; font-size: 13px; line-height: 1.4; }
 
 .m-sheet-backdrop { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-end; justify-content: center; background: rgba(31, 45, 36, .45); animation: m-fade .15s ease-out; }
@@ -297,6 +301,8 @@
 .m-book-price { margin: 10px 0 0; font-size: 15px; font-weight: 700; }
 .m-book-desc { margin: 8px 0 16px; color: #4d5a4f; font-size: 14.5px; line-height: 1.55; }
 .m-save.saved { background: #f1ece2; color: #4c5a4f; box-shadow: none; }
+.m-checkout-policy { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: #f7f1e6; color: #6b6252; font-size: 12.5px; line-height: 1.45; }
+.m-web-buy { width: 100%; min-height: 46px; margin-top: 8px; border: 1px solid #e5dccd; border-radius: 23px; background: #fff; color: #41604a; font-size: 14.5px; font-weight: 650; }
 
 .m-toast { position: fixed; z-index: 100; left: 50%; bottom: calc(112px + env(safe-area-inset-bottom)); max-width: min(86vw, 420px); padding: 11px 17px; border-radius: 22px; background: #263a2d; color: #fdf9f1; font-size: 13.5px; font-weight: 500; text-align: center; box-shadow: 0 10px 26px rgba(31, 45, 36, .28); transform: translateX(-50%); animation: m-fade .15s ease-out; }
 

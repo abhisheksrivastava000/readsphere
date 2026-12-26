@@ -20,6 +20,10 @@ const configValues: Record<string, string> = {
   WEB_BASE_URL: 'http://localhost:5173',
   LOGIN_LOCKOUT_ATTEMPTS: '5',
   LOGIN_LOCKOUT_MINUTES: '15',
+  GOOGLE_CLIENT_ID: 'google-client-id',
+  GOOGLE_CLIENT_SECRET: 'google-client-secret',
+  GOOGLE_CALLBACK_URL: 'http://localhost:3000/auth/google/callback',
+  MOBILE_DEEP_LINK_URL: 'readsphere://auth/callback',
 };
 const config = {
   get: (name: string) => configValues[name],
@@ -228,6 +232,46 @@ describe('Auth security routes (HTTP)', () => {
       .post('/auth/verify-email')
       .send({ token: 'b'.repeat(64) })
       .expect(400);
+  });
+
+  it('keeps the sign-in client in the Google OAuth state', () => {
+    const auth = app.get(AuthService);
+    const state = auth.createGoogleOAuthState('/space', 'mobile');
+    expect(auth.verifyGoogleOAuthState(state)).toEqual({ returnTo: '/space', client: 'mobile' });
+    const webState = auth.createGoogleOAuthState('/');
+    expect(auth.verifyGoogleOAuthState(webState)).toEqual({ returnTo: '/', client: 'web' });
+  });
+
+  it('returns mobile Google sign-in tokens through the app deep link', async () => {
+    const auth = app.get(AuthService);
+    const agent = request.agent(app.getHttpServer());
+    const start = await agent.get('/auth/google?client=mobile').expect(302);
+    const state = new URL(start.headers.location).searchParams.get('state');
+    expect(state).toBeTruthy();
+    const loginWithGoogle = jest.spyOn(auth, 'loginWithGoogle').mockResolvedValue({
+      accessToken: 'app-access',
+      refreshToken: 'app-refresh',
+    });
+
+    const callback = await agent
+      .get(`/auth/google/callback?code=abc&state=${encodeURIComponent(state as string)}`)
+      .expect(302);
+
+    expect(callback.headers.location.startsWith('readsphere://auth/callback#')).toBe(true);
+    const params = new URLSearchParams(callback.headers.location.split('#')[1]);
+    expect(params.get('accessToken')).toBe('app-access');
+    expect(params.get('refreshToken')).toBe('app-refresh');
+    expect(params.get('returnTo')).toBe('/');
+    loginWithGoogle.mockRestore();
+  });
+
+  it('returns mobile Google sign-in errors to the app deep link', async () => {
+    const auth = app.get(AuthService);
+    const state = auth.createGoogleOAuthState('/', 'mobile');
+    const response = await request(app.getHttpServer())
+      .get(`/auth/google/callback?error=access_denied&state=${encodeURIComponent(state)}`)
+      .expect(302);
+    expect(response.headers.location).toBe('readsphere://auth/callback?google_error=access_denied');
   });
 
   it('rate limits repeat registration attempts', async () => {

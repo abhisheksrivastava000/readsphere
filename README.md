@@ -52,6 +52,15 @@ in [apps/web/capacitor.config.ts](./apps/web/capacitor.config.ts) when setting u
 store listings and signing. Store submission still requires developer accounts,
 signing/provisioning, store metadata, and final app icons/screenshots.
 
+Google sign-in in the native app opens the system browser and returns through the
+`readsphere://auth/callback` deep link. The scheme is registered in the iOS and
+Android projects. Set `MOBILE_DEEP_LINK_URL=readsphere://auth/callback` on the API
+and keep the Google redirect URI as the API callback. The app sells nothing
+in-app: buying and renting happen on the web, and the app shows a web-only note on
+books and locked articles. See [docs/LAUNCH.md](./docs/LAUNCH.md) for the mobile
+sign-in flow, purchase policy, device test checklist, launch settings, backups,
+monitoring, support procedures and the staging smoke test.
+
 ### Run on an iPhone
 
 1. Install Xcode from the App Store and open it once. Select it with
@@ -246,7 +255,13 @@ This is a product-design prototype, not a production reading/publishing service.
 
 AI story search, book chat and book companion answers require `OPENROUTER_API_KEY`. Without it, story search uses local catalog matching, the dictionary uses the demo words, and book chat shows a clear setup error. Book chat history is saved per account and book. Spoiler-safe mode limits content to the reader's saved reading position and full book text is used only when the reader has access to the book. Usage limits are kept in memory per API process; use a shared store before running multiple API instances.
 
-Google sign-in inside the mobile app, TOTP/backup-code verification, stored audiobook files, podcast feeds, and some launch hardening remain open. Email/password accounts are available in the checkout flow. Ebook payments require configured provider credentials; Razorpay checkout additionally verifies each payment server-side, while its webhook is recommended for reconciliation. Stripe requires its webhook signing secret. No payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
+Stored audiobook files, podcast feeds, and several launch gates in [docs/LAUNCH.md](./docs/LAUNCH.md) remain open. The native app uses system-browser Google sign-in with a deep link back to the app; email/password and 2FA work there too. Native purchase is web-only by policy. Ebook payments require configured provider credentials; Razorpay checkout additionally verifies each payment server-side, while its webhook is recommended for reconciliation. Stripe requires its webhook signing secret. No payment is taken when a provider is not configured. Audiobook generation is available through the authenticated API endpoint documented in [docs/API.md](./docs/API.md); source text is sent to ElevenLabs. Comments accept text only; article media attachments are separate from comments.
+
+## Launch and operations
+
+See [docs/LAUNCH.md](./docs/LAUNCH.md) for production secrets, backups
+(`scripts/backup.sh`), monitoring, support/refund/moderation procedures, the
+mobile device test checklist, and the staging smoke test (`scripts/smoke.sh`).
 
 ## Checks
 

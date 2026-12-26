@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
 import type { Book } from '../data/books';
@@ -98,6 +101,29 @@ const LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)]+)/
 
 function errorText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
+}
+
+type MobileAuthCallback = { accessToken?: string; refreshToken?: string; googleError?: string };
+
+function parseMobileAuthCallback(url: string): MobileAuthCallback {
+  try {
+    const parsed = new URL(url);
+    const hash = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+    return {
+      accessToken: hash.get('accessToken') || parsed.searchParams.get('accessToken') || undefined,
+      refreshToken: hash.get('refreshToken') || parsed.searchParams.get('refreshToken') || undefined,
+      googleError: parsed.searchParams.get('google_error') || hash.get('google_error') || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function googleAuthMessage(code: string) {
+  if (code === 'access_denied') return 'Google sign-in was cancelled.';
+  if (code === 'account_blocked') return 'This account is blocked. Please contact support.';
+  if (code === 'not_configured') return 'Google sign-in is not set up yet. Use email to sign in.';
+  return 'Could not sign in with Google. Please try again.';
 }
 
 function initial(name: string) {
@@ -251,7 +277,7 @@ function PostCard({
   );
 }
 
-function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
+function MobileLogin({ onAuthed, googleError = '' }: { onAuthed: () => void; googleError?: string }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -260,6 +286,25 @@ function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
   const [challengeToken, setChallengeToken] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const shownError = error || googleError;
+  const startGoogle = () => {
+    setError('');
+    const query = new URLSearchParams({ client: 'mobile' });
+    if (Capacitor.isNativePlatform()) {
+      if (!import.meta.env.VITE_API_URL) {
+        setError('Google sign-in needs an API URL. Rebuild the app with VITE_API_URL.');
+        return;
+      }
+      setNotice('Finish sign-in in your browser, then return to the app.');
+      void Browser.open({ url: apiPath(`/auth/google?${query.toString()}`) }).catch((cause: unknown) => {
+        setNotice('');
+        setError(errorText(cause, 'Could not open Google sign-in.'));
+      });
+      return;
+    }
+    const current = `${window.location.pathname}${window.location.search}`;
+    window.location.assign(apiPath(`/auth/google?${new URLSearchParams({ returnTo: current.startsWith('/') ? current : '/' }).toString()}`));
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
@@ -320,15 +365,22 @@ function MobileLogin({ onAuthed }: { onAuthed: () => void }) {
         <div className="m-login-brand"><span className="brand-mark"><Icon name="book" size={28} /></span><span className="brand-name">readsphere<span>.</span></span></div>
         <h1>{mode === 'login' ? 'Welcome back.' : 'Join ReadSphere.'}</h1>
         <p>{mode === 'login' ? 'Sign in to read, write and follow writers you love.' : 'Create an account to read, write and follow writers.'}</p>
+        {!challengeToken && <>
+          <button type="button" className="m-google-button" onClick={startGoogle} disabled={busy}>
+            <span aria-hidden="true">G</span> {mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
+          </button>
+          <div className="m-login-divider"><span>OR CONTINUE WITH EMAIL</span></div>
+        </>}
         {challengeToken ? <form className="m-login-form" onSubmit={(event) => void verifyCode(event)}>
           {notice && <p role="status">{notice}</p>}
           <label>Authentication code<input inputMode="text" required autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="123456 or backup code" /></label>
-          {error && <p className="m-error" role="alert">{error}</p>}
+          {shownError && <p className="m-error" role="alert">{shownError}</p>}
           <button type="submit" className="m-primary" disabled={busy}>{busy ? 'Please wait…' : 'Verify and sign in'}</button>
         </form> : <form className="m-login-form" onSubmit={(event) => void submit(event)}>
           <label>Email<input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
           <label>Password<input type="password" required minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" /></label>
-          {error && <p className="m-error" role="alert">{error}</p>}
+          {notice && <p role="status">{notice}</p>}
+          {shownError && <p className="m-error" role="alert">{shownError}</p>}
           <button type="submit" className="m-primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
         </form>}
         {!challengeToken && <button type="button" className="m-text-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
@@ -379,6 +431,8 @@ export function MobileApp() {
     const raw = window.localStorage.getItem('readsphere-wishlist');
     return raw ? raw.split(',').filter(Boolean) : [];
   });
+  const [googleAuthError, setGoogleAuthError] = useState('');
+  const webBase = (import.meta.env.VITE_WEB_URL || '').replace(/\/+$/, '');
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -440,6 +494,51 @@ export function MobileApp() {
   useEffect(() => {
     if (authed) void loadAll();
   }, [authed, loadAll]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    let listener: PluginListenerHandle | undefined;
+    const handleUrl = (url: string) => {
+      const callback = parseMobileAuthCallback(url);
+      void Browser.close().catch(() => undefined);
+      if (callback.accessToken && callback.refreshToken) {
+        window.sessionStorage.setItem('readsphere-access-token', callback.accessToken);
+        window.sessionStorage.setItem('readsphere-refresh-token', callback.refreshToken);
+        setGoogleAuthError('');
+        setAuthed(true);
+        return;
+      }
+      if (callback.googleError) {
+        setGoogleAuthError(googleAuthMessage(callback.googleError));
+        setAuthed(false);
+      }
+    };
+    void CapacitorApp.addListener('appUrlOpen', (event) => handleUrl(event.url)).then((handle) => {
+      listener = handle;
+      if (!active) void handle.remove();
+    });
+    void CapacitorApp.getLaunchUrl().then((launch) => {
+      if (active && launch?.url) handleUrl(launch.url);
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      if (listener) void listener.remove();
+    };
+  }, []);
+
+  const openWebBook = (bookId: string) => {
+    if (!webBase) {
+      showToast('Buy on the ReadSphere website, then sign in here to read.');
+      return;
+    }
+    const url = `${webBase}/book/${encodeURIComponent(bookId)}`;
+    if (Capacitor.isNativePlatform()) {
+      void Browser.open({ url }).catch(() => showToast('Could not open the web page.'));
+      return;
+    }
+    window.open(url, '_blank', 'noopener');
+  };
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -812,7 +911,7 @@ export function MobileApp() {
     );
   };
 
-  if (!authed) return <MobileLogin onAuthed={() => setAuthed(true)} />;
+  if (!authed) return <MobileLogin onAuthed={() => setAuthed(true)} googleError={googleAuthError} />;
 
   const isDetail = Boolean(selectedArticle);
   const isThread = Boolean(chatUser) && !isDetail;
@@ -1214,9 +1313,11 @@ export function MobileApp() {
                 </div>
               </div>
               <p className="m-book-desc">{selectedBook.description || selectedBook.tagline || 'More details coming soon.'}</p>
+              <p className="m-checkout-policy">Buying and renting are web-only. Complete purchases on the ReadSphere website, then sign in here to read your library.</p>
               <button type="button" className={`m-primary m-save ${saved ? 'saved' : ''}`} onClick={() => toggleSavedBook(selectedBook.id)}>
                 {saved ? 'Saved to read-list' : 'Add to read-list'}
               </button>
+              <button type="button" className="m-web-buy" onClick={() => openWebBook(selectedBook.id)}>Buy or rent on the web</button>
             </div>
           </div>
         );
