@@ -1906,6 +1906,22 @@ body:has(.app-frame.theme-dark) { background: #141a16; }
 .studio-epub-ready { margin: 16px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--sage); color: var(--green); font-size: 11px; }
 .studio-details-error { margin: 12px 0 0; padding: 9px 11px; border: 1px solid #f1c4b3; border-radius: 8px; background: #fff5f0; color: #b4431f; font-size: 11px; }
 .studio-details-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.studio-history-dialog { width: min(620px, 100%); }
+.studio-history-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.studio-history-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.studio-history-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fbfbf8; }
+.studio-history-list li > div { display: grid; gap: 4px; min-width: 0; }
+.studio-history-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--serif); font-size: 14px; font-weight: 500; }
+.studio-history-list span { color: var(--muted); font-size: 9px; }
+.studio-history-list .note-export { flex: 0 0 auto; margin-top: 0; }
+.studio-history-empty { margin: 12px 0 0; color: var(--muted); font-size: 11px; }
+.goal-session-log { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.goal-session-log label { color: #7f8677; font-size: 9px; text-transform: capitalize; }
+.goal-session-log input { width: 64px; padding: 6px 8px; border: 1px solid #dfe4da; border-radius: 6px; background: #fff; color: #3f463b; font: inherit; font-size: 10px; }
+.goal-session-log .quiet-text-button { margin-top: 0; }
+.streak-row i.today { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #b7c9ae; }
+.app-frame.theme-dark .studio-history-list li { border-color: #3a493e; background: #141c17; }
+.app-frame.theme-dark .goal-session-log input { border-color: #3a493e; background: #141c17; color: #eef2e8; }
 .app-frame.theme-dark .studio-details-dialog { border-color: #3a493e; background: #1c2620; color: #eef2e8; }
 .app-frame.theme-dark .studio-details-grid input, .app-frame.theme-dark .studio-details-grid select, .app-frame.theme-dark .studio-details-grid textarea { border-color: #3a493e; background: #141c17; color: #eef2e8; }
 .app-frame.theme-dark .studio-epub-ready { background: #26352b; color: #b9d6bf; }

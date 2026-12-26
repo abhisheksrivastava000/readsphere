@@ -170,10 +170,12 @@ Notes:
 
 ## Phase 6 — Book Studio and publishing
 
-- [x] Models: `StudioProject` (owner, title, subtitle, authors, body Markdown, genre, description, draft/published, `bookId`). Version history is still open.
+- [x] Models: `StudioProject` (owner, title, subtitle, authors, body Markdown, genre, description, draft/published, `bookId`) and `StudioProjectVersion`.
+- [x] Version history: autosave checkpoints (one per 10-minute window), manual versions, publish and restore checkpoints, list and restore endpoints, and a History dialog in Book Studio.
 - [x] API: CRUD drafts and autosave; Markdown export stays in the web editor.
 - [~] Publish flow: owner publishes a draft; API builds an EPUB, stores it, and creates or updates a free catalog `Book`. Admin review and pricing are still open.
-- [ ] Reader notes/goals automation: reminders, streak from `ReadingSession` data, goal progress by pages/minutes.
+- [x] Reader goals: day streak and week strip from `ReadingSession` data; goal progress sums logged amounts for books, pages, or minutes. The Goals page asks how many books, pages, or minutes you read.
+- [ ] Reading reminders: scheduled email or push nudge. The Settings toggle stays a device preference only.
 
 Done when: a writer can draft, submit, and track a book, and an admin can publish it to the Store.
 

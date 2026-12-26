@@ -38,6 +38,21 @@ export class StudioController {
     return this.studio.deleteProject(req.user.id, id);
   }
 
+  @Get('projects/:id/versions')
+  listVersions(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.studio.listVersions(req.user.id, id);
+  }
+
+  @Post('projects/:id/versions')
+  createVersion(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.studio.createVersion(req.user.id, id);
+  }
+
+  @Post('projects/:id/versions/:versionId/restore')
+  restoreVersion(@Req() req: AuthedRequest, @Param('id') id: string, @Param('versionId') versionId: string) {
+    return this.studio.restoreVersion(req.user.id, id, versionId);
+  }
+
   @Post('projects/:id/publish')
   publishProject(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.studio.publishProject(req.user.id, id);

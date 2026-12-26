@@ -45,6 +45,11 @@ deep link for native app sign-in and defaults to `readsphere://auth/callback`.
 | `GET` | `/me/subscription` | Return the user's subscription (or `null`) and the available membership plans. |
 | `GET` | `/me/progress/:bookId` | Return the saved reading position for a book. |
 | `PUT` | `/me/progress/:bookId` | Save `{ "position": "page:2", "percent": 40 }` for sample books, or an EPUB CFI for uploaded books. |
+| `GET` | `/me/goals` | Get the reading goal. Returns `{ target, unit, period, completed, streak, week }`. |
+| `PUT` | `/me/goals` | Set target, unit (`books`, `minutes`, `pages`) and period (`year`, `month`, `day`). Returns the goal with `completed`, `streak`, and `week`. |
+| `POST` | `/me/goals/sessions` | Log a reading session. Body `{ "amount"?: number (1-100), "unit"?: "books"\|"minutes"\|"pages" }`. Returns the updated goal. |
+
+`streak` is the number of consecutive days with a reading session, counted from today (or from yesterday when today has no session yet). `week` has 7 days from Monday to Sunday: `{ date, label, read, today }`. `completed` sums the logged amounts for the current goal unit and period.
 | `GET` | `/books/:id/rental-quote?kind=EBOOK&days=7` | Length-based rental price for an uploaded book. `kind` is `EBOOK` or `AUDIO`; `days` is 7, 14 or 30. |
 
 ## Books
@@ -127,6 +132,9 @@ Publishing builds an EPUB file, stores it in the book bucket, and creates or upd
 | `POST` | `/me/studio/projects` | Create or update a draft project. Body: `{ "id"?: string, "title"?: string, "subtitle"?: string, "body"?: string, "authors"?: string[], "genre"?: string, "description"?: string }`. |
 | `DELETE` | `/me/studio/projects/:id` | Delete a draft project. Published projects stay linked to the store book. |
 | `POST` | `/me/studio/projects/:id/publish` | Publish the project to the store. Requires a title and body. Returns the project with `status: "PUBLISHED"` and `bookId`. |
+| `GET` | `/me/studio/projects/:id/versions` | List saved versions, newest first: `{ id, title, wordCount, reason, createdAt }`. |
+| `POST` | `/me/studio/projects/:id/versions` | Save the current draft as a manual version. Returns the version list. |
+| `POST` | `/me/studio/projects/:id/versions/:versionId/restore` | Save the current draft as a version, restore the chosen version, and return the updated project. |
 
 ## Discovery and AI (Protected)
 

@@ -24,6 +24,15 @@ function safeFilename(title: string) {
   return title.replace(/[^a-z0-9-_ ]/gi, '').trim().replace(/\s+/g, '-') || 'book';
 }
 
+function countWords(body: string) {
+  const text = body.trim();
+  return text ? text.split(/\s+/).length : 0;
+}
+
+type VersionReason = 'AUTOSAVE' | 'MANUAL' | 'PUBLISH' | 'RESTORE';
+const VERSION_SAVE_WINDOW_MS = 10 * 60 * 1000;
+const MAX_VERSIONS_PER_PROJECT = 50;
+
 @Injectable()
 export class StudioService {
   constructor(
@@ -77,6 +86,7 @@ export class StudioService {
         data.audiobookPriceInrCents = audio.inrCents;
       }
       const updated = await this.prisma.studioProject.update({ where: { id: existing.id }, data });
+      await this.recordVersion(userId, updated, 'AUTOSAVE');
       return this.toView(updated);
     }
     const prices = dto.currency === 'INR' && dto.priceInrCents === undefined && dto.priceCents !== undefined
@@ -102,7 +112,61 @@ export class StudioService {
         currency: 'USD',
       },
     });
+    await this.recordVersion(userId, created, 'AUTOSAVE');
     return this.toView(created);
+  }
+
+  async listVersions(userId: string, projectId: string) {
+    await this.ensureProject(userId, projectId);
+    const versions = await this.prisma.studioProjectVersion.findMany({
+      where: { projectId },
+      orderBy: { createdAt: 'desc' },
+      take: MAX_VERSIONS_PER_PROJECT,
+      select: {
+        id: true,
+        title: true,
+        wordCount: true,
+        reason: true,
+        createdAt: true,
+      },
+    });
+    return versions;
+  }
+
+  async createVersion(userId: string, projectId: string) {
+    const project = await this.ensureProject(userId, projectId);
+    await this.recordVersion(userId, project, 'MANUAL', true);
+    return this.listVersions(userId, projectId);
+  }
+
+  async restoreVersion(userId: string, projectId: string, versionId: string) {
+    const project = await this.ensureProject(userId, projectId);
+    const version = await this.prisma.studioProjectVersion.findFirst({
+      where: { id: versionId, projectId },
+    });
+    if (!version) throw new NotFoundException('Version not found');
+    await this.recordVersion(userId, project, 'AUTOSAVE', true);
+    const updated = await this.prisma.studioProject.update({
+      where: { id: project.id },
+      data: {
+        title: version.title || 'Untitled book',
+        subtitle: version.subtitle,
+        body: version.body,
+        authors: version.authors,
+        genre: version.genre,
+        description: version.description,
+        tagline: version.tagline,
+        isbn: version.isbn,
+        publishedAt: version.publishedAt,
+        priceCents: version.priceCents,
+        priceInrCents: version.priceInrCents,
+        audiobookPriceCents: version.audiobookPriceCents,
+        audiobookPriceInrCents: version.audiobookPriceInrCents,
+        currency: version.currency,
+      },
+    });
+    await this.recordVersion(userId, updated, 'RESTORE', true);
+    return this.toView(updated);
   }
 
   private resolveOptionalAudio(
@@ -273,6 +337,7 @@ export class StudioService {
       audiobookPriceInrCents: audioPrices?.inrCents ?? null,
       currency: 'USD',
     };
+    let updated: StudioProject;
     try {
       let bookId: string;
       if (existing) {
@@ -294,15 +359,16 @@ export class StudioService {
         });
         bookId = created.id;
       }
-      const updated = await this.prisma.studioProject.update({
+      updated = await this.prisma.studioProject.update({
         where: { id: project.id },
         data: { status: StudioProjectStatus.PUBLISHED, bookId },
       });
-      return this.toView(updated);
     } catch (error) {
       await this.bookStorage.remove(stored.storageKey).catch(() => undefined);
       throw error;
     }
+    await this.recordVersion(userId, updated, 'PUBLISH', true);
+    return this.toView(updated);
   }
 
   private async resolveAuthor(project: StudioProject, userId: string) {
@@ -315,6 +381,110 @@ export class StudioService {
     return user?.profile?.name?.trim()
       || user?.email.split('@')[0]
       || 'Unknown author';
+  }
+
+  private async ensureProject(userId: string, id: string) {
+    const project = await this.prisma.studioProject.findFirst({ where: { id, userId } });
+    if (!project) throw new NotFoundException('Project not found');
+    return project;
+  }
+
+  private versionSnapshot(project: StudioProject) {
+    return {
+      title: project.title,
+      subtitle: project.subtitle,
+      body: project.body,
+      authors: project.authors,
+      genre: project.genre,
+      description: project.description,
+      tagline: project.tagline,
+      isbn: project.isbn,
+      publishedAt: project.publishedAt,
+      priceCents: project.priceCents,
+      priceInrCents: project.priceInrCents,
+      audiobookPriceCents: project.audiobookPriceCents,
+      audiobookPriceInrCents: project.audiobookPriceInrCents,
+      currency: project.currency,
+      wordCount: countWords(project.body),
+    };
+  }
+
+  private async recordVersion(
+    userId: string,
+    project: StudioProject,
+    reason: VersionReason,
+    forceNew = false,
+  ) {
+    const snapshot = this.versionSnapshot(project);
+    const latest = await this.prisma.studioProjectVersion.findFirst({
+      where: { projectId: project.id },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (latest && this.sameVersion(latest, snapshot) && (reason === 'AUTOSAVE' || latest.reason === reason)) return;
+    if (
+      !forceNew
+      && reason === 'AUTOSAVE'
+      && latest
+      && latest.reason === 'AUTOSAVE'
+      && Date.now() - latest.createdAt.getTime() < VERSION_SAVE_WINDOW_MS
+    ) {
+      await this.prisma.studioProjectVersion.update({
+        where: { id: latest.id },
+        data: snapshot,
+      });
+      return;
+    }
+    await this.prisma.studioProjectVersion.create({
+      data: { projectId: project.id, userId, reason, ...snapshot },
+    });
+    const old = await this.prisma.studioProjectVersion.findMany({
+      where: { projectId: project.id },
+      orderBy: { createdAt: 'desc' },
+      skip: MAX_VERSIONS_PER_PROJECT,
+      select: { id: true },
+    });
+    if (old.length) {
+      await this.prisma.studioProjectVersion.deleteMany({
+        where: { id: { in: old.map((version) => version.id) } },
+      });
+    }
+  }
+
+  private sameVersion(
+    version: {
+      title: string;
+      subtitle: string;
+      body: string;
+      authors: string[];
+      genre: string;
+      description: string;
+      tagline: string;
+      isbn: string;
+      publishedAt: Date | null;
+      priceCents: number;
+      priceInrCents: number;
+      audiobookPriceCents: number | null;
+      audiobookPriceInrCents: number | null;
+      currency: string;
+    },
+    snapshot: ReturnType<StudioService['versionSnapshot']>,
+  ) {
+    return (
+      version.title === snapshot.title
+      && version.subtitle === snapshot.subtitle
+      && version.body === snapshot.body
+      && version.genre === snapshot.genre
+      && version.description === snapshot.description
+      && version.tagline === snapshot.tagline
+      && version.isbn === snapshot.isbn
+      && version.priceCents === snapshot.priceCents
+      && version.priceInrCents === snapshot.priceInrCents
+      && version.audiobookPriceCents === snapshot.audiobookPriceCents
+      && version.audiobookPriceInrCents === snapshot.audiobookPriceInrCents
+      && version.currency === snapshot.currency
+      && version.authors.join('\n') === snapshot.authors.join('\n')
+      && (version.publishedAt?.getTime() ?? null) === (snapshot.publishedAt?.getTime() ?? null)
+    );
   }
 
   private toView(project: StudioProject) {

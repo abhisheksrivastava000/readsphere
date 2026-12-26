@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PassageKind } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { buildGoalWeek, computeStreak, utcDay } from './goal-progress';
 import { SUBSCRIPTION_PLAN_LIST } from '../payments/pricing';
 import {
   CreateBookCommentDto,
@@ -139,11 +140,22 @@ export class LibraryService {
       ? { target: goal.target, unit: goal.unit, period: goal.period }
       : DEFAULT_GOAL;
     const start = this.periodStart(current.period);
-    const total = await this.prisma.readingSession.aggregate({
-      where: { userId, unit: current.unit, createdAt: { gte: start } },
-      _sum: { amount: true },
+    const sessions = await this.prisma.readingSession.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 2000,
+      select: { amount: true, unit: true, createdAt: true },
     });
-    return { ...current, completed: total._sum.amount ?? 0 };
+    const completed = sessions
+      .filter((session) => session.unit === current.unit && session.createdAt >= start)
+      .reduce((sum, session) => sum + session.amount, 0);
+    const days = new Set(sessions.map((session) => utcDay(session.createdAt)));
+    return {
+      ...current,
+      completed,
+      streak: computeStreak(days),
+      week: buildGoalWeek(days),
+    };
   }
 
   async setGoal(userId: string, dto: UpdateGoalDto) {

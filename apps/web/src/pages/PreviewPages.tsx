@@ -22,7 +22,7 @@ type ApiActivity = {
 };
 
 type NoteEntry = { id: string; title: string; subtitle: string; body: string; authors: string[]; updatedAt: string; bookId?: string | null; bookTitle?: string | null };
-type GoalState = { target: number; unit: string; period: string; completed: number };
+type GoalState = { target: number; unit: string; period: string; completed: number; streak: number; week: { date: string; label: string; read: boolean; today: boolean }[] };
 export function errorText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
 }
@@ -297,6 +297,7 @@ export function RichEditor({
   secondaryLabel,
   onSecondary,
   onDelete,
+  onHistory,
   settings: settingsProp,
   onSettingsChange,
 }: {
@@ -322,6 +323,7 @@ export function RichEditor({
   secondaryLabel?: string;
   onSecondary?: () => void;
   onDelete?: () => void;
+  onHistory?: () => void;
   settings?: PostSettings;
   onSettingsChange?: (patch: Partial<PostSettings>) => void;
 }) {
@@ -1127,6 +1129,7 @@ export function RichEditor({
         <div className="rich-editor-save"><span /> {saveStatus ?? 'Draft'}</div>
         <div className="rich-editor-actions">
           <button type="button" className={`rich-preview-button ${previewing ? 'active' : ''}`} onClick={() => setPreviewing((current) => !current)}>Preview</button>
+          {onHistory && <button type="button" className="rich-secondary-button" onClick={onHistory}>History</button>}
           {onDetails && <button type="button" className="rich-secondary-button" onClick={onDetails}>Book details</button>}
           {secondaryLabel && <button type="button" className="rich-secondary-button" onClick={onSecondary}>{secondaryLabel}</button>}
           <button type="submit" className="rich-continue-button">{continueLabel}</button>
@@ -1551,10 +1554,11 @@ export function SavedPage() {
 }
 
 export function GoalsPage() {
-  const [goal, setGoal] = useState<GoalState>({ target: 12, unit: 'books', period: 'year', completed: 0 });
+  const [goal, setGoal] = useState<GoalState>({ target: 12, unit: 'books', period: 'year', completed: 0, streak: 0, week: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [sessionAmount, setSessionAmount] = useState('1');
   const [draft, setDraft] = useState({ target: 12, unit: 'books', period: 'year' });
   useEffect(() => {
     let active = true;
@@ -1577,21 +1581,24 @@ export function GoalsPage() {
     }
   };
   const logSession = async () => {
+    const amount = Math.min(100, Math.max(1, Math.round(Number(sessionAmount) || 1)));
     try {
-      const result = await apiJson<GoalState>('/me/goals/sessions', { method: 'POST', body: JSON.stringify({ amount: 1 }) });
+      const result = await apiJson<GoalState>('/me/goals/sessions', { method: 'POST', body: JSON.stringify({ amount }) });
       setGoal(result);
+      setSessionAmount('1');
       setError('');
     } catch (cause) {
       setError(errorText(cause, 'Could not log the session.'));
     }
   };
+  const week = goal.week?.length ? goal.week : ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((label, index) => ({ date: `${index}`, label, read: false, today: false }));
   const percent = Math.min(100, Math.round(goal.completed / Math.max(1, goal.target) * 100));
   return <div className="listing-page feature-page"><PageIntro label="A LITTLE, OFTEN" title="Reading goals" description="Make a gentle intention, then celebrate every page." />
     {error && <p className="login-error" role="alert">{error}</p>}
     {loading ? <p>Loading your goal…</p> : <>
     <section className="goal-card"><div className="goal-card-copy"><span className="eyebrow">THIS YEAR'S INTENTION</span><h2>{goal.target} {goal.unit} this {goal.period}</h2><p>{goal.completed} {goal.unit} read so far. Every story counts.</p><div className="goal-progress"><span style={{ width: `${percent}%` }} /></div><span className="goal-progress-label">{percent}% of your goal</span><button className="button button-outline" onClick={() => { setDraft({ target: goal.target, unit: goal.unit, period: goal.period }); setEditing(!editing); }}>{editing ? 'Cancel' : 'Edit my goal'}</button></div><div className="goal-ring" style={{ '--goal-progress': `${percent}%` } as React.CSSProperties}><span><strong>{goal.completed}</strong><small>of {goal.target}</small></span></div></section>
     {editing && <form className="inline-form goal-form" onSubmit={(event) => void submit(event)}><label>My goal<input type="number" min="1" max="365" value={draft.target} onChange={(event) => setDraft({ ...draft, target: Number(event.target.value) })} /></label><label>Measure<select value={draft.unit} onChange={(event) => setDraft({ ...draft, unit: event.target.value })}><option>books</option><option>minutes</option><option>pages</option></select></label><label>Period<select value={draft.period} onChange={(event) => setDraft({ ...draft, period: event.target.value })}><option>year</option><option>month</option><option>day</option></select></label><button className="button button-dark" type="submit">Save goal</button></form>}
-    <section className="goal-activity"><span className="eyebrow">YOUR READING RHYTHM</span><h2>Every day is a good day to read.</h2><div className="streak-row">{['M','T','W','T','F','S','S'].map((day, index) => <div key={`${day}-${index}`}><span>{day}</span><i className={index < 4 ? 'read-day' : ''}>{index < 4 ? '✓' : ''}</i></div>)}</div><button className="quiet-text-button" onClick={() => void logSession()}>Log a reading session</button></section>
+    <section className="goal-activity"><span className="eyebrow">YOUR READING RHYTHM</span><h2>{goal.streak > 0 ? `${goal.streak}-day reading streak.` : 'Every day is a good day to read.'}</h2><div className="streak-row">{week.map((day) => <div key={day.date}><span>{day.label}</span><i className={`${day.read ? 'read-day' : ''} ${day.today ? 'today' : ''}`}>{day.read ? '✓' : ''}</i></div>)}</div><div className="goal-session-log"><label htmlFor="goal-session-amount">Log {goal.unit}</label><input id="goal-session-amount" type="number" min="1" max="100" value={sessionAmount} onChange={(event) => setSessionAmount(event.target.value)} /><button className="quiet-text-button" onClick={() => void logSession()}>Log a reading session</button></div></section>
     </>}
   </div>;
 }
@@ -1671,6 +1678,7 @@ export function NotepadPage() {
 }
 
 type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; tagline: string; isbn: string; publishedAt: string | null; priceCents: number; priceInrCents: number; audiobookPriceCents: number | null; audiobookPriceInrCents: number | null; currency: string; status: 'DRAFT' | 'PUBLISHED'; bookId: string | null; createdAt: string; updatedAt: string };
+type StudioVersionSummary = { id: string; title: string; wordCount: number; reason: string; createdAt: string };
 
 export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message: string) => void; onPublished?: () => void }) {
   const [projects, setProjects] = useState<StudioProject[]>([]);
@@ -1694,6 +1702,12 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsError, setDetailsError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [versions, setVersions] = useState<StudioVersionSummary[]>([]);
+  const [savingVersion, setSavingVersion] = useState(false);
+  const [restoringId, setRestoringId] = useState('');
   const activeIdRef = useRef<string | null>(null);
   const centsFromInput = (value: string) => {
     const parsed = Number(value);
@@ -1916,6 +1930,61 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
       setPublishing(false);
     }
   };
+  const openHistory = async () => {
+    const saved = await autosave.flush();
+    const id = activeIdRef.current;
+    if (!saved || !id) {
+      onNotify?.('Save the draft before you open its history.');
+      return;
+    }
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const list = await apiJson<StudioVersionSummary[]>(`/me/studio/projects/${encodeURIComponent(id)}/versions`);
+      setVersions(list);
+    } catch (cause) {
+      setHistoryError(errorText(cause, 'Could not load version history.'));
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+  const saveVersion = async () => {
+    if (savingVersion) return;
+    setSavingVersion(true);
+    try {
+      const saved = await autosave.flush();
+      const id = activeIdRef.current;
+      if (!saved || !id) throw new Error('Could not save this draft. Check your connection and try again.');
+      const list = await apiJson<StudioVersionSummary[]>(`/me/studio/projects/${encodeURIComponent(id)}/versions`, { method: 'POST' });
+      setVersions(list);
+      setHistoryError('');
+      onNotify?.('Version saved.');
+    } catch (cause) {
+      setHistoryError(errorText(cause, 'Could not save this version.'));
+    } finally {
+      setSavingVersion(false);
+    }
+  };
+  const restoreVersion = async (versionId: string) => {
+    const id = activeIdRef.current;
+    if (!id || restoringId) return;
+    if (!window.confirm('Restore this version? Your current draft is saved as a version first.')) return;
+    setRestoringId(versionId);
+    setHistoryError('');
+    try {
+      const restored = await apiJson<StudioProject>(`/me/studio/projects/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
+      applyProject(restored);
+      setProjects((current) => [restored, ...current.filter((project) => project.id !== restored.id)]);
+      setHistoryOpen(false);
+      onNotify?.('Version restored.');
+    } catch (cause) {
+      setHistoryError(errorText(cause, 'Could not restore this version.'));
+    } finally {
+      setRestoringId('');
+    }
+  };
+  const versionLabel = (reason: string) => reason === 'PUBLISH' ? 'Published' : reason === 'RESTORE' ? 'Restored' : reason === 'MANUAL' ? 'Saved by you' : 'Autosave';
   const removeProject = async (project: StudioProject) => {
     if (!window.confirm('Delete this draft?')) return;
     try {
@@ -1928,7 +1997,7 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
   };
   return <div className="listing-page feature-page"><PageIntro label="EPUB BOOK STUDIO" title="Book Studio" description="Write your book in EPUB format. Add the book details and publish your EPUB directly to the store." />
     {error && <p className="login-error" role="alert">{error}</p>}
-    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} epubMode titlePlaceholder="Book title" subtitlePlaceholder="Add a subtitle (optional)..." bodyPlaceholder="Chapter 1" secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onDetails={() => { void openDetailsFromEditor(); }} onContinue={(event) => { event.preventDefault(); void openDetailsFromEditor(); }} onExport={() => { void exportFromEditor(); }} exportLabel="Export EPUB" continueLabel="Publish to store" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">EPUB · {project.status}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<span className="studio-meta-line">EPUB · {project.priceCents > 0 || project.priceInrCents > 0 ? formatDualMoney(project.priceCents, project.priceInrCents) : 'Price not set'} · {project.genre || 'Genre not set'}{project.description ? '' : ' · Details needed'}</span><div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish to store'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link><button className="note-export" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish changes'}</button></>}<button className="note-export" disabled={exporting} onClick={() => { void downloadProjectEpub(project.id, project.title); }}>{exporting ? 'Preparing EPUB…' : 'Export EPUB'}</button>{project.status === 'DRAFT' && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start an EPUB manuscript. Your draft saves as you write. Fill in the book details and price before you publish it to the store.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
+    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} epubMode titlePlaceholder="Book title" subtitlePlaceholder="Add a subtitle (optional)..." bodyPlaceholder="Chapter 1" secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onDetails={() => { void openDetailsFromEditor(); }} onContinue={(event) => { event.preventDefault(); void openDetailsFromEditor(); }} onExport={() => { void exportFromEditor(); }} onHistory={() => { void openHistory(); }} exportLabel="Export EPUB" continueLabel="Publish to store" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">EPUB · {project.status}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<span className="studio-meta-line">EPUB · {project.priceCents > 0 || project.priceInrCents > 0 ? formatDualMoney(project.priceCents, project.priceInrCents) : 'Price not set'} · {project.genre || 'Genre not set'}{project.description ? '' : ' · Details needed'}</span><div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish to store'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link><button className="note-export" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish changes'}</button></>}<button className="note-export" disabled={exporting} onClick={() => { void downloadProjectEpub(project.id, project.title); }}>{exporting ? 'Preparing EPUB…' : 'Export EPUB'}</button>{project.status === 'DRAFT' && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start an EPUB manuscript. Your draft saves as you write. Fill in the book details and price before you publish it to the store.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
     {detailsOpen && <div className="studio-details-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !publishing) setDetailsOpen(false); }}>
       <section className="studio-details-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-details-title">
         <div className="studio-details-head">
@@ -1964,6 +2033,29 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
             <button type="submit" className="button button-dark" disabled={publishing}>{publishing ? 'Building EPUB…' : 'Publish EPUB to store'}</button>
           </div>
         </form>
+      </section>
+    </div>}
+    {historyOpen && <div className="studio-details-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !savingVersion && !restoringId) setHistoryOpen(false); }}>
+      <section className="studio-details-dialog studio-history-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-history-title">
+        <div className="studio-details-head">
+          <div>
+            <span className="eyebrow">VERSION HISTORY</span>
+            <h2 id="studio-history-title">Earlier drafts</h2>
+            <p>Autosaves keep a checkpoint about every 10 minutes. Restoring a version saves your current draft first.</p>
+          </div>
+          <button type="button" className="studio-details-close" aria-label="Close version history" disabled={Boolean(restoringId)} onClick={() => setHistoryOpen(false)}>×</button>
+        </div>
+        <div className="studio-history-actions">
+          <button type="button" className="button button-outline" disabled={savingVersion} onClick={() => void saveVersion()}>{savingVersion ? 'Saving…' : 'Save a version now'}</button>
+        </div>
+        {historyError && <p className="studio-details-error" role="alert">{historyError}</p>}
+        {historyLoading ? <p className="studio-history-empty">Loading versions…</p> : versions.length ? <ul className="studio-history-list">{versions.map((version) => <li key={version.id}>
+          <div>
+            <strong>{version.title || 'Untitled book'}</strong>
+            <span>{versionLabel(version.reason)} · {version.wordCount} words · {new Date(version.createdAt).toLocaleString()}</span>
+          </div>
+          <button type="button" className="note-export" disabled={Boolean(restoringId)} onClick={() => void restoreVersion(version.id)}>{restoringId === version.id ? 'Restoring…' : 'Restore'}</button>
+        </li>)}</ul> : <p className="studio-history-empty">No versions yet. Save a version now to keep a checkpoint.</p>}
       </section>
     </div>}
   </div>;
