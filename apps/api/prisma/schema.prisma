@@ -61,6 +61,7 @@ model User {
   bookChatMessages BookChatMessage[]
   emailTokens      EmailToken[]
   auditLogs        AuditLog[]       @relation("AuditActor")
+  articleMedia     ArticleMedia[]
 }
 
 enum Role {
@@ -414,9 +415,25 @@ model Article {
   audioJobs AudioJob[]
   paymentOrders PaymentOrder[]
   purchases     ArticlePurchase[]
+  media         ArticleMedia[]
 
   @@index([status, createdAt])
   @@index([authorId, createdAt])
+}
+
+model ArticleMedia {
+  id         String   @id @default(uuid())
+  ownerId    String
+  articleId  String?
+  storageKey String   @unique
+  mimeType   String
+  size       Int
+  createdAt  DateTime @default(now())
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  article    Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId, createdAt])
+  @@index([articleId])
 }
 
 model ArticleLike {

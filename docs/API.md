@@ -106,6 +106,8 @@ Drafts (`status: "DRAFT"`) can be saved with an empty or partial body. Publishin
 | `POST` | `/space/articles` | Create a post. Body: `{ "body": string, "title"?: string, "subtitle"?: string, "category"?: string, "status"?: "DRAFT"\|"PUBLISHED" }`. |
 | `PATCH` | `/space/articles/:id` | Update an own post. |
 | `DELETE` | `/space/articles/:id` | Delete an own post (admins can delete any). |
+| `POST` | `/space/media` | Upload a post image as `multipart/form-data` with field `file`. PNG, JPEG, GIF, WebP, or AVIF, max 5 MB. Returns `{ id, url, mimeType, size, createdAt }`; `url` is absolute. |
+| `GET` | `/space/media/:id` | Public. Returns the stored image bytes with the validated type. |
 | `POST` | `/space/articles/:id/like` | Toggle like. Returns `{ liked, likeCount }`. |
 | `GET` | `/space/articles/:id/comments` | List comments. |
 | `POST` | `/space/articles/:id/comments` | Add a text-only comment. |

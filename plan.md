@@ -115,10 +115,10 @@ Notes:
 - [x] Models: `Article` (title, subtitle, body Markdown, status draft/published, author), `ArticleLike`, `ArticleComment`, `AuthorFollow`. (`ArticleMedia` still open.)
 - [x] API: CRUD articles for the owner, publish status, list feed (all/mine/liked/following), like toggle, comments list/create/delete, own activity summary.
 - [x] API: follow/unfollow endpoints and suggested writers.
-- [ ] API: media upload to object storage (not data URLs).
+- [x] API: media upload to object storage (not data URLs). `POST /space/media` stores PNG, JPEG, GIF, WebP, or AVIF images up to 5 MB in S3/MinIO (`ArticleMedia`), and `GET /space/media/:id` serves them with the checked type.
 - [x] Draft management: Space articles auto-save as drafts, show under My writing, and publish from the editor or draft list.
 - [x] Space feed: one-liners, two-liners, paragraphs and articles from the API, with a feature card, mixed feed and writers rail.
-- [ ] Read tab: articles from the API with real media stored in S3/MinIO. (Text posts and small inline images now use the API; larger media uploads are still temporary.)
+- [x] Read tab: articles from the API; post images upload to S3/MinIO through `/space/media` and render from the stored URL. Audio and video attachments in the editor still use small embedded data URLs.
 - [ ] Home feed tab: latest published articles from followed authors and all readers.
 - [x] Profile tabs: Posts, Likes, Comments come from articles, likes, article comments and book comments.
 - [x] Direct messages: `DirectMessage` model, list conversations, send message, unread count. (Block/report is still open.)

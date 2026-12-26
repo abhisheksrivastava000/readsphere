@@ -1012,6 +1012,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .article-reading-body { color: #555d50; font-family: var(--serif); font-size: 16px; line-height: 1.9; overflow-wrap: anywhere; }
 .article-reading-body p { margin: 0 0 18px; white-space: pre-wrap; }
 .article-reading-media { display: block; max-width: 100%; max-height: 540px; margin: 20px auto; border-radius: 6px; object-fit: contain; }
+.article-reading-body img,
+.article-reading-body video { display: block; width: auto; max-width: 100%; height: auto; max-height: 540px; margin: 20px auto; border-radius: 6px; object-fit: contain; }
 .article-reading-audio { display: block; width: 100%; margin: 20px 0; }
 .article-comments { margin-top: 28px; padding-top: 20px; border-top: 1px solid #e9ebe5; }
 .article-comments > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 14px; color: #596250; font-family: var(--serif); font-size: 20px; font-weight: 400; }

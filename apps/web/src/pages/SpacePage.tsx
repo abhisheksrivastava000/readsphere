@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icon';
-import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
+import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { formatDualMoney, formatMoney } from '../utils/pricing';
 import { DemoLabel, MarkdownBody, PageIntro, RichEditor, defaultPostSettings, errorText, newDraftToken, type ApiArticle, type ApiComment, type PostSettings } from './PreviewPages';
@@ -191,6 +191,7 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
   const [quickFormat, setQuickFormat] = useState<QuickFormat>('one-liner');
   const [quickText, setQuickText] = useState('');
   const [quickImage, setQuickImage] = useState<{ name: string; url: string } | null>(null);
+  const [quickImageUploading, setQuickImageUploading] = useState(false);
   const [posting, setPosting] = useState(false);
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
   const [writers, setWriters] = useState<SpaceAuthor[]>([]);
@@ -585,7 +586,7 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
     }
   };
 
-  const addQuickImage = (event: ChangeEvent<HTMLInputElement>) => {
+  const addQuickImage = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
@@ -593,16 +594,19 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
       onNotify('Use a PNG, JPEG, GIF, WebP, or AVIF image.');
       return;
     }
-    if (file.size > 120 * 1024) {
-      onNotify('Images must be 120 KB or smaller so the post saves reliably.');
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify('Images must be 5 MB or smaller.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setQuickImage({ name: file.name, url: reader.result });
-    };
-    reader.onerror = () => onNotify('This image could not be read. Try another file.');
-    reader.readAsDataURL(file);
+    setQuickImageUploading(true);
+    try {
+      const uploaded = await apiUpload<{ id: string; url: string }>('/space/media', file);
+      setQuickImage({ name: file.name, url: uploaded.url });
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Could not upload this image.');
+    } finally {
+      setQuickImageUploading(false);
+    }
   };
 
   const submitQuickPost = async (event?: FormEvent) => {
@@ -895,9 +899,9 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
                 {quickImage && <div className="space-quick-image"><img src={quickImage.url} alt={quickImage.name} /><button type="button" onClick={() => setQuickImage(null)}>Remove image</button></div>}
                 <div className="space-composer-foot">
                   <span className="space-char-count">{quickText.length}/{quickOption.maxLength}</span>
-                  <button type="button" className="space-attach-button" onClick={() => quickImageInput.current?.click()}><Icon name="plus" size={14} /> {quickImage ? 'Change image' : 'Add image'}</button>
-                  <input ref={quickImageInput} className="editor-file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" onChange={addQuickImage} />
-                  <button type="button" className="button button-dark" disabled={posting || (!quickText.trim() && !quickImage)} onClick={() => void submitQuickPost()}>{posting ? 'Posting…' : 'Post to Space'}</button>
+                  <button type="button" className="space-attach-button" disabled={quickImageUploading} onClick={() => quickImageInput.current?.click()}><Icon name="plus" size={14} /> {quickImageUploading ? 'Uploading…' : quickImage ? 'Change image' : 'Add image'}</button>
+                  <input ref={quickImageInput} className="editor-file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" onChange={(event) => void addQuickImage(event)} />
+                  <button type="button" className="button button-dark" disabled={posting || quickImageUploading || (!quickText.trim() && !quickImage)} onClick={() => void submitQuickPost()}>{posting ? 'Posting…' : 'Post to Space'}</button>
                 </div>
               </form>
             </section>

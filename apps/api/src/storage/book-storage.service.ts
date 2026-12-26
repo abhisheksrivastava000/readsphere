@@ -70,6 +70,33 @@ export class BookStorageService {
     return this.readObject(storageKey, 'The narration audio is temporarily unavailable.');
   }
 
+  async putMedia(storageKey: string, buffer: Buffer, contentType: string): Promise<void> {
+    const client = this.getClient();
+    const bucket = this.getBucket();
+    try {
+      await this.ensureBucket(client, bucket);
+      await client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: storageKey,
+          Body: buffer,
+          ContentLength: buffer.length,
+          ContentType: contentType,
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        'Could not store post image in S3-compatible storage',
+        error instanceof Error ? error.stack : undefined,
+      );
+      throw new ServiceUnavailableException('Image storage is unavailable or rejected the upload.');
+    }
+  }
+
+  async readMedia(storageKey: string): Promise<Buffer> {
+    return this.readObject(storageKey, 'The image is temporarily unavailable.');
+  }
+
   async putAudio(storageKey: string, buffer: Buffer): Promise<void> {
     const client = this.getClient();
     const bucket = this.getBucket();

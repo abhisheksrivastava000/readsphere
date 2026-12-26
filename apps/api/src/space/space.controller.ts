@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -8,8 +9,11 @@ import {
   Post,
   Query,
   Req,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { SpaceService } from './space.service';
@@ -45,6 +49,17 @@ export class SpaceController {
   @Delete('articles/:id')
   deleteArticle(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.space.deleteArticle(req.user.id, req.user.role, id);
+  }
+
+  @Post('media')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
+  uploadMedia(@Req() req: AuthedRequest, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Choose an image file');
+    return this.space.uploadMedia(req.user.id, file);
   }
 
   @Post('articles/:id/like')

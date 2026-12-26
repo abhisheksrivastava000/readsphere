@@ -4,15 +4,41 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ArticleStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { BookStorageService } from '../storage/book-storage.service';
 import { CreateArticleCommentDto, CreateArticleDto, UpdateArticleDto } from './dto/space.dto';
 import { articleRequiresPayment, firewallPreview, hasFirewall } from './article-access';
 import { buildFeedSignals, rankFeedArticles } from './space-feed';
 import { AUTHOR_SHARE_PERCENT, convertCents, mergeDualCents, normalizeCurrency, pricePair } from '../payments/pricing';
 
 const MEDIA_PATTERN = /<(img|video|audio|iframe)\b|!\[[^\]]*\]\([^)]*\)|data:image\//i;
+
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+type ImageType = { mimeType: string; extension: string };
+
+function detectImageType(buffer: Buffer): ImageType | null {
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { mimeType: 'image/png', extension: 'png' };
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mimeType: 'image/jpeg', extension: 'jpg' };
+  }
+  const head = buffer.subarray(0, 12).toString('latin1');
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) {
+    return { mimeType: 'image/gif', extension: 'gif' };
+  }
+  if (buffer.length >= 12 && head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') {
+    return { mimeType: 'image/webp', extension: 'webp' };
+  }
+  if (buffer.length >= 12 && head.slice(4, 8) === 'ftyp' && (head.slice(8, 12) === 'avif' || head.slice(8, 12) === 'avis')) {
+    return { mimeType: 'image/avif', extension: 'avif' };
+  }
+  return null;
+}
 
 const authorSelect = {
   id: true,
@@ -55,7 +81,11 @@ function sanitizeTags(tags: string[] | undefined) {
 
 @Injectable()
 export class SpaceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: BookStorageService,
+    private readonly config: ConfigService,
+  ) {}
 
   async listArticles(viewerId: string, scope?: string) {
     let where: Prisma.ArticleWhereInput;
@@ -229,6 +259,48 @@ export class SpaceService {
     });
     const access = await this.viewerAccess(viewerId, [article.id]);
     return this.toArticleView(article, viewerId, access);
+  }
+
+  async uploadMedia(viewerId: string, file: Express.Multer.File) {
+    if (!file.buffer?.length) {
+      throw new BadRequestException('Choose an image file');
+    }
+    if (file.size > MAX_IMAGE_BYTES || file.buffer.length > MAX_IMAGE_BYTES) {
+      throw new BadRequestException('Images must be 5 MB or smaller.');
+    }
+    const type = detectImageType(file.buffer);
+    if (!type) {
+      throw new BadRequestException('Use a PNG, JPEG, GIF, WebP, or AVIF image.');
+    }
+    const storageKey = `space/${randomUUID()}.${type.extension}`;
+    await this.storage.putMedia(storageKey, file.buffer, type.mimeType);
+    const media = await this.prisma.articleMedia.create({
+      data: {
+        ownerId: viewerId,
+        storageKey,
+        mimeType: type.mimeType,
+        size: file.buffer.length,
+      },
+      select: { id: true, mimeType: true, size: true, createdAt: true },
+    });
+    const apiBaseUrl = (this.config.get<string>('API_BASE_URL') || 'http://localhost:3000').replace(/\/+$/, '');
+    return {
+      id: media.id,
+      url: `${apiBaseUrl}/space/media/${media.id}`,
+      mimeType: media.mimeType,
+      size: media.size,
+      createdAt: media.createdAt,
+    };
+  }
+
+  async getMedia(id: string) {
+    const media = await this.prisma.articleMedia.findUnique({
+      where: { id },
+      select: { storageKey: true, mimeType: true },
+    });
+    if (!media) throw new NotFoundException('Image not found');
+    const buffer = await this.storage.readMedia(media.storageKey);
+    return { mimeType: media.mimeType, buffer };
   }
 
   async getPublicDraft(token: string) {

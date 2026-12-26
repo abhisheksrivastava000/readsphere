@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { books } from '../data/books';
 import BookCover from '../components/BookCover';
 import { Icon } from '../components/Icon';
-import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
+import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { formatDualMoney } from '../utils/pricing';
 
@@ -525,26 +525,42 @@ export function RichEditor({
     const snippets: string[] = [];
     try {
       for (const file of selectedFiles) {
-        if (file.size > 256 * 1024) {
-          setEditorError('Attachments must be 256 KB or smaller so this local draft can be saved reliably.');
-          return;
+        const isImage = kind === 'image' || kind === 'gallery' || (kind === 'attachment' && file.type.startsWith('image/'));
+        let url: string;
+        if (isImage) {
+          if (file.size > 5 * 1024 * 1024) {
+            setEditorError('Images must be 5 MB or smaller.');
+            return;
+          }
+          try {
+            const uploaded = await apiUpload<{ id: string; url: string }>('/space/media', file);
+            url = uploaded.url;
+          } catch (cause) {
+            setEditorError(cause instanceof Error ? cause.message : 'Could not upload this image. Try again.');
+            return;
+          }
+        } else {
+          if (file.size > 256 * 1024) {
+            setEditorError('Attachments must be 256 KB or smaller so this local draft can be saved reliably.');
+            return;
+          }
+          url = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === 'string') resolve(reader.result);
+              else reject(new Error('read'));
+            };
+            reader.onerror = () => reject(new Error('read'));
+            reader.readAsDataURL(file);
+          });
+          if (currentAttachmentSize + url.length > 1024 * 1024) {
+            setEditorError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
+            return;
+          }
+          currentAttachmentSize += url.length;
         }
-        const url = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === 'string') resolve(reader.result);
-            else reject(new Error('read'));
-          };
-          reader.onerror = () => reject(new Error('read'));
-          reader.readAsDataURL(file);
-        });
-        if (currentAttachmentSize + url.length > 1024 * 1024) {
-          setEditorError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
-          return;
-        }
-        currentAttachmentSize += url.length;
         const alt = file.name.replace(/[\])\n]/g, '');
-        if (kind === 'image' || kind === 'gallery' || (kind === 'attachment' && file.type.startsWith('image/'))) {
+        if (isImage) {
           snippets.push(`![${alt}](${url})`);
         } else if (kind === 'audio' || (kind === 'attachment' && file.type.startsWith('audio/'))) {
           snippets.push(`[Audio: ${alt}](${url})`);

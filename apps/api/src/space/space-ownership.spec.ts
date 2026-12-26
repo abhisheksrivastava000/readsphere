@@ -1,5 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { BookStorageService } from '../storage/book-storage.service';
 import { SpaceService } from './space.service';
 
 describe('Space ownership rules', () => {
@@ -14,7 +16,9 @@ describe('Space ownership rules', () => {
       delete: jest.fn(),
     },
   } as unknown as PrismaService;
-  const service = new SpaceService(prisma);
+  const storage = {} as BookStorageService;
+  const config = { get: jest.fn() } as unknown as ConfigService;
+  const service = new SpaceService(prisma, storage, config);
 
   beforeEach(() => {
     jest.clearAllMocks();
