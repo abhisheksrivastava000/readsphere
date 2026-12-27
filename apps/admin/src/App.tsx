@@ -48,8 +48,29 @@ type AdminRequest = {
   user: { id: string; email: string; profile: { name: string | null } | null };
 };
 
+type AdminStudioProject = {
+  id: string;
+  title: string;
+  subtitle: string;
+  body: string;
+  authors: string[];
+  genre: string;
+  description: string;
+  priceCents: number;
+  priceInrCents: number;
+  audiobookPriceCents: number | null;
+  audiobookPriceInrCents: number | null;
+  status: 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED';
+  bookId: string | null;
+  reviewNote: string;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  updatedAt: string;
+  author: { id: string; email: string; name: string };
+};
+
 type Stats = { books: number; users: number; posts: number; comments: number };
-type View = 'overview' | 'books' | 'users' | 'posts' | 'comments' | 'requests';
+type View = 'overview' | 'books' | 'studio' | 'users' | 'posts' | 'comments' | 'requests';
 
 const emptyStats: Stats = { books: 0, users: 0, posts: 0, comments: 0 };
 
@@ -133,6 +154,72 @@ function formatDualPrice(cents: number, inrCents: number | null) {
   return `${formatPrice(cents, 'USD')} · ${formatPrice(inrCents ?? Math.round(cents * 83), 'INR')}`;
 }
 
+function ReviewStudioCard({ project, token, onAction }: { project: AdminStudioProject; token: string; onAction: (action: () => Promise<unknown>, message: string) => Promise<void> }) {
+  const [price, setPrice] = useState((project.priceCents / 100).toString());
+  const [priceInr, setPriceInr] = useState((project.priceInrCents / 100).toString());
+  const [audioPrice, setAudioPrice] = useState(project.audiobookPriceCents !== null ? (project.audiobookPriceCents / 100).toString() : '');
+  const [audioPriceInr, setAudioPriceInr] = useState(project.audiobookPriceInrCents !== null ? (project.audiobookPriceInrCents / 100).toString() : '');
+  const toCents = (value: string) => Math.round(Number(value) * 100);
+  const pending = project.status === 'IN_REVIEW';
+  const approve = () => {
+    const body: Record<string, number> = {};
+    if (price.trim() || priceInr.trim()) {
+      if (!price.trim() || !priceInr.trim() || toCents(price) < 1 || toCents(priceInr) < 1) {
+        window.alert('Set valid ebook prices in both USD and INR.');
+        return;
+      }
+      body.priceCents = toCents(price);
+      body.priceInrCents = toCents(priceInr);
+    }
+    if (audioPrice.trim() || audioPriceInr.trim()) {
+      if (!audioPrice.trim() || !audioPriceInr.trim() || toCents(audioPrice) < 1 || toCents(audioPriceInr) < 1) {
+        window.alert('Set valid audiobook prices in both USD and INR, or leave both blank.');
+        return;
+      }
+      body.audiobookPriceCents = toCents(audioPrice);
+      body.audiobookPriceInrCents = toCents(audioPriceInr);
+    }
+    void onAction(
+      () => request(`/admin/studio/${project.id}/approve`, token, { method: 'POST', body: JSON.stringify(body) }),
+      pending ? `“${project.title}” is live in the store.` : `Prices updated for “${project.title}”.`,
+    );
+  };
+  const reject = () => {
+    const note = window.prompt(`Tell ${project.author.name} what to change in “${project.title}”.`);
+    if (note === null) return;
+    void onAction(
+      () => request(`/admin/studio/${project.id}/reject`, token, { method: 'POST', body: JSON.stringify({ note }) }),
+      'The author will see your changes request.',
+    );
+  };
+  return (
+    <article className="moderation-card">
+      <div className="moderation-header">
+        <span className="recent-avatar">{project.author.name.charAt(0).toUpperCase()}</span>
+        <span className="row-main">
+          <strong>{project.author.name}</strong>
+          <small>{project.author.email} · {project.genre} · {pending && project.submittedAt ? `Submitted ${formatDate(project.submittedAt)}` : `Updated ${formatDate(project.updatedAt)}`}</small>
+        </span>
+        <span className={`status-pill ${pending ? 'status-pending' : ''}`}><i />{pending ? 'Waiting for review' : 'In store'}</span>
+      </div>
+      <h3>{project.title}</h3>
+      <p className="moderation-body">{project.description || 'No description yet.'}</p>
+      <p className="moderation-body">{project.authors.length ? `By ${project.authors.join(', ')}` : 'No author name'}{project.bookId ? ` · Book ID ${project.bookId}` : ''}</p>
+      {project.reviewNote && !pending && <p className="review-note">Last note to the author: {project.reviewNote}</p>}
+      <div className="review-prices">
+        <label>Ebook price (USD)<input type="number" min="0.01" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        <label>Ebook price (INR)<input type="number" min="0.01" step="0.01" value={priceInr} onChange={(event) => setPriceInr(event.target.value)} /></label>
+        <label>Audiobook (USD)<input type="number" min="0.01" step="0.01" value={audioPrice} onChange={(event) => setAudioPrice(event.target.value)} placeholder="None" /></label>
+        <label>Audiobook (INR)<input type="number" min="0.01" step="0.01" value={audioPriceInr} onChange={(event) => setAudioPriceInr(event.target.value)} placeholder="None" /></label>
+      </div>
+      <div className="review-actions">
+        <button className="restore-button" onClick={approve}>{pending ? 'Approve and publish' : 'Update prices'}</button>
+        {pending && <button className="danger-button" onClick={reject}>Request changes</button>}
+      </div>
+    </article>
+  );
+}
+
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('accessToken') || '');
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('readsphere-admin-theme') === 'dark');
@@ -146,6 +233,7 @@ export default function App() {
   const [posts, setPosts] = useState<AdminPost[]>([]);
   const [comments, setComments] = useState<AdminComment[]>([]);
   const [requests, setRequests] = useState<AdminRequest[]>([]);
+  const [studioProjects, setStudioProjects] = useState<AdminStudioProject[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -162,9 +250,10 @@ export default function App() {
   }, []);
 
   const loadData = useCallback(async (accessToken: string) => {
-    const [nextStats, nextBooks, nextUsers, nextPosts, nextComments, nextRequests] = await Promise.all([
+    const [nextStats, nextBooks, nextStudio, nextUsers, nextPosts, nextComments, nextRequests] = await Promise.all([
       request<Stats>('/admin/stats', accessToken),
       request<AdminBook[]>('/admin/books', accessToken),
+      request<AdminStudioProject[]>('/admin/studio', accessToken),
       request<AdminUser[]>('/admin/users', accessToken),
       request<AdminPost[]>('/admin/posts', accessToken),
       request<AdminComment[]>('/admin/comments', accessToken),
@@ -172,6 +261,7 @@ export default function App() {
     ]);
     setStats(nextStats);
     setBooks(nextBooks);
+    setStudioProjects(nextStudio);
     setUsers(nextUsers);
     setPosts(nextPosts);
     setComments(nextComments);
@@ -275,6 +365,7 @@ export default function App() {
   const navItems: { id: View; label: string; icon: string }[] = [
     { id: 'overview', label: 'Overview', icon: '⌂' },
     { id: 'books', label: 'Book catalog', icon: '▤' },
+    { id: 'studio', label: 'Studio review', icon: '✎' },
     { id: 'users', label: 'Users', icon: '♙' },
     { id: 'posts', label: 'Posts', icon: '▧' },
     { id: 'comments', label: 'Comments', icon: '☷' },
@@ -285,6 +376,8 @@ export default function App() {
   const filteredPosts = posts.filter((post) => `${post.title} ${post.user.email} ${post.body}`.toLowerCase().includes(search.toLowerCase()));
   const filteredComments = comments.filter((comment) => `${comment.body} ${comment.user.email} ${comment.post.title}`.toLowerCase().includes(search.toLowerCase()));
   const filteredRequests = requests.filter((item) => `${item.title} ${item.author} ${item.user.email} ${item.user.profile?.name || ''}`.toLowerCase().includes(search.toLowerCase()));
+  const filteredStudio = studioProjects.filter((project) => `${project.title} ${project.author.name} ${project.author.email} ${project.genre}`.toLowerCase().includes(search.toLowerCase()));
+  const pendingStudio = studioProjects.filter((project) => project.status === 'IN_REVIEW').length;
   const pageTitle = navItems.find((item) => item.id === view)?.label || 'Overview';
 
   return (
@@ -298,6 +391,7 @@ export default function App() {
               <span className="nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
               {item.id === 'posts' && posts.length > 0 && <span className="nav-count">{posts.length}</span>}
               {item.id === 'requests' && requests.length > 0 && <span className="nav-count">{requests.length}</span>}
+              {item.id === 'studio' && pendingStudio > 0 && <span className="nav-count">{pendingStudio}</span>}
             </button>
           ))}
         </nav>
@@ -314,7 +408,7 @@ export default function App() {
         </header>
         <div className="page-content">
           <div className="page-heading">
-            <div><p className="eyebrow">READSPHERE CONTROL CENTER</p><h1>{view === 'overview' ? 'Good to see you.' : pageTitle}</h1><p className="page-subtitle">{view === 'overview' ? 'A clear view of your catalog and community.' : view === 'books' ? 'Add new titles and manage files in your library.' : view === 'users' ? 'Review accounts and manage access to the community.' : view === 'requests' ? 'Reader requests for books to add to the catalog.' : `Review and moderate community ${view}.`}</p></div>
+            <div><p className="eyebrow">READSPHERE CONTROL CENTER</p><h1>{view === 'overview' ? 'Good to see you.' : pageTitle}</h1><p className="page-subtitle">{view === 'overview' ? 'A clear view of your catalog and community.' : view === 'books' ? 'Add new titles and manage files in your library.' : view === 'studio' ? 'Review submitted books, set the price, and publish them to the store.' : view === 'users' ? 'Review accounts and manage access to the community.' : view === 'requests' ? 'Reader requests for books to add to the catalog.' : `Review and moderate community ${view}.`}</p></div>
             {view === 'books' && <button className="button button-primary" onClick={() => document.getElementById('book-title')?.focus()}><span>＋</span> Add a book</button>}
           </div>
           {error && <div className="alert alert-error" role="alert">{error}</div>}
@@ -387,6 +481,13 @@ export default function App() {
           {view === 'requests' && (
             <section className="panel-card table-card"><div className="section-title table-heading"><div><p className="eyebrow">CATALOG REQUESTS</p><h2>Requests <span className="title-count">{requests.length}</span></h2></div><input className="table-search" aria-label="Search requests" placeholder="Search title, author or reader…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
               <div className="moderation-list">{filteredRequests.length ? filteredRequests.map((item) => <article className="moderation-card" key={item.id}><div className="moderation-header"><span className="recent-avatar">{item.user.email.charAt(0).toUpperCase()}</span><span className="row-main"><strong>{item.user.profile?.name || item.user.email}</strong><small>{item.user.email} · {formatDate(item.createdAt)}</small></span><button className="danger-button" onClick={() => { if (window.confirm(`Delete the request for “${item.title}”?`)) void runAction(() => request(`/admin/requests/${item.id}`, token, { method: 'DELETE' }), 'Book request deleted.'); }}>Delete request</button></div><h3>{item.title}</h3><p className="moderation-body">Author: {item.author || 'Not specified'}</p></article>) : <div className="empty-note">No book requests yet. Requests sent from the reader app appear here.</div>}</div>
+            </section>
+          )}
+
+          {view === 'studio' && (
+            <section className="panel-card table-card"><div className="section-title table-heading"><div><p className="eyebrow">BOOK STUDIO REVIEW</p><h2>Submitted books <span className="title-count">{pendingStudio}</span></h2></div><input className="table-search" aria-label="Search submissions" placeholder="Search title or author…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+              <p className="table-footnote">Approve a book to build its EPUB and publish it to the store with your prices. Approving a book that is already in the store rebuilds it with your prices.</p>
+              <div className="moderation-list">{filteredStudio.length ? filteredStudio.map((project) => <ReviewStudioCard key={`${project.id}-${project.status}-${project.priceCents}-${project.priceInrCents}`} project={project} token={token} onAction={runAction} />) : <div className="empty-note">No books are waiting for review.</div>}</div>
             </section>
           )}
 

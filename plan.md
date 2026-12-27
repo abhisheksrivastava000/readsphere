@@ -119,7 +119,7 @@ Notes:
 - [x] Draft management: Space articles auto-save as drafts, show under My writing, and publish from the editor or draft list.
 - [x] Space feed: one-liners, two-liners, paragraphs and articles from the API, with a feature card, mixed feed and writers rail.
 - [x] Read tab: articles from the API; post images upload to S3/MinIO through `/space/media` and render from the stored URL. Audio and video attachments in the editor still use small embedded data URLs.
-- [ ] Home feed tab: latest published articles from followed authors and all readers.
+- [x] Home feed tab: latest published articles from followed authors and all readers. (Covered by the Space Read tab: "For you" lists published articles and the "Following" filter lists followed authors.)
 - [x] Profile tabs: Posts, Likes, Comments come from articles, likes, article comments and book comments.
 - [x] Direct messages: `DirectMessage` model, list conversations, send message, unread count. (Block/report is still open.)
 - [x] Chat tab uses the API. Message button on each author opens a chat.
@@ -173,7 +173,8 @@ Notes:
 - [x] Models: `StudioProject` (owner, title, subtitle, authors, body Markdown, genre, description, draft/published, `bookId`) and `StudioProjectVersion`.
 - [x] Version history: autosave checkpoints (one per 10-minute window), manual versions, publish and restore checkpoints, list and restore endpoints, and a History dialog in Book Studio.
 - [x] API: CRUD drafts and autosave; Markdown export stays in the web editor.
-- [~] Publish flow: owner publishes a draft; API builds an EPUB, stores it, and creates or updates a free catalog `Book`. Admin review and pricing are still open.
+- [x] Publish flow: owner submits a draft for admin review; an admin sets the final USD and INR price and publishes it. The API builds the EPUB, stores it, and creates or updates a catalog `Book`. A rejection returns a note to the author.
+- [x] Admin Studio review: `GET /admin/studio`, `POST /admin/studio/:id/approve`, `POST /admin/studio/:id/reject`, with an admin panel section for prices, approve and request changes. Approving a book already in the store rebuilds it with the new prices.
 - [x] Reader goals: day streak and week strip from `ReadingSession` data; goal progress sums logged amounts for books, pages, or minutes. The Goals page asks how many books, pages, or minutes you read.
 - [ ] Reading reminders: scheduled email or push nudge. The Settings toggle stays a device preference only.
 

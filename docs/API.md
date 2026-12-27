@@ -124,17 +124,20 @@ Drafts (`status: "DRAFT"`) can be saved with an empty or partial body. Publishin
 ## Book Studio (Protected)
 
 All `/me/studio` endpoints require a bearer access token. Projects store private book drafts.
-Publishing builds an EPUB file, stores it in the book bucket, and creates or updates a free catalog book.
+Submitting sends the project to admin review. An admin approves it with a final USD and INR price;
+the API then builds the EPUB, stores it in the book bucket, and creates or updates the catalog book.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/me/studio/projects` | List own writing projects, newest first. |
 | `POST` | `/me/studio/projects` | Create or update a draft project. Body: `{ "id"?: string, "title"?: string, "subtitle"?: string, "body"?: string, "authors"?: string[], "genre"?: string, "description"?: string }`. |
-| `DELETE` | `/me/studio/projects/:id` | Delete a draft project. Published projects stay linked to the store book. |
-| `POST` | `/me/studio/projects/:id/publish` | Publish the project to the store. Requires a title and body. Returns the project with `status: "PUBLISHED"` and `bookId`. |
+| `DELETE` | `/me/studio/projects/:id` | Delete an unpublished project. Published projects stay linked to the store book. |
+| `POST` | `/me/studio/projects/:id/submit` | Send the project for admin review. Requires a title, body, author, genre, description, and USD and INR prices. Returns the project with `status: "IN_REVIEW"`. |
 | `GET` | `/me/studio/projects/:id/versions` | List saved versions, newest first: `{ id, title, wordCount, reason, createdAt }`. |
 | `POST` | `/me/studio/projects/:id/versions` | Save the current draft as a manual version. Returns the version list. |
 | `POST` | `/me/studio/projects/:id/versions/:versionId/restore` | Save the current draft as a version, restore the chosen version, and return the updated project. |
+
+Studio responses include `status` (`DRAFT`, `IN_REVIEW`, `PUBLISHED`), `bookId`, `reviewNote`, `submittedAt`, and `reviewedAt`.
 
 ## Discovery and AI (Protected)
 
@@ -198,6 +201,9 @@ script to create or rotate the super-admin account.
 | `DELETE` | `/admin/comments/:id` | Delete a comment. |
 | `GET` | `/admin/requests` | List book requests sent by readers, newest first, with reader email and name. |
 | `DELETE` | `/admin/requests/:id` | Delete a book request. |
+| `GET` | `/admin/studio` | List Studio projects in review and in the store, with author email and name. |
+| `POST` | `/admin/studio/:id/approve` | Approve a submitted project and publish it. Optional body `{ "priceCents"?, "priceInrCents"?, "audiobookPriceCents"?, "audiobookPriceInrCents"? }` overrides the author price. USD and INR must be sent as a pair. Approving a project already in the store rebuilds its EPUB and updates the prices. Writes an audit log row. |
+| `POST` | `/admin/studio/:id/reject` | Send a submitted project back with a note. Body `{ "note"?: string }`. A new draft returns to `DRAFT`; changes to a published book stay live with the note. Writes an audit log row. |
 | `GET` | `/admin/audit-logs` | List the latest 200 admin audit log rows (actor, action, target, IP, time). |
 
 Post and comment records are persisted in the API database. The current web preview's

@@ -4,6 +4,7 @@ import { Express } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
 import { SaveStudioProjectDto } from './dto/studio.dto';
+import { ReviewStudioProjectDto } from '../admin/dto/review-studio.dto';
 import { buildEpub } from './epub';
 import { convertCents, mergeDualCents, pricePair } from '../payments/pricing';
 
@@ -29,7 +30,7 @@ function countWords(body: string) {
   return text ? text.split(/\s+/).length : 0;
 }
 
-type VersionReason = 'AUTOSAVE' | 'MANUAL' | 'PUBLISH' | 'RESTORE';
+type VersionReason = 'AUTOSAVE' | 'MANUAL' | 'SUBMIT' | 'PUBLISH' | 'RESTORE';
 const VERSION_SAVE_WINDOW_MS = 10 * 60 * 1000;
 const MAX_VERSIONS_PER_PROJECT = 50;
 
@@ -202,8 +203,8 @@ export class StudioService {
   async deleteProject(userId: string, id: string) {
     const existing = await this.prisma.studioProject.findFirst({ where: { id, userId } });
     if (!existing) throw new NotFoundException('Project not found');
-    if (existing.status === StudioProjectStatus.PUBLISHED) {
-      throw new BadRequestException('Published books stay in the store. You can still edit or publish changes.');
+    if (existing.status === StudioProjectStatus.PUBLISHED || existing.bookId) {
+      throw new BadRequestException('Published books stay in the store. You can still edit or submit changes.');
     }
     await this.prisma.studioProject.delete({ where: { id: existing.id } });
     return { success: true };
@@ -233,65 +234,89 @@ export class StudioService {
     return { filename: `${safeFilename(title)}.epub`, buffer };
   }
 
-  async publishProject(userId: string, id: string) {
+  async submitProject(userId: string, id: string) {
     const project = await this.prisma.studioProject.findFirst({ where: { id, userId } });
     if (!project) throw new NotFoundException('Project not found');
-    const title = project.title.trim();
-    const body = project.body.trim();
-    if (!title || title === 'Untitled book') {
-      throw new BadRequestException('Add a title before publishing this book.');
-    }
-    if (!body) {
-      throw new BadRequestException('Write some text before publishing this book.');
-    }
-    const authors = cleanAuthors(project.authors);
-    if (!authors.length) {
-      throw new BadRequestException('Add the author name in Book details before publishing.');
-    }
-    const author = authors.join(', ');
-    const genre = project.genre.trim();
-    if (!genre) {
-      throw new BadRequestException('Add a genre in Book details before publishing.');
-    }
-    const description = project.description.trim();
-    if (!description) {
-      throw new BadRequestException('Add a description in Book details before publishing.');
-    }
-    const ebookPrices = pricePair(project.priceCents, project.priceInrCents, project.currency);
-    if (!Number.isInteger(ebookPrices.usdCents) || ebookPrices.usdCents < 1) {
-      throw new BadRequestException('Set the ebook price in USD in Book details before publishing.');
-    }
-    if (!Number.isInteger(ebookPrices.inrCents) || ebookPrices.inrCents < 1) {
-      throw new BadRequestException('Set the ebook price in INR in Book details before publishing.');
-    }
-    if (ebookPrices.usdCents > 99999900 || ebookPrices.inrCents > 99999900) {
-      throw new BadRequestException('The ebook price is too high.');
-    }
+    this.projectContent(project);
+    this.assertValidPrices('ebook', pricePair(project.priceCents, project.priceInrCents, project.currency));
     const hasAudioUsd = project.audiobookPriceCents !== null;
     const hasAudioInr = project.audiobookPriceInrCents !== null;
     if (hasAudioUsd !== hasAudioInr) {
       throw new BadRequestException('Set audiobook prices in both USD and INR, or leave both blank.');
     }
-    const audioPrices = hasAudioUsd && hasAudioInr
-      ? pricePair(project.audiobookPriceCents as number, project.audiobookPriceInrCents, project.currency)
-      : null;
-    if (
-      audioPrices !== null
-      && (!Number.isInteger(audioPrices.usdCents) || audioPrices.usdCents < 1
-        || !Number.isInteger(audioPrices.inrCents) || audioPrices.inrCents < 1)
-    ) {
-      throw new BadRequestException('Set valid audiobook prices in USD and INR, or leave both blank.');
+    if (hasAudioUsd && hasAudioInr) {
+      this.assertValidPrices(
+        'audiobook',
+        pricePair(project.audiobookPriceCents as number, project.audiobookPriceInrCents, project.currency),
+      );
     }
-    const subtitle = project.subtitle.trim();
-    const tagline = project.tagline.trim();
-    const isbn = project.isbn.trim();
+    if (project.status === StudioProjectStatus.IN_REVIEW) {
+      return this.toView(project);
+    }
+    const updated = await this.prisma.studioProject.update({
+      where: { id: project.id },
+      data: { status: StudioProjectStatus.IN_REVIEW, submittedAt: new Date(), reviewNote: '' },
+    });
+    await this.recordVersion(userId, updated, 'SUBMIT', true);
+    return this.toView(updated);
+  }
+
+  async listForReview() {
+    const projects = await this.prisma.studioProject.findMany({
+      where: { status: { in: [StudioProjectStatus.IN_REVIEW, StudioProjectStatus.PUBLISHED] } },
+      orderBy: [{ submittedAt: 'desc' }, { updatedAt: 'desc' }],
+      take: 100,
+      include: { user: { select: { id: true, email: true, profile: { select: { name: true } } } } },
+    });
+    return projects.map((project) => ({
+      ...this.toView(project),
+      author: {
+        id: project.user.id,
+        email: project.user.email,
+        name: project.user.profile?.name?.trim() || project.user.email.split('@')[0],
+      },
+    }));
+  }
+
+  async approveProject(id: string, dto: ReviewStudioProjectDto) {
+    const project = await this.prisma.studioProject.findUnique({ where: { id } });
+    if (!project) throw new NotFoundException('Project not found');
+    if (project.status === StudioProjectStatus.DRAFT) {
+      throw new BadRequestException('This book is not waiting for review.');
+    }
+    const content = this.projectContent(project);
+    const hasEbookUsd = dto.priceCents !== undefined;
+    const hasEbookInr = dto.priceInrCents !== undefined;
+    if (hasEbookUsd !== hasEbookInr) {
+      throw new BadRequestException('Set the ebook price in both USD and INR.');
+    }
+    const ebookPrices = hasEbookUsd
+      ? { usdCents: dto.priceCents as number, inrCents: dto.priceInrCents as number }
+      : pricePair(project.priceCents, project.priceInrCents, project.currency);
+    this.assertValidPrices('ebook', ebookPrices);
+    const hasAudioUsd = dto.audiobookPriceCents !== undefined;
+    const hasAudioInr = dto.audiobookPriceInrCents !== undefined;
+    if (hasAudioUsd !== hasAudioInr) {
+      throw new BadRequestException('Set the audiobook price in both USD and INR, or leave both blank.');
+    }
+    let audioPrices: { usdCents: number; inrCents: number } | null = null;
+    if (hasAudioUsd) {
+      audioPrices = { usdCents: dto.audiobookPriceCents as number, inrCents: dto.audiobookPriceInrCents as number };
+      this.assertValidPrices('audiobook', audioPrices);
+    } else if (project.audiobookPriceCents !== null || project.audiobookPriceInrCents !== null) {
+      if (project.audiobookPriceCents === null || project.audiobookPriceInrCents === null) {
+        throw new BadRequestException('Set audiobook prices in both USD and INR, or leave both blank.');
+      }
+      audioPrices = pricePair(project.audiobookPriceCents, project.audiobookPriceInrCents, project.currency);
+      this.assertValidPrices('audiobook', audioPrices);
+    }
     const existing = project.bookId
       ? await this.prisma.book.findUnique({ where: { id: project.bookId }, include: { files: true } })
       : null;
-    if (isbn) {
+    if (content.isbn) {
       const duplicate = await this.prisma.book.findFirst({
         where: {
-          isbn,
+          isbn: content.isbn,
           ...(existing ? { NOT: { id: existing.id } } : {}),
         },
         select: { id: true },
@@ -302,13 +327,13 @@ export class StudioService {
     }
     const publishedAt = project.publishedAt ?? existing?.publishedAt ?? new Date();
     const buffer = buildEpub({
-      title,
-      author,
-      subtitle: subtitle || undefined,
+      title: content.title,
+      author: content.author,
+      subtitle: content.subtitle || undefined,
       body: project.body,
-      description,
-      genre,
-      isbn: isbn || undefined,
+      description: content.description,
+      genre: content.genre,
+      isbn: content.isbn || undefined,
       publishedAt,
     });
     const stored = await this.bookStorage.store({
@@ -323,13 +348,13 @@ export class StudioService {
       checksum: stored.checksum,
     };
     const bookData = {
-      title,
-      author,
-      genre,
-      subtitle: subtitle || null,
-      description,
-      tagline: tagline || null,
-      isbn: isbn || null,
+      title: content.title,
+      author: content.author,
+      genre: content.genre,
+      subtitle: content.subtitle || null,
+      description: content.description,
+      tagline: content.tagline || null,
+      isbn: content.isbn || null,
       publishedAt,
       priceCents: ebookPrices.usdCents,
       priceInrCents: ebookPrices.inrCents,
@@ -361,14 +386,85 @@ export class StudioService {
       }
       updated = await this.prisma.studioProject.update({
         where: { id: project.id },
-        data: { status: StudioProjectStatus.PUBLISHED, bookId },
+        data: {
+          status: StudioProjectStatus.PUBLISHED,
+          bookId,
+          priceCents: ebookPrices.usdCents,
+          priceInrCents: ebookPrices.inrCents,
+          audiobookPriceCents: audioPrices?.usdCents ?? null,
+          audiobookPriceInrCents: audioPrices?.inrCents ?? null,
+          currency: 'USD',
+          reviewedAt: new Date(),
+          reviewNote: '',
+        },
       });
     } catch (error) {
       await this.bookStorage.remove(stored.storageKey).catch(() => undefined);
       throw error;
     }
-    await this.recordVersion(userId, updated, 'PUBLISH', true);
+    await this.recordVersion(project.userId, updated, 'PUBLISH', true);
     return this.toView(updated);
+  }
+
+  async rejectProject(id: string, note?: string) {
+    const project = await this.prisma.studioProject.findUnique({ where: { id } });
+    if (!project) throw new NotFoundException('Project not found');
+    if (project.status !== StudioProjectStatus.IN_REVIEW) {
+      throw new BadRequestException('This book is not waiting for review.');
+    }
+    const updated = await this.prisma.studioProject.update({
+      where: { id: project.id },
+      data: {
+        status: project.bookId ? StudioProjectStatus.PUBLISHED : StudioProjectStatus.DRAFT,
+        reviewNote: note?.trim() ?? '',
+        reviewedAt: new Date(),
+      },
+    });
+    return this.toView(updated);
+  }
+
+  private projectContent(project: StudioProject) {
+    const title = project.title.trim();
+    const body = project.body.trim();
+    if (!title || title === 'Untitled book') {
+      throw new BadRequestException('Add a title before submitting this book.');
+    }
+    if (!body) {
+      throw new BadRequestException('Write some text before submitting this book.');
+    }
+    const authors = cleanAuthors(project.authors);
+    if (!authors.length) {
+      throw new BadRequestException('Add the author name in Book details before submitting.');
+    }
+    const genre = project.genre.trim();
+    if (!genre) {
+      throw new BadRequestException('Add a genre in Book details before submitting.');
+    }
+    const description = project.description.trim();
+    if (!description) {
+      throw new BadRequestException('Add a description in Book details before submitting.');
+    }
+    return {
+      title,
+      author: authors.join(', '),
+      genre,
+      description,
+      subtitle: project.subtitle.trim(),
+      tagline: project.tagline.trim(),
+      isbn: project.isbn.trim(),
+    };
+  }
+
+  private assertValidPrices(label: string, prices: { usdCents: number; inrCents: number }) {
+    if (!Number.isInteger(prices.usdCents) || prices.usdCents < 1) {
+      throw new BadRequestException(`Set the ${label} price in USD to at least 0.01.`);
+    }
+    if (!Number.isInteger(prices.inrCents) || prices.inrCents < 1) {
+      throw new BadRequestException(`Set the ${label} price in INR to at least 0.01.`);
+    }
+    if (prices.usdCents > 99999900 || prices.inrCents > 99999900) {
+      throw new BadRequestException(`The ${label} price is too high.`);
+    }
   }
 
   private async resolveAuthor(project: StudioProject, userId: string) {
@@ -510,6 +606,9 @@ export class StudioService {
       currency: 'USD',
       status: project.status,
       bookId: project.bookId,
+      reviewNote: project.reviewNote,
+      submittedAt: project.submittedAt,
+      reviewedAt: project.reviewedAt,
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
     };

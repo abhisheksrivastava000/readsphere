@@ -140,6 +140,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .status-pill i { width: 5px; height: 5px; display: inline-block; }
 .status-pill.status-blocked { background: #fbf0ed; color: #a36455; }
 .status-pill.status-blocked i { background: #bd7665; }
+.status-pill.status-pending { background: #f6f0e5; color: #8b6f42; }
+.status-pill.status-pending i { background: #c09a5f; }
+.review-prices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
+.review-prices label { display: grid; gap: 5px; color: #61675c; font-size: 9px; font-weight: 600; }
+.review-prices input { width: 100%; min-height: 34px; padding: 7px 9px; border: 1px solid #e5e8e1; border-radius: 5px; background: #fdfdfb; color: #32372e; font-size: 10px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.review-note { margin: 8px 0 0; color: #a55e4f; font-size: 10px; }
 .user-id { max-width: 190px; }
 .table-footnote { margin: 14px 0 0; color: #92978b; font-size: 9px; }
 .moderation-card { padding: 15px 2px; border-bottom: 1px solid #edf0ea; }
@@ -219,6 +226,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .admin-layout.theme-dark .restore-button:hover { background: #303b31; }
 .admin-layout.theme-dark .status-pill { background: #303b31; color: #bdd2b3; }
 .admin-layout.theme-dark .status-pill.status-blocked { background: #3b302d; color: #e0b0a3; }
+.admin-layout.theme-dark .status-pill.status-pending { background: #3a3428; color: #e0c48f; }
+.admin-layout.theme-dark .review-prices label { color: #c4ccc0; }
+.admin-layout.theme-dark .review-prices input { border-color: #465047; background: #222824; color: #e0e5dc; }
+.admin-layout.theme-dark .review-note { color: #e0b0a3; }
 .admin-layout.theme-dark .alert-error { border-color: #61423d; background: #382d2a; color: #e3b2a5; }
 .admin-layout.theme-dark .alert-success { border-color: #3d5140; background: #2b382d; color: #c4d9ba; }
 .admin-layout.theme-dark .loading-bar { background: #39413a; }
@@ -235,6 +246,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 @media (max-width: 1100px) {
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .catalog-layout { grid-template-columns: 1fr; }
+  .review-prices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .book-form-card { max-width: none; }
 }
 @media (max-width: 760px) {

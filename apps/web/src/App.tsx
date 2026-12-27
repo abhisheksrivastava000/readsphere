@@ -536,7 +536,7 @@ function AppContent() {
             <Route path="/saved" element={<SavedPage />} />
             <Route path="/goals" element={<GoalsPage />} />
             <Route path="/notepad" element={<NotepadPage />} />
-            <Route path="/studio" element={<BookStudioPage onNotify={notify} onPublished={() => setCatalogTick((tick) => tick + 1)} />} />
+            <Route path="/studio" element={<BookStudioPage onNotify={notify} />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/membership" element={<SubscriptionPage onCheckout={setCheckoutRequest} />} />
             <Route path="/login" element={<Navigate to="/" replace />} />

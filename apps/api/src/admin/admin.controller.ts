@@ -21,6 +21,7 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { AdminService } from './admin.service';
 import { CreateBookDto } from './dto/create-book.dto';
+import { RejectStudioProjectDto, ReviewStudioProjectDto } from './dto/review-studio.dto';
 
 type AdminRequest = Request & { user: { id: string; email: string; role: Role } };
 
@@ -112,6 +113,29 @@ export class AdminController {
   @Delete('requests/:id')
   deleteRequest(@Param('id', ParseUUIDPipe) id: string, @Req() request: AdminRequest) {
     return this.adminService.deleteRequest(id, actorFrom(request));
+  }
+
+  @Get('studio')
+  listStudioProjects() {
+    return this.adminService.listStudioProjects();
+  }
+
+  @Post('studio/:id/approve')
+  approveStudioProject(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReviewStudioProjectDto,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.approveStudioProject(id, dto, actorFrom(request));
+  }
+
+  @Post('studio/:id/reject')
+  rejectStudioProject(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RejectStudioProjectDto,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.rejectStudioProject(id, dto.note, actorFrom(request));
   }
 
   @Get('audit-logs')

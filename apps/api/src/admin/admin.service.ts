@@ -11,7 +11,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
 import { convertCents } from '../payments/pricing';
 import { CreateBookDto } from './dto/create-book.dto';
+import { ReviewStudioProjectDto } from './dto/review-studio.dto';
 import { AuditService } from '../audit/audit.service';
+import { StudioService } from '../studio/studio.service';
 import { Express } from 'express';
 
 type AuditActor = { id?: string; email?: string; ip?: string };
@@ -21,6 +23,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookStorage: BookStorageService,
+    private readonly studio: StudioService,
     @Optional() private readonly audit?: AuditService,
   ) {}
 
@@ -292,6 +295,42 @@ export class AdminService {
       ip: actor?.ip,
     });
     return { success: true };
+  }
+
+  listStudioProjects() {
+    return this.studio.listForReview();
+  }
+
+  async approveStudioProject(id: string, dto: ReviewStudioProjectDto, actor?: AuditActor) {
+    const project = await this.studio.approveProject(id, dto);
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'studio.approve',
+      targetType: 'StudioProject',
+      targetId: id,
+      metadata: {
+        bookId: project.bookId,
+        priceCents: project.priceCents,
+        priceInrCents: project.priceInrCents,
+      },
+      ip: actor?.ip,
+    });
+    return project;
+  }
+
+  async rejectStudioProject(id: string, note: string | undefined, actor?: AuditActor) {
+    const project = await this.studio.rejectProject(id, note);
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'studio.reject',
+      targetType: 'StudioProject',
+      targetId: id,
+      metadata: { note: project.reviewNote },
+      ip: actor?.ip,
+    });
+    return project;
   }
 
   listAuditLogs() {

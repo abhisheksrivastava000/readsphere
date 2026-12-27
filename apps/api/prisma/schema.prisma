@@ -463,6 +463,7 @@ model ArticleComment {
 
 enum StudioProjectStatus {
   DRAFT
+  IN_REVIEW
   PUBLISHED
 }
 
@@ -485,6 +486,9 @@ model StudioProject {
   currency            String              @default("USD")
   status              StudioProjectStatus @default(DRAFT)
   bookId              String?
+  reviewNote          String              @default("")
+  submittedAt         DateTime?
+  reviewedAt          DateTime?
   createdAt           DateTime            @default(now())
   updatedAt           DateTime            @updatedAt
   user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)

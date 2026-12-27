@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
 import { BookStorageService } from '../storage/book-storage.service';
+import { StudioService } from '../studio/studio.service';
 
 describe('AdminService', () => {
   const prismaMock = {
@@ -18,7 +19,16 @@ describe('AdminService', () => {
     store: jest.fn(),
     remove: jest.fn(),
   };
-  const service = new AdminService(prismaMock as unknown as PrismaService, storageMock as unknown as BookStorageService);
+  const studioMock = {
+    listForReview: jest.fn(),
+    approveProject: jest.fn(),
+    rejectProject: jest.fn(),
+  };
+  const service = new AdminService(
+    prismaMock as unknown as PrismaService,
+    storageMock as unknown as BookStorageService,
+    studioMock as unknown as StudioService,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -57,6 +67,19 @@ describe('AdminService', () => {
       data: { isBlocked: true },
       select: { id: true, email: true, role: true, isBlocked: true },
     });
+  });
+
+  it('passes admin price overrides to the studio review flow', async () => {
+    studioMock.approveProject.mockResolvedValue({
+      bookId: 'book-1',
+      priceCents: 1299,
+      priceInrCents: 107900,
+    });
+
+    const result = await service.approveStudioProject('project-1', { priceCents: 1299, priceInrCents: 107900 });
+
+    expect(studioMock.approveProject).toHaveBeenCalledWith('project-1', { priceCents: 1299, priceInrCents: 107900 });
+    expect(result).toMatchObject({ bookId: 'book-1', priceCents: 1299 });
   });
 
   it('saves catalog details and prices as integer cents', async () => {

@@ -1677,10 +1677,10 @@ export function NotepadPage() {
   </div>;
 }
 
-type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; tagline: string; isbn: string; publishedAt: string | null; priceCents: number; priceInrCents: number; audiobookPriceCents: number | null; audiobookPriceInrCents: number | null; currency: string; status: 'DRAFT' | 'PUBLISHED'; bookId: string | null; createdAt: string; updatedAt: string };
+type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; tagline: string; isbn: string; publishedAt: string | null; priceCents: number; priceInrCents: number; audiobookPriceCents: number | null; audiobookPriceInrCents: number | null; currency: string; status: 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED'; bookId: string | null; reviewNote: string; submittedAt: string | null; reviewedAt: string | null; createdAt: string; updatedAt: string };
 type StudioVersionSummary = { id: string; title: string; wordCount: number; reason: string; createdAt: string };
 
-export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message: string) => void; onPublished?: () => void }) {
+export function BookStudioPage({ onNotify }: { onNotify?: (message: string) => void }) {
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1911,18 +1911,17 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
     setDetailsError('');
     try {
       await apiJson<StudioProject>('/me/studio/projects', { method: 'POST', body: JSON.stringify({ id, ...projectFields() }) });
-      const published = await apiJson<StudioProject>(`/me/studio/projects/${encodeURIComponent(id)}/publish`, { method: 'POST' });
-      setProjects((current) => [published, ...current.filter((project) => project.id !== published.id)]);
+      const submitted = await apiJson<StudioProject>(`/me/studio/projects/${encodeURIComponent(id)}/submit`, { method: 'POST' });
+      setProjects((current) => [submitted, ...current.filter((project) => project.id !== submitted.id)]);
       setError('');
       setDetailsOpen(false);
       if (writing) {
         setWriting(false);
         resetFields();
       }
-      onPublished?.();
-      onNotify?.(`“${published.title}” is now live in the store as an EPUB.`);
+      onNotify?.(`“${submitted.title}” is sent for review. An admin checks it and sets the final price before it goes live.`);
     } catch (cause) {
-      const text = errorText(cause, 'Could not publish this book.');
+      const text = errorText(cause, 'Could not submit this book.');
       setDetailsError(text);
       setError(text);
       onNotify?.(text);
@@ -1984,7 +1983,8 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
       setRestoringId('');
     }
   };
-  const versionLabel = (reason: string) => reason === 'PUBLISH' ? 'Published' : reason === 'RESTORE' ? 'Restored' : reason === 'MANUAL' ? 'Saved by you' : 'Autosave';
+  const versionLabel = (reason: string) => reason === 'PUBLISH' ? 'Published' : reason === 'SUBMIT' ? 'Submitted for review' : reason === 'RESTORE' ? 'Restored' : reason === 'MANUAL' ? 'Saved by you' : 'Autosave';
+  const statusLabel = (status: StudioProject['status']) => status === 'PUBLISHED' ? 'In store' : status === 'IN_REVIEW' ? 'In review' : 'Draft';
   const removeProject = async (project: StudioProject) => {
     if (!window.confirm('Delete this draft?')) return;
     try {
@@ -1995,16 +1995,16 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
       setError(errorText(cause, 'Could not delete this draft.'));
     }
   };
-  return <div className="listing-page feature-page"><PageIntro label="EPUB BOOK STUDIO" title="Book Studio" description="Write your book in EPUB format. Add the book details and publish your EPUB directly to the store." />
+  return <div className="listing-page feature-page"><PageIntro label="EPUB BOOK STUDIO" title="Book Studio" description="Write your book in EPUB format. Add the book details and submit it for admin review. An admin sets the final price and publishes it to the store." />
     {error && <p className="login-error" role="alert">{error}</p>}
-    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} epubMode titlePlaceholder="Book title" subtitlePlaceholder="Add a subtitle (optional)..." bodyPlaceholder="Chapter 1" secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onDetails={() => { void openDetailsFromEditor(); }} onContinue={(event) => { event.preventDefault(); void openDetailsFromEditor(); }} onExport={() => { void exportFromEditor(); }} onHistory={() => { void openHistory(); }} exportLabel="Export EPUB" continueLabel="Publish to store" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">EPUB · {project.status}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<span className="studio-meta-line">EPUB · {project.priceCents > 0 || project.priceInrCents > 0 ? formatDualMoney(project.priceCents, project.priceInrCents) : 'Price not set'} · {project.genre || 'Genre not set'}{project.description ? '' : ' · Details needed'}</span><div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish to store'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link><button className="note-export" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Publishing…' : 'Publish changes'}</button></>}<button className="note-export" disabled={exporting} onClick={() => { void downloadProjectEpub(project.id, project.title); }}>{exporting ? 'Preparing EPUB…' : 'Export EPUB'}</button>{project.status === 'DRAFT' && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start an EPUB manuscript. Your draft saves as you write. Fill in the book details and price before you publish it to the store.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
+    {writing ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} epubMode titlePlaceholder="Book title" subtitlePlaceholder="Add a subtitle (optional)..." bodyPlaceholder="Chapter 1" secondaryLabel="Save draft" onSecondary={() => { void saveDraftAndClose(); }} onCancel={() => { void saveDraftAndClose(); }} onDetails={() => { void openDetailsFromEditor(); }} onContinue={(event) => { event.preventDefault(); void openDetailsFromEditor(); }} onExport={() => { void exportFromEditor(); }} onHistory={() => { void openHistory(); }} exportLabel="Export EPUB" continueLabel="Submit for review" /> : loading ? <p>Loading your writing projects…</p> : <><div className="feature-toolbar"><span>{projects.length} writing {projects.length === 1 ? 'project' : 'projects'}</span><button className="button button-dark" onClick={startNew}><Icon name="plus" size={16} /> Start a book</button></div>{projects.length ? <div className="note-grid">{projects.map((project, index) => <article className="studio-project" key={project.id}><span className="eyebrow">EPUB · {statusLabel(project.status)}</span><BookCover book={books[index % books.length]} /><h3>{project.title}</h3><span>{project.body.split(/\s+/).filter(Boolean).length} words · {new Date(project.updatedAt).toLocaleDateString()}</span>{project.authors?.length ? <span>By {project.authors.join(', ')}</span> : null}<span className="studio-meta-line">EPUB · {project.priceCents > 0 || project.priceInrCents > 0 ? formatDualMoney(project.priceCents, project.priceInrCents) : 'Price not set'} · {project.genre || 'Genre not set'}{project.description ? '' : ' · Details needed'}</span>{project.reviewNote && <span className="studio-review-note">Admin note: {project.reviewNote}</span>}<div className="studio-actions"><button className="note-export" onClick={() => openProject(project)}>{project.status === 'PUBLISHED' ? 'Edit book' : 'Continue writing'}</button>{project.status === 'DRAFT' ? <button className="note-export studio-publish" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Submitting…' : 'Submit for review'}</button> : <><Link className="note-export" to={`/book/${project.bookId}`}>View in store ↗</Link>{project.status === 'IN_REVIEW' ? <span className="note-export studio-in-review">Waiting for review</span> : <button className="note-export" disabled={publishing} onClick={() => openDetailsForProject(project)}>{publishing ? 'Submitting…' : 'Submit changes'}</button>}</>}<button className="note-export" disabled={exporting} onClick={() => { void downloadProjectEpub(project.id, project.title); }}>{exporting ? 'Preparing EPUB…' : 'Export EPUB'}</button>{project.status !== 'PUBLISHED' && !project.bookId && <button className="note-export" onClick={() => void removeProject(project)}>Delete</button>}</div></article>)}</div> : <div className="studio-empty"><span className="studio-decoration"><Icon name="book" size={32} /></span><h2>There is a book in you.</h2><p>Start an EPUB manuscript. Your draft saves as you write. Fill in the book details and price before you publish it to the store.</p><button className="button button-dark" onClick={startNew}>Start your first draft <span>↗</span></button></div>}</>}
     {detailsOpen && <div className="studio-details-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !publishing) setDetailsOpen(false); }}>
       <section className="studio-details-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-details-title">
         <div className="studio-details-head">
           <div>
             <span className="eyebrow">EPUB BOOK DETAILS</span>
             <h2 id="studio-details-title">Tell readers about your book</h2>
-            <p>Fill in every detail before publishing. These are the same details the admin upload form asks for.</p>
+            <p>Fill in every detail before you submit. An admin checks the book and sets the final price before it goes live.</p>
           </div>
           <button type="button" className="studio-details-close" aria-label="Close book details" disabled={publishing} onClick={() => setDetailsOpen(false)}>×</button>
         </div>
@@ -2026,11 +2026,11 @@ export function BookStudioPage({ onNotify, onPublished }: { onNotify?: (message:
             <label>Audiobook price (USD)<input type="number" min="0.01" max="999999" step="0.01" value={audiobookPrice} onChange={(event) => setAudiobookPrice(event.target.value)} placeholder="Leave blank if there is no audiobook" /></label>
             <label>Audiobook price (INR)<input type="number" min="0.01" max="999999" step="0.01" value={audiobookPriceInr} onChange={(event) => setAudiobookPriceInr(event.target.value)} placeholder="Leave blank if there is no audiobook" /><small>Optional. Set both audiobook prices or leave both blank.</small></label>
           </div>
-          <p className="studio-epub-ready">▤ Your manuscript will be packaged as a real <strong>.epub</strong> file and published to the store when you press publish.</p>
+          <p className="studio-epub-ready">▤ An admin turns your manuscript into a real <strong>.epub</strong> file and publishes it to the store with the prices you set, or with the admin's final price.</p>
           {detailsError && <p className="studio-details-error" role="alert">{detailsError}</p>}
           <div className="studio-details-actions">
             <button type="button" className="button button-outline" disabled={publishing} onClick={() => setDetailsOpen(false)}>Cancel</button>
-            <button type="submit" className="button button-dark" disabled={publishing}>{publishing ? 'Building EPUB…' : 'Publish EPUB to store'}</button>
+            <button type="submit" className="button button-dark" disabled={publishing}>{publishing ? 'Submitting…' : 'Submit for review'}</button>
           </div>
         </form>
       </section>

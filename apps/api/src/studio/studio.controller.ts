@@ -53,8 +53,8 @@ export class StudioController {
     return this.studio.restoreVersion(req.user.id, id, versionId);
   }
 
-  @Post('projects/:id/publish')
-  publishProject(@Req() req: AuthedRequest, @Param('id') id: string) {
-    return this.studio.publishProject(req.user.id, id);
+  @Post('projects/:id/submit')
+  submitProject(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.studio.submitProject(req.user.id, id);
   }
 }
