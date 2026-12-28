@@ -15,6 +15,7 @@ import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
 import { AiModule } from './ai/ai.module';
 import { DiscoveryModule } from './discovery/discovery.module';
+import { WhiteboardModule } from './whiteboard/whiteboard.module';
 import { UsageModule } from './usage/usage.module';
 import { AuditModule } from './audit/audit.module';
 import { HealthModule } from './health/health.module';
@@ -40,6 +41,7 @@ import { LoggingInterceptor } from './common/logging.interceptor';
     PaymentsModule,
     AiModule,
     DiscoveryModule,
+    WhiteboardModule,
   ],
   controllers: [],
   providers: [{ provide: APP_INTERCEPTOR, useClass: LoggingInterceptor }],

@@ -121,6 +121,23 @@ Drafts (`status: "DRAFT"`) can be saved with an empty or partial body. Publishin
 | `POST` | `/space/authors/:id/follow` | Toggle follow. Returns `{ following, followerCount }`. |
 | `GET` | `/space/me/activity` | Own posts, liked posts, comments, followers, and following counts. |
 
+## Whiteboards (Protected)
+
+A whiteboard is a free canvas saved per user. Elements are validated on the server and stored as JSON.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/me/whiteboards` | List your boards, newest first: `{ id, title, elementCount, shared, createdAt, updatedAt }`. |
+| `POST` | `/me/whiteboards` | Create a board. Body: `{ "title"?: string, "elements"?: WhiteboardElement[], "appState"?: { "background"?: "#rrggbb", "grid"?: boolean } }`. Returns the full board. |
+| `GET` | `/me/whiteboards/:id` | Open one of your boards with `elements`, `appState` and `shareToken`. |
+| `PUT` | `/me/whiteboards/:id` | Save the board. Body accepts any of `title`, `elements`, `appState`. A full save replaces `elements`. |
+| `DELETE` | `/me/whiteboards/:id` | Delete one of your boards. |
+| `POST` | `/me/whiteboards/:id/share` | Turn on the read-only link and return `{ shareToken, shared: true }`. Calling it again keeps the same token. |
+| `DELETE` | `/me/whiteboards/:id/share` | Turn off the read-only link. |
+| `GET` | `/whiteboards/shared/:token` | Public. Return the shared board `{ title, elements, appState, updatedAt }` without owner data. |
+
+Supported element types: `rect`, `diamond`, `ellipse`, `arrow`, `line`, `draw`, `text`, `image`. A board holds up to 2000 elements and 2 MB of JSON. Each element keeps a known set of fields (`id`, `type`, `x`, `y`, `width`, `height`, `angle`, `strokeColor`, `backgroundColor`, `fillStyle`, `strokeWidth`, `strokeStyle`, `opacity`, `roughness`, `seed`, plus `text`/`fontSize`/`fontFamily` for text, normalized `points` for lines and free draw, and `src`/`name` for images). Unknown fields are removed. Image sources must be files uploaded through `POST /space/media`. Angles are radians and points are in the 0–1 range.
+
 ## Book Studio (Protected)
 
 All `/me/studio` endpoints require a bearer access token. Projects store private book drafts.
@@ -148,7 +165,7 @@ AI and audio requests use per-user usage caps and return `429` when a limit is r
 |--------|----------|-------------|
 | `POST` | `/search/story` | Body `{ "query": string }`. Sends the catalog and query to OpenRouter and returns `{ mode, items: [{ bookId, reason }], message? }`. Falls back to local catalog matching when OpenRouter is not configured or fails. |
 | `GET` | `/search/recommendations` | Returns up to four `{ mode, items: [{ bookId, reason }] }` recommendations from the reader's library, rentals, reading progress, ratings and genres. Unread readers get catalog picks. |
-| `GET` | `/dictionary/:word` | Looks up one English word. Returns `{ word, pronunciation, part, meaning, example, synonyms, source }`. Uses `DICTIONARY_API_URL` with a 24-hour in-memory cache and demo-word fallback. |
+| `GET` | `/dictionary/:word` | Looks up one English word on the web. Returns `{ word, pronunciation, part, meaning, example, synonyms, source, sources, searchUrl }`. `source` is `google` when `GOOGLE_SEARCH_API_KEY` and `GOOGLE_SEARCH_CX` are set, `web` when `OPENROUTER_API_KEY` is set (OpenRouter web search), `provider` from `DICTIONARY_API_URL`, or `fallback` for the built-in demo words. Results are cached in memory for 24 hours. |
 | `POST` | `/ai/ask` | Book companion answer for a selected passage. Body `{ "context": string (max 6000), "question": string (max 1000) }`. Returns `{ answer }`. Requires `OPENROUTER_API_KEY`. |
 | `GET` | `/ai/books/:bookId/chat` | Returns the reader's saved chat for one book and their saved reading progress. Each message has `role`, `body`, `citations` and `createdAt`. |
 | `POST` | `/ai/books/:bookId/chat` | Body `{ "message": string (max 2000), "spoilerSafe"?: boolean }`. Saves the question and answer, and returns the two new messages. Spoiler-safe mode (default) limits the context to the saved reading position. Citations list the source page, section, saved passage or book details used. Full book text is used only when the reader has access to the book. |

@@ -6,6 +6,9 @@ import { Icon } from '../components/Icon';
 import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { formatDualMoney } from '../utils/pricing';
+import { fitCamera, renderBoard, requestImage, type BoardAppState, type BoardElement } from '../whiteboard/engine';
+import { WhiteboardPreview } from '../whiteboard/WhiteboardPreview';
+import { DictionaryResult, type DictionaryEntry } from '../components/DictionaryResult';
 
 type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
 export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean; locked?: boolean; lockReason?: 'subscription' | 'purchase' | null; hasFirewall?: boolean; priceCents?: number; priceInrCents?: number; currency?: string };
@@ -100,6 +103,21 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   return result;
 }
 
+function getEmbeddedWhiteboardIds(body: string) {
+  const ids: string[] = [];
+  const pattern = /^:::whiteboard\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/gim;
+  let match = pattern.exec(body);
+  while (match) {
+    if (!ids.includes(match[1])) ids.push(match[1]);
+    match = pattern.exec(body);
+  }
+  return ids;
+}
+
+function notePreviewText(body: string) {
+  return body.replace(/^:::whiteboard\s+[0-9a-f-]{36}\s*\n:::\s*$/gim, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function MarkdownBody({ body }: { body: string }) {
   const [pollVotes, setPollVotes] = useState<Record<string, string>>({});
   const lines = body.split('\n');
@@ -111,6 +129,14 @@ export function MarkdownBody({ body }: { body: string }) {
     if (/^:::freewall\s*$/i.test(line.trim())) {
       blocks.push(<div className="markdown-firewall" key={`firewall-line-${index}`}><span>▢ Firewall · Paid content below</span></div>);
       index += 1;
+      continue;
+    }
+    const boardEmbed = /^:::whiteboard\s+([0-9a-f-]{36})\s*$/i.exec(line.trim());
+    if (boardEmbed) {
+      index += 1;
+      while (index < lines.length && lines[index].trim() !== ':::') index += 1;
+      index += 1;
+      blocks.push(<WhiteboardPreview key={`whiteboard-${index}`} boardId={boardEmbed[1]} height={240} showHeader linkState={{ from: '/notepad' }} />);
       continue;
     }
     const widget = /^:::(poll|prediction|freewall|math|align|pullquote|callout)\s*(.*)$/.exec(line);
@@ -300,6 +326,8 @@ export function RichEditor({
   onHistory,
   settings: settingsProp,
   onSettingsChange,
+  onAddWhiteboard,
+  renderEmbeds,
 }: {
   title: string;
   subtitle: string;
@@ -326,6 +354,8 @@ export function RichEditor({
   onHistory?: () => void;
   settings?: PostSettings;
   onSettingsChange?: (patch: Partial<PostSettings>) => void;
+  onAddWhiteboard?: (noteTitle: string) => Promise<string | null>;
+  renderEmbeds?: (body: string, actions: { removeWhiteboard: (boardId: string) => void }) => ReactNode;
 }) {
   const [previewing, setPreviewing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -383,6 +413,7 @@ export function RichEditor({
   const [socialEditing, setSocialEditing] = useState(false);
   const [seoOpen, setSeoOpen] = useState(false);
   const [editorError, setEditorError] = useState('');
+  const [addingWhiteboard, setAddingWhiteboard] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<'image' | 'gallery' | 'audio' | 'video' | 'attachment'>('attachment');
   const textArea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -474,6 +505,45 @@ export function RichEditor({
       textarea?.focus();
       textarea?.setSelectionRange(start + text.length, start + text.length);
     });
+  };
+
+  const addWhiteboardEmbed = async () => {
+    if (!onAddWhiteboard || addingWhiteboard) return;
+    setAddingWhiteboard(true);
+    try {
+      const id = await onAddWhiteboard(title);
+      if (!id) return;
+      const token = `:::whiteboard ${id}\n:::`;
+      const textarea = textArea.current;
+      const start = textarea?.selectionStart ?? body.length;
+      const end = textarea?.selectionEnd ?? body.length;
+      const before = body.slice(0, start).replace(/\s+$/, '');
+      const after = body.slice(end).replace(/^\s+/, '');
+      const next = `${before ? `${before}\n\n` : ''}${token}${after ? `\n\n${after}` : ''}`;
+      updateBody(next);
+      setEditorError('');
+      window.requestAnimationFrame(() => {
+        textarea?.focus();
+        const caret = (before ? before.length + 2 : 0) + token.length;
+        textarea?.setSelectionRange(caret, caret);
+        window.setTimeout(() => {
+          document.querySelector(`.note-board-embed[data-board-id="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 80);
+      });
+    } catch (cause) {
+      setEditorError(cause instanceof Error ? cause.message : 'Could not add a whiteboard. Try again.');
+    } finally {
+      setAddingWhiteboard(false);
+    }
+  };
+
+  const removeEmbeddedWhiteboard = (boardId: string) => {
+    const lines = body.split('\n');
+    const index = lines.findIndex((line) => line.trim() === `:::whiteboard ${boardId}`);
+    if (index === -1) return;
+    const end = index + 1 < lines.length && lines[index + 1].trim() === ':::' ? index + 2 : index + 1;
+    lines.splice(index, end - index);
+    updateBody(lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, ''));
   };
 
   const applyStyle = (style: string) => {
@@ -1187,6 +1257,11 @@ export function RichEditor({
           </div>
           <button type="button" onClick={openAudioDialog} aria-label="Audio" title="Insert audio"><ToolbarIcon name="audio" /></button>
           <button type="button" onClick={openVideoDialog} aria-label="Video" title="Insert video"><ToolbarIcon name="video" /></button>
+          {onAddWhiteboard && (
+            <button type="button" className="toolbar-whiteboard" onClick={() => void addWhiteboardEmbed()} disabled={addingWhiteboard} aria-label="Add whiteboard" title="Add a whiteboard inside this note">
+              <Icon name="board" size={17} /><span>{addingWhiteboard ? 'Adding…' : 'Add whiteboard'}</span>
+            </button>
+          )}
           <div className="toolbar-more-wrap">
             <button ref={quoteTrigger} type="button" onClick={toggleQuoteMenu} aria-label="Quote" title="Quote" aria-haspopup="menu" aria-expanded={quoteMenuOpen}><ToolbarIcon name="quote" /></button>
             {quoteMenuOpen && <div className="toolbar-more-menu toolbar-quote-menu" role="menu" aria-label="Quote options" style={quoteMenuPos}>
@@ -1272,6 +1347,7 @@ export function RichEditor({
               <button type="button" className="author-add" aria-label="Add author" title="Add author" onClick={() => setAuthorInputOpen(true)}>+</button>
             </div>
             <textarea ref={textArea} className="rich-editor-body" aria-label="Article body" placeholder={bodyPlaceholder || 'Start writing...'} value={body} style={{ fontSize }} onChange={(event) => updateBody(event.target.value, true)} onKeyDown={handleBodyKeyDown} />
+            {renderEmbeds && <div className="note-embeds">{renderEmbeds(body, { removeWhiteboard: removeEmbeddedWhiteboard })}</div>}
           </div>
         )}
         <input ref={fileInput} className="editor-file-input" type="file" onChange={(event) => { void attachFile(event); }} />
@@ -1603,10 +1679,87 @@ export function GoalsPage() {
   </div>;
 }
 
+type ScribbleSummary = { id: string; title: string; elementCount: number; shared: boolean; createdAt: string; updatedAt: string };
+
+function ScribbleThumbnail({ board, preview }: { board: ScribbleSummary; preview: boolean }) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [detail, setDetail] = useState<{ elements: BoardElement[]; appState: BoardAppState } | null>(null);
+  const [width, setWidth] = useState(0);
+  const [imageTick, setImageTick] = useState(0);
+  const shouldLoad = preview && board.elementCount > 0;
+  useEffect(() => {
+    if (!shouldLoad) return;
+    let active = true;
+    apiJson<{ elements: BoardElement[]; appState: BoardAppState | null }>(`/me/whiteboards/${encodeURIComponent(board.id)}`)
+      .then((data) => { if (active) setDetail({ elements: data.elements ?? [], appState: data.appState ?? { background: '#ffffff', grid: false } }); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [board.id, shouldLoad]);
+  useEffect(() => {
+    const node = frameRef.current;
+    if (!node) return;
+    const update = () => setWidth(Math.max(1, Math.round(node.clientWidth)));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !detail || !shouldLoad || width < 2 || detail.elements.length === 0) return;
+    const height = 110;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const background = detail.appState.background === 'transparent' ? '#ffffff' : detail.appState.background;
+    const camera = fitCamera(detail.elements, width, height, 10);
+    renderBoard(context, detail.elements, camera, { width, height, background, grid: false });
+    for (const element of detail.elements) {
+      if (element.type === 'image' && element.src) requestImage(element.src, () => setImageTick((tick) => tick + 1));
+    }
+  }, [detail, shouldLoad, width, imageTick]);
+  const hasPreview = shouldLoad && Boolean(detail && detail.elements.length > 0);
+  const background = detail?.appState.background;
+  const emptyLabel = board.elementCount === 0 ? 'Empty scribble' : !shouldLoad ? 'Scribble preview' : detail ? 'Empty scribble' : 'Loading preview…';
+  return (
+    <div className={`note-scribble-preview${hasPreview ? ' has-canvas' : ''}`} ref={frameRef} style={{ background: hasPreview && background && background !== 'transparent' ? background : undefined }}>
+      {hasPreview ? <canvas ref={canvasRef} aria-hidden="true" /> : <span className="note-scribble-empty"><Icon name="board" size={22} /><span>{emptyLabel}</span></span>}
+    </div>
+  );
+}
+
+function NoteBoardEmbeds({ body, onRemove }: { body: string; onRemove: (boardId: string) => void }) {
+  const ids = getEmbeddedWhiteboardIds(body);
+  if (!ids.length) return null;
+  return (
+    <>
+      {ids.map((id, index) => (
+        <section className="note-board-embed" key={id} data-board-id={id}>
+          <div className="note-board-embed-head">
+            <span className="eyebrow"><Icon name="board" size={15} /> Whiteboard {index + 1} in this note</span>
+            <span className="note-board-embed-actions">
+              <a href={`/whiteboard/${id}`} target="_blank" rel="noreferrer">Open full view ↗</a>
+              <button type="button" onClick={() => onRemove(id)} title="Removes the whiteboard from this note. It stays in Scribbles.">Remove from note</button>
+            </span>
+          </div>
+          <iframe className="note-board-frame" title={`Whiteboard ${index + 1} in this note`} src={`/embed/whiteboard/${id}`} />
+        </section>
+      ))}
+    </>
+  );
+}
+
 export function NotepadPage() {
+  const navigate = useNavigate();
   const [notes, setNotes] = useState<NoteEntry[]>([]);
+  const [boards, setBoards] = useState<ScribbleSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [creatingScribble, setCreatingScribble] = useState(false);
   const [active, setActive] = useState<string | 'new' | null>(null);
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -1615,15 +1768,29 @@ export function NotepadPage() {
   const activeIdRef = useRef<string | null>(null);
   useEffect(() => {
     let mounted = true;
-    apiJson<NoteEntry[]>('/me/notes')
-      .then((list) => { if (mounted) { setNotes(list); setError(''); } })
-      .catch((cause: unknown) => { if (mounted) setError(errorText(cause, 'Could not load your notes.')); })
+    Promise.all([apiJson<NoteEntry[]>('/me/notes'), apiJson<ScribbleSummary[]>('/me/whiteboards')])
+      .then(([noteList, boardList]) => { if (mounted) { setNotes(noteList); setBoards(boardList); setError(''); } })
+      .catch((cause: unknown) => { if (mounted) setError(errorText(cause, 'Could not load your notes and scribbles.')); })
       .finally(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; };
   }, []);
   const resetEditor = () => { setActive(null); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); activeIdRef.current = null; };
   const openNew = () => { activeIdRef.current = null; setActive('new'); setTitle(''); setSubtitle(''); setBody(''); setAuthors([]); };
   const openNote = (note: NoteEntry) => { activeIdRef.current = note.id; setActive(note.id); setTitle(note.title); setSubtitle(note.subtitle ?? ''); setBody(note.body); setAuthors(note.authors ?? []); };
+  const openScribble = (board: ScribbleSummary) => { navigate(`/whiteboard/${board.id}`, { state: { from: '/notepad' } }); };
+  const createScribble = async () => {
+    if (creatingScribble) return;
+    setCreatingScribble(true);
+    try {
+      const created = await apiJson<{ id: string }>('/me/whiteboards', { method: 'POST', body: JSON.stringify({ title: 'Untitled scribble' }) });
+      setError('');
+      navigate(`/whiteboard/${created.id}`, { state: { from: '/notepad' } });
+    } catch (cause) {
+      setError(errorText(cause, 'Could not start a scribble.'));
+    } finally {
+      setCreatingScribble(false);
+    }
+  };
   const persistNote = async () => {
     if (!title.trim() && !subtitle.trim() && !body.trim()) return;
     const saved = await apiJson<NoteEntry>('/me/notes', {
@@ -1663,18 +1830,114 @@ export function NotepadPage() {
     resetEditor();
   };
   const removeNote = async (id: string) => {
-    if (!window.confirm('Delete this note?')) return;
+    const note = notes.find((item) => item.id === id);
+    const embedded = note ? getEmbeddedWhiteboardIds(note.body) : [];
+    const referencedElsewhere = new Set(notes.filter((item) => item.id !== id).flatMap((item) => getEmbeddedWhiteboardIds(item.body)));
+    const boardsToDelete = embedded.filter((boardId) => !referencedElsewhere.has(boardId));
+    const message = boardsToDelete.length
+      ? `Delete this note and its ${boardsToDelete.length === 1 ? 'whiteboard' : 'whiteboards'}? This cannot be undone.`
+      : 'Delete this note?';
+    if (!window.confirm(message)) return;
     try {
       await apiJson(`/me/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await Promise.all(boardsToDelete.map((boardId) => apiJson(`/me/whiteboards/${encodeURIComponent(boardId)}`, { method: 'DELETE' }).catch(() => undefined)));
       setNotes((current) => current.filter((note) => note.id !== id));
+      if (boardsToDelete.length) setBoards((current) => current.filter((item) => !boardsToDelete.includes(item.id)));
     } catch (cause) {
       setError(errorText(cause, 'Could not delete the note.'));
     }
   };
-  return <div className="listing-page feature-page"><PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private drafts and ideas, saved as simple Markdown to your account. Half-written notes are kept as drafts automatically." />
-    {error && <p className="login-error" role="alert">{error}</p>}
-    {active !== null ? <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} onCancel={() => { void closeEditor(); }} onContinue={(event) => { void saveNote(event); }} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" /> : loading ? <p>Loading your notes…</p> : <><div className="feature-toolbar"><span>{notes.length} private {notes.length === 1 ? 'note' : 'notes'}</span><button className="button button-dark" onClick={openNew}><Icon name="plus" size={16} /> New note</button></div>{notes.length ? <div className="note-grid">{notes.map((note) => <article className="note-card" key={note.id}><button className="note-card-open" onClick={() => openNote(note)}><span className="eyebrow">MARKDOWN NOTE · {new Date(note.updatedAt).toLocaleDateString()}</span><strong>{note.title}</strong><span>{note.body.slice(0, 130) || 'An empty page, ready for an idea.'}</span></button><button className="note-export" onClick={() => downloadMarkdown(note.title, `# ${note.title}${note.subtitle ? `\n\n${note.subtitle}` : ''}\n\n${note.body}`)}>Export .md</button><button className="note-export" onClick={() => void removeNote(note.id)}>Delete</button></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="pen" size={24} /></span><h2>A quiet place for your thoughts</h2><p>Start a private note. Nothing here is published.</p><button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button></div>}</>}
-  </div>;
+  const removeScribble = async (board: ScribbleSummary) => {
+    if (!window.confirm('Delete this scribble? This cannot be undone.')) return;
+    try {
+      await apiJson(`/me/whiteboards/${encodeURIComponent(board.id)}`, { method: 'DELETE' });
+      setBoards((current) => current.filter((item) => item.id !== board.id));
+    } catch (cause) {
+      setError(errorText(cause, 'Could not delete the scribble.'));
+    }
+  };
+  const addWhiteboardToNote = async (noteTitle: string) => {
+    const boardTitle = `${(noteTitle.trim() || 'Untitled note').slice(0, 100)} · whiteboard`;
+    const created = await apiJson<{ id: string }>('/me/whiteboards', { method: 'POST', body: JSON.stringify({ title: boardTitle }) });
+    const now = new Date().toISOString();
+    setBoards((current) => [{ id: created.id, title: boardTitle, elementCount: 0, shared: false, createdAt: now, updatedAt: now }, ...current]);
+    return created.id;
+  };
+  const embeddedIds = new Set(notes.flatMap((note) => getEmbeddedWhiteboardIds(note.body)));
+  const standaloneBoards = boards.filter((board) => !embeddedIds.has(board.id));
+  const entries = [
+    ...notes.map((note) => ({ kind: 'note' as const, id: note.id, updatedAt: note.updatedAt, note })),
+    ...standaloneBoards.map((board) => ({ kind: 'scribble' as const, id: board.id, updatedAt: board.updatedAt, board })),
+  ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  const previewIds = new Set(entries.filter((entry) => entry.kind === 'scribble').slice(0, 12).map((entry) => entry.id));
+  const countSummary = `${notes.length} ${notes.length === 1 ? 'note' : 'notes'} · ${standaloneBoards.length} ${standaloneBoards.length === 1 ? 'scribble' : 'scribbles'}`;
+  return (
+    <div className="listing-page feature-page">
+      <PageIntro label="JUST FOR YOU" title="Personal notepad" description="Private notes and whiteboards, saved to your account. Write Markdown, add a whiteboard inside any note, and draw on it as you think." />
+      {error && <p className="login-error" role="alert">{error}</p>}
+      {active !== null ? (
+        <RichEditor title={title} subtitle={subtitle} body={body} authors={authors} setTitle={setTitle} setSubtitle={setSubtitle} setBody={setBody} setAuthors={setAuthors} saveStatus={saveStatus} onCancel={() => { void closeEditor(); }} onContinue={(event) => { void saveNote(event); }} onExport={() => downloadMarkdown(title || 'note', `# ${title || 'Untitled note'}${subtitle ? `\n\n${subtitle}` : ''}\n\n${body}`)} continueLabel="Save note" onAddWhiteboard={addWhiteboardToNote} renderEmbeds={(currentBody, actions) => <NoteBoardEmbeds body={currentBody} onRemove={actions.removeWhiteboard} />} />
+      ) : loading ? (
+        <p>Loading your notes…</p>
+      ) : (
+        <>
+          <div className="feature-toolbar">
+            <span>{countSummary}</span>
+            <div className="note-toolbar-actions">
+              <button className="button button-outline" type="button" onClick={() => void createScribble()} disabled={creatingScribble}><Icon name="board" size={16} /> {creatingScribble ? 'Starting scribble…' : 'Add new scribble'}</button>
+              <button className="button button-dark" type="button" onClick={openNew}><Icon name="plus" size={16} /> Add new note</button>
+            </div>
+          </div>
+          {entries.length ? (
+            <div className="note-grid">
+              {entries.map((entry) => {
+                if (entry.kind === 'note') {
+                  const noteBoards = getEmbeddedWhiteboardIds(entry.note.body);
+                  return (
+                    <article className="note-card" key={`note-${entry.id}`}>
+                      <button className="note-card-open" onClick={() => openNote(entry.note)}>
+                        <span className="eyebrow">MARKDOWN NOTE · {new Date(entry.note.updatedAt).toLocaleDateString()}{noteBoards.length ? ` · ${noteBoards.length} ${noteBoards.length === 1 ? 'whiteboard' : 'whiteboards'}` : ''}</span>
+                        <strong>{entry.note.title}</strong>
+                        {noteBoards.length > 0 && <div className="note-card-boards"><WhiteboardPreview boardId={noteBoards[0]} height={90} /></div>}
+                        <span>{notePreviewText(entry.note.body).slice(0, 130) || (noteBoards.length ? 'A whiteboard inside a note.' : 'An empty page, ready for an idea.')}</span>
+                      </button>
+                      <div className="note-card-actions">
+                        <button className="note-export" onClick={() => downloadMarkdown(entry.note.title, `# ${entry.note.title}${entry.note.subtitle ? `\n\n${entry.note.subtitle}` : ''}\n\n${entry.note.body}`)}>Export .md</button>
+                        <button className="note-export" onClick={() => void removeNote(entry.id)}>Delete</button>
+                      </div>
+                    </article>
+                  );
+                }
+                return (
+                  <article className="note-card note-card-scribble" key={`scribble-${entry.id}`}>
+                    <button className="note-card-open note-scribble-open" onClick={() => openScribble(entry.board)}>
+                      <span className="eyebrow">SCRIBBLE · {new Date(entry.board.updatedAt).toLocaleDateString()} · {entry.board.elementCount} {entry.board.elementCount === 1 ? 'element' : 'elements'}</span>
+                      <strong>{entry.board.title || 'Untitled scribble'}</strong>
+                      <ScribbleThumbnail board={entry.board} preview={previewIds.has(entry.id)} />
+                    </button>
+                    <div className="note-card-actions">
+                      <button className="note-export" onClick={() => openScribble(entry.board)}>Open whiteboard</button>
+                      <button className="note-export" onClick={() => void removeScribble(entry.board)}>Delete</button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <span className="empty-icon"><Icon name="pen" size={24} /></span>
+              <h2>A quiet place for your thoughts</h2>
+              <p>Start a private note or a scribble. Nothing here is published.</p>
+              <div className="note-toolbar-actions note-empty-actions">
+                <button className="button button-dark" onClick={openNew}>Write a note <span>↗</span></button>
+                <button className="button button-outline" type="button" onClick={() => void createScribble()} disabled={creatingScribble}><Icon name="board" size={16} /> Start a scribble</button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 type StudioProject = { id: string; title: string; subtitle: string; body: string; authors: string[]; genre: string; description: string; tagline: string; isbn: string; publishedAt: string | null; priceCents: number; priceInrCents: number; audiobookPriceCents: number | null; audiobookPriceInrCents: number | null; currency: string; status: 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED'; bookId: string | null; reviewNote: string; submittedAt: string | null; reviewedAt: string | null; createdAt: string; updatedAt: string };
@@ -2785,22 +3048,12 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
   </main>;
 }
 
-type DictionaryLookup = {
-  word: string;
-  pronunciation: string;
-  part: string;
-  meaning: string;
-  example: string;
-  synonyms: string[];
-  source: 'provider' | 'fallback';
-};
-
 const DICTIONARY_DEMO_WORDS = ['quiet', 'island', 'promise', 'belonging'];
 
 export function DictionaryPage() {
   const [word, setWord] = useState('');
   const [query, setQuery] = useState('');
-  const [result, setResult] = useState<DictionaryLookup | null>(null);
+  const [result, setResult] = useState<DictionaryEntry | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -2815,7 +3068,7 @@ export function DictionaryPage() {
     setLoading(true);
     setError('');
     try {
-      const entry = await apiJson<DictionaryLookup>(`/dictionary/${encodeURIComponent(term)}`);
+      const entry = await apiJson<DictionaryEntry>(`/dictionary/${encodeURIComponent(term)}`);
       setResult(entry);
     } catch (cause) {
       setResult(null);
@@ -2825,10 +3078,10 @@ export function DictionaryPage() {
     }
   };
 
-  return <div className="listing-page feature-page"><PageIntro label="A WORD, IN CONTEXT" title="Dictionary" description="Look up a word, or select one while reading to see its meaning." />
+  return <div className="listing-page feature-page"><PageIntro label="A WORD, IN CONTEXT" title="Dictionary" description="Look up a word on the web, or select one while reading to see its definition, example and sources." />
     <form className="dictionary-search" onSubmit={(event) => { event.preventDefault(); void lookup(word); }}><Icon name="search" size={18} /><input autoFocus aria-label="Look up a word" value={word} onChange={(event) => setWord(event.target.value)} placeholder="Type a word to look up..." /><button className="dictionary-submit" type="submit" disabled={loading || !word.trim()}>{loading ? 'Looking…' : 'Look up'}</button><span>EN</span></form>
     {error && <p className="login-error dictionary-error" role="alert">{error}</p>}
-    {loading ? <div className="dictionary-loading" role="status">Looking up “{query}”…</div> : result ? <article className="dictionary-result"><span className="eyebrow">{result.source === 'provider' ? 'DICTIONARY · ENGLISH' : 'DEMO DICTIONARY · ENGLISH'}</span><h2>{result.word} <small>{result.pronunciation}</small></h2><span className="dictionary-part">{result.part}</span><p>{result.meaning}</p>{result.example && <blockquote>{result.example}</blockquote>}<div className="dictionary-extra"><span>Synonyms</span><p>{result.synonyms.length ? result.synonyms.join(', ') : 'No synonyms listed for this definition.'}</p></div></article> : word.trim() && !error ? <div className="empty-state dictionary-empty"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>Look up a word</h2><p>Press Enter or choose “Look up” to see its meaning.</p></div> : !error ? <div className="dictionary-hint-card"><span className="eyebrow">TRY A WORD</span><div>{DICTIONARY_DEMO_WORDS.map((item) => <button key={item} onClick={() => { setWord(item); void lookup(item); }}>{item}</button>)}</div></div> : null}
+    {loading ? <div className="dictionary-loading" role="status">Looking up “{query}” on the web…</div> : result ? <DictionaryResult entry={result} /> : word.trim() && !error ? <div className="empty-state dictionary-empty"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>Look up a word</h2><p>Press Enter or choose “Look up” to see its meaning.</p></div> : !error ? <div className="dictionary-hint-card"><span className="eyebrow">TRY A WORD</span><div>{DICTIONARY_DEMO_WORDS.map((item) => <button key={item} onClick={() => { setWord(item); void lookup(item); }}>{item}</button>)}</div></div> : null}
   </div>;
 }
 

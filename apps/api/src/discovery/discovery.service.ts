@@ -15,6 +15,9 @@ export type DiscoveryResult = {
   message?: string;
 };
 
+type DictionarySource = 'google' | 'web' | 'provider' | 'fallback';
+type DictionarySourceLink = { title: string; url: string };
+
 type DictionaryEntry = {
   word: string;
   pronunciation: string;
@@ -22,21 +25,37 @@ type DictionaryEntry = {
   meaning: string;
   example: string;
   synonyms: string[];
-  source: 'provider' | 'fallback';
+  source: DictionarySource;
+  sources: DictionarySourceLink[];
+  searchUrl: string;
 };
 
 type DictionaryApiEntry = {
   word?: string;
   phonetic?: string;
-  phonetics?: { text?: string }[];
+  sourceUrl?: string;
+  phonetics?: { text?: string; sourceUrl?: string }[];
   meanings?: {
     partOfSpeech?: string;
     synonyms?: string[];
-    definitions?: { definition?: string; example?: string; synonyms?: string[] }[];
+    definitions?: { definition?: string; example?: string; synonyms?: string[]; sourceUrl?: string }[];
   }[];
 };
 
-const DEMO_WORDS: Record<string, Omit<DictionaryEntry, 'word' | 'source'>> = {
+type GoogleCseResponse = {
+  items?: { title?: string; link?: string; snippet?: string; displayLink?: string }[];
+};
+
+type OpenRouterDictionaryResponse = {
+  choices?: {
+    message?: {
+      content?: unknown;
+      annotations?: { type?: string; url_citation?: { url?: string; title?: string } }[];
+    };
+  }[];
+};
+
+const DEMO_WORDS: Record<string, Omit<DictionaryEntry, 'word' | 'source' | 'sources' | 'searchUrl'>> = {
   quiet: {
     pronunciation: '/ˈkwīət/',
     part: 'adjective',
@@ -250,32 +269,137 @@ export class DiscoveryService {
     const cached = this.dictionaryCache.get(word);
     if (cached && cached.expiresAt > Date.now()) return cached.entry;
 
-    const base = (this.config.get<string>('DICTIONARY_API_URL') || 'https://api.dictionaryapi.dev/api/v2/entries/en').replace(/\/+$/, '');
+    const searchEntry = (await this.googleSearchWord(word).catch(() => null))
+      ?? (await this.openRouterWord(word).catch(() => null));
+    if (searchEntry) return this.cacheWord(word, searchEntry);
+
+    let notFound = false;
+    const providerEntry = await this.dictionaryProviderWord(word).catch((error: unknown) => {
+      if (error instanceof NotFoundException) notFound = true;
+      return null;
+    });
+    if (providerEntry) return this.cacheWord(word, providerEntry);
+
+    const fallback = this.demoWord(word);
+    if (fallback) return this.cacheWord(word, fallback);
+    if (notFound) throw new NotFoundException(`No definition found for “${word}”.`);
+    throw new ServiceUnavailableException('Dictionary lookup is unavailable right now. Try again later.');
+  }
+
+  private async googleSearchWord(word: string): Promise<DictionaryEntry | null> {
+    const key = this.config.get<string>('GOOGLE_SEARCH_API_KEY')?.trim();
+    const cx = (this.config.get<string>('GOOGLE_SEARCH_CX') || this.config.get<string>('GOOGLE_CSE_ID') || '').trim();
+    if (!key || !cx) return null;
+    const params = new URLSearchParams({
+      key,
+      cx,
+      q: `define ${word} meaning`,
+      num: '5',
+      hl: 'en',
+      safe: 'active',
+    });
+    let response: Response;
     try {
-      const response = await fetch(`${base}/${encodeURIComponent(word)}`, {
+      response = await fetch(`https://www.googleapis.com/customsearch/v1?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(7_000),
+      });
+    } catch {
+      return null;
+    }
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as GoogleCseResponse | null;
+    const items = (payload?.items ?? []).filter((item) => normalizeSourceUrl(item.link) && cleanWebText(item.snippet, 700));
+    if (!items.length) return null;
+    const preferred = items.find((item) => /dictionary|oxford|merriam|cambridge|collins|vocabulary|wiktionary|britannica|thesaurus/i.test(`${item.displayLink ?? ''} ${item.title ?? ''} ${item.link ?? ''}`)) ?? items[0];
+    const meaning = cleanWebText(preferred.snippet, 700);
+    if (!meaning) return null;
+    const partMatch = /\b(noun|verb|adjective|adverb|pronoun|preposition|conjunction|interjection|determiner)\b/i.exec(`${preferred.title ?? ''} ${preferred.snippet ?? ''}`);
+    return {
+      word,
+      pronunciation: '',
+      part: partMatch ? partMatch[1].toLowerCase() : '',
+      meaning,
+      example: '',
+      synonyms: [],
+      source: 'google',
+      sources: items.slice(0, 4).map((item) => ({ title: cleanWebText(item.title || item.displayLink || 'Google result', 120), url: normalizeSourceUrl(item.link) as string })),
+      searchUrl: googleSearchUrl(word),
+    };
+  }
+
+  private async openRouterWord(word: string): Promise<DictionaryEntry | null> {
+    const apiKey = this.config.get<string>('OPENROUTER_API_KEY')?.trim();
+    if (!apiKey) return null;
+    const baseModel = (this.config.get<string>('OPENROUTER_MODEL') || 'openai/gpt-4o-mini').trim();
+    const model = baseModel.includes(':online') ? baseModel : `${baseModel}:online`;
+    let response: Response;
+    try {
+      response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'X-Title': 'ReadSphere',
+        },
+        body: JSON.stringify({
+          model,
+          plugins: [{ id: 'web', max_results: 3 }],
+          messages: [
+            {
+              role: 'system',
+              content: 'You are ReadSphere\'s dictionary. Search the web with the web tool before you answer. Use dictionary, encyclopedia or trusted reference search results. Return one clear definition of the English word. Reply with strict JSON only: {"word":"...","pronunciation":"...","part":"noun|verb|adjective|...","meaning":"one clear definition","example":"one short example sentence","synonyms":["..."],"sources":[{"title":"...","url":"https://..."}]}. Use only URLs that appear in your web search results.',
+            },
+            { role: 'user', content: `Look up the English word "${word}" on the web and return its definition as JSON.` },
+          ],
+          max_tokens: 500,
+          response_format: { type: 'json_object' },
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch {
+      return null;
+    }
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as OpenRouterDictionaryResponse | null;
+    const message = payload?.choices?.[0]?.message;
+    if (!message) return null;
+    const parsed = parseJson(String(message.content ?? '')) as Record<string, unknown> | null;
+    if (!parsed) return null;
+    const meaning = cleanWebText(parsed.meaning, 700);
+    if (!meaning) return null;
+    const rawSynonyms = Array.isArray(parsed.synonyms) ? parsed.synonyms : [];
+    const synonyms = [...new Set(rawSynonyms.map((item) => cleanWebText(item, 40)).filter(Boolean))].slice(0, 8);
+    return {
+      word,
+      pronunciation: cleanWebText(parsed.pronunciation, 80),
+      part: cleanWebText(parsed.part, 40).toLowerCase(),
+      meaning,
+      example: cleanWebText(parsed.example, 240),
+      synonyms,
+      source: 'web',
+      sources: normalizeSources(parsed.sources, message.annotations ?? []),
+      searchUrl: googleSearchUrl(word),
+    };
+  }
+
+  private async dictionaryProviderWord(word: string): Promise<DictionaryEntry | null> {
+    const base = (this.config.get<string>('DICTIONARY_API_URL') || 'https://api.dictionaryapi.dev/api/v2/entries/en').replace(/\/+$/, '');
+    let response: Response;
+    try {
+      response = await fetch(`${base}/${encodeURIComponent(word)}`, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(8_000),
       });
-      if (response.status === 404) {
-        const fallback = this.demoWord(word);
-        if (fallback) return this.cacheWord(word, fallback);
-        throw new NotFoundException(`No definition found for “${word}”.`);
-      }
-      if (!response.ok) throw new Error(`Dictionary provider returned ${response.status}.`);
-      const payload = (await response.json()) as DictionaryApiEntry[];
-      const entry = normalizeDictionaryEntry(payload, word);
-      if (!entry) {
-        const fallback = this.demoWord(word);
-        if (fallback) return this.cacheWord(word, fallback);
-        throw new NotFoundException(`No definition found for “${word}”.`);
-      }
-      return this.cacheWord(word, entry);
-    } catch (error) {
-      if (error instanceof NotFoundException) throw error;
-      const fallback = this.demoWord(word);
-      if (fallback) return fallback;
+    } catch {
       throw new ServiceUnavailableException('Dictionary lookup is unavailable right now. Try again later.');
     }
+    if (response.status === 404) throw new NotFoundException(`No definition found for “${word}”.`);
+    if (!response.ok) throw new ServiceUnavailableException('Dictionary lookup is unavailable right now. Try again later.');
+    const payload = (await response.json().catch(() => null)) as DictionaryApiEntry[] | null;
+    const entry = payload ? normalizeDictionaryEntry(payload, word) : null;
+    if (!entry) throw new NotFoundException(`No definition found for “${word}”.`);
+    return entry;
   }
 
   private localStorySearch(
@@ -327,7 +451,7 @@ export class DiscoveryService {
 
   private demoWord(word: string): DictionaryEntry | null {
     const demo = DEMO_WORDS[word];
-    return demo ? { word, ...demo, source: 'fallback' } : null;
+    return demo ? { word, ...demo, source: 'fallback', sources: [], searchUrl: googleSearchUrl(word) } : null;
   }
 
   private cacheWord(word: string, entry: DictionaryEntry): DictionaryEntry {
@@ -359,15 +483,76 @@ function normalizeDictionaryEntry(payload: DictionaryApiEntry[], fallbackWord: s
     const synonyms = [...new Set([...(definition.synonyms ?? []), ...(meaning.synonyms ?? [])])]
       .filter(Boolean)
       .slice(0, 8);
+    const word = entry.word || fallbackWord;
     return {
-      word: entry.word || fallbackWord,
+      word,
       pronunciation,
       part: meaning.partOfSpeech || '',
       meaning: definition.definition!.trim(),
       example: definition.example?.trim() || '',
       synonyms,
       source: 'provider',
+      sources: [{ title: 'Wiktionary', url: `https://en.wiktionary.org/wiki/${encodeURIComponent(word)}` }],
+      searchUrl: googleSearchUrl(word),
     };
   }
   return null;
+}
+
+function googleSearchUrl(word: string) {
+  return `https://www.google.com/search?q=${encodeURIComponent(`define ${word}`)}`;
+}
+
+function cleanWebText(value: unknown, max = 600) {
+  if (typeof value !== 'string') return '';
+  const text = value
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\[\d+\]/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+function normalizeSourceUrl(raw: unknown) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeSources(rawSources: unknown, annotations: unknown[] = []) {
+  const result: DictionarySourceLink[] = [];
+  const add = (title: unknown, link: unknown) => {
+    const url = normalizeSourceUrl(link);
+    if (!url || result.some((source) => source.url === url)) return;
+    result.push({ title: cleanWebText(title, 120) || url, url });
+  };
+  if (Array.isArray(rawSources)) {
+    for (const item of rawSources) {
+      if (typeof item === 'string') add('', item);
+      else if (item && typeof item === 'object') {
+        const record = item as Record<string, unknown>;
+        add(record.title, record.url ?? record.link);
+      }
+    }
+  }
+  for (const annotation of annotations) {
+    if (!annotation || typeof annotation !== 'object') continue;
+    const record = annotation as Record<string, unknown>;
+    const citation = record.url_citation && typeof record.url_citation === 'object'
+      ? record.url_citation as Record<string, unknown>
+      : null;
+    if (citation) add(citation.title, citation.url);
+    else add(record.title, record.url);
+  }
+  return result.slice(0, 4);
 }

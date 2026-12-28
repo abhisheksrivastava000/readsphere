@@ -39,6 +39,8 @@ import {
   SubscriptionPage,
 } from './pages/PreviewPages';
 import { PublicDraftPage, SpacePage } from './pages/SpacePage';
+import { SharedWhiteboardPage, WhiteboardEditorPage, WhiteboardsPage } from './pages/WhiteboardPage';
+import { DictionaryResult, googleDefinitionUrl, type DictionaryEntry } from './components/DictionaryResult';
 
 type CatalogBook = {
   id: string;
@@ -220,6 +222,7 @@ function AppContent() {
     { label: 'Reading goals', path: '/goals', icon: 'target' },
     { label: 'Personal notepad', path: '/notepad', icon: 'pen' },
     { label: 'Book Studio', path: '/studio', icon: 'book' },
+    { label: 'Whiteboards', path: '/whiteboards', icon: 'board' },
     { label: 'Book requests', path: '/requests', icon: 'list' },
     { label: 'Rentals & membership', path: '/membership', icon: 'headphones' },
     { label: 'Settings & security', path: '/settings', icon: 'settings' },
@@ -458,6 +461,18 @@ function AppContent() {
 
   const isAdmin = viewer?.role === 'ADMIN' || viewer?.role === 'SUPER_ADMIN';
 
+  if (location.pathname.startsWith('/embed/whiteboard/')) {
+    const embedDark = window.localStorage.getItem('readsphere-theme') === 'dark';
+    return (
+      <div className={`app-frame embed-frame ${embedDark ? 'theme-dark' : ''}`}>
+        <Routes>
+          <Route path="/embed/whiteboard/:id" element={<WhiteboardEditorPage onNotify={() => undefined} embedded />} />
+          <Route path="*" element={<div className="board-state-card"><p>Whiteboard not found.</p></div>} />
+        </Routes>
+      </div>
+    );
+  }
+
   if (!authenticated) {
     return (
       <div className="login-shell">
@@ -466,6 +481,7 @@ function AppContent() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/space/draft/:token" element={<PublicDraftPage />} />
+          <Route path="/board/shared/:token" element={<SharedWhiteboardPage />} />
           <Route path="*" element={<Navigate to="/login" replace state={{ from: location }} />} />
         </Routes>
         {toast && <div className="toast" role="status">{toast}</div>}
@@ -486,6 +502,7 @@ function AppContent() {
           <NavLink to="/shelf" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shelf" />My shelf<span className="nav-count">{new Set([...shelfIds, ...entitlements.rentals.map((rental) => rental.bookId)]).size}</span></NavLink>
           <NavLink to="/wishlist" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="heart" />Read-list<span className="nav-count">{wishlistIds.length}</span></NavLink>
           <NavLink to="/space" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="space" />Space<span className="soon-dot" /></NavLink>
+          <NavLink to="/whiteboards" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="board" />Whiteboards</NavLink>
         </nav>
         <div className="sidebar-note">
           <div className="note-icon"><Icon name="sparkle" size={17} /></div>
@@ -537,6 +554,9 @@ function AppContent() {
             <Route path="/goals" element={<GoalsPage />} />
             <Route path="/notepad" element={<NotepadPage />} />
             <Route path="/studio" element={<BookStudioPage onNotify={notify} />} />
+            <Route path="/whiteboards" element={<WhiteboardsPage onNotify={notify} />} />
+            <Route path="/whiteboard/:id" element={<WhiteboardEditorPage onNotify={notify} />} />
+            <Route path="/board/shared/:token" element={<SharedWhiteboardPage />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/membership" element={<SubscriptionPage onCheckout={setCheckoutRequest} />} />
             <Route path="/login" element={<Navigate to="/" replace />} />
@@ -558,6 +578,7 @@ function AppContent() {
         <NavLink to="/shelf"><Icon name="shelf" size={21} /><span>Shelf</span></NavLink>
         <NavLink to="/wishlist"><Icon name="heart" size={21} /><span>Saved</span></NavLink>
         <NavLink to="/space"><Icon name="space" size={21} /><span>Space</span></NavLink>
+        <NavLink to="/whiteboards"><Icon name="board" size={21} /><span>Boards</span></NavLink>
       </nav>
       {checkoutRequest && <CheckoutModal request={checkoutRequest} onClose={() => setCheckoutRequest(null)} onCompleted={completeCheckout} />}
       {toast && <div className="toast" role="status">{toast}</div>}
@@ -1552,6 +1573,10 @@ function UploadedBookReader({ book }: { book: Book }) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantQuestion, setAssistantQuestion] = useState('');
   const [selectionMessage, setSelectionMessage] = useState('');
+  const [wordEntry, setWordEntry] = useState<DictionaryEntry | null>(null);
+  const [wordLoading, setWordLoading] = useState(false);
+  const [wordError, setWordError] = useState('');
+  const wordLookupRequest = useRef(0);
   const [pdfReady, setPdfReady] = useState(false);
   const [pdfPageNumber, setPdfPageNumber] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(0);
@@ -1580,6 +1605,30 @@ function UploadedBookReader({ book }: { book: Book }) {
     (_, index) => thumbnailStart + index,
   );
   const handlePdfError = useCallback((message: string) => setError(message), []);
+  const resetWordLookup = () => {
+    wordLookupRequest.current += 1;
+    setWordEntry(null);
+    setWordError('');
+    setWordLoading(false);
+  };
+  const lookupWord = async (rawWord: string) => {
+    const term = rawWord.replace(/[.,!?;:]/g, '').trim();
+    if (!term) return;
+    const request = ++wordLookupRequest.current;
+    setAssistantOpen(false);
+    setAssistantQuestion('');
+    setWordEntry(null);
+    setWordError('');
+    setWordLoading(true);
+    try {
+      const entry = await apiJson<DictionaryEntry>(`/dictionary/${encodeURIComponent(term)}`);
+      if (request === wordLookupRequest.current) setWordEntry(entry);
+    } catch (cause) {
+      if (request === wordLookupRequest.current) setWordError(cause instanceof Error ? cause.message : 'Could not look up this word.');
+    } finally {
+      if (request === wordLookupRequest.current) setWordLoading(false);
+    }
+  };
   const captureSelection = useCallback((
     selection: Selection | null,
     fallbackContext = '',
@@ -1589,6 +1638,7 @@ function UploadedBookReader({ book }: { book: Book }) {
     const details = getReaderSelection(selection, fallbackContext);
     const text = overrideText || details?.text || '';
     if (!text) return;
+    resetWordLookup();
     setSelectedText(text);
     setSelectedContext(fallbackContext || details?.context || text);
     setCanSelectParagraph(Boolean(fallbackContext) || Boolean(details?.hasParagraphContext));
@@ -1624,16 +1674,17 @@ function UploadedBookReader({ book }: { book: Book }) {
     setSelectionMessage('');
     setAssistantOpen(false);
     setAssistantQuestion('');
+    resetWordLookup();
   };
   const showWordMeaning = () => {
-    setAssistantQuestion(`What does “${selectedText}” mean in this passage?`);
-    setAssistantOpen(true);
+    void lookupWord(selectedText);
   };
   const selectParagraph = () => {
     setSelectedText(selectedContext);
     setSelectedWord(false);
     setAssistantOpen(false);
     setAssistantQuestion('');
+    resetWordLookup();
     if (selectedPdfParagraph?.startSpan.isConnected && selectedPdfParagraph.endSpan.isConnected) {
       const range = document.createRange();
       range.selectNodeContents(selectedPdfParagraph.startSpan);
@@ -2172,6 +2223,15 @@ function UploadedBookReader({ book }: { book: Book }) {
         onAsk={() => { setAssistantQuestion(''); setAssistantOpen(true); }}
         onClear={clearSelection}
       />}
+      {selectedWord && (wordLoading || wordError || wordEntry) && (
+        <section className="dictionary-inline" aria-live="polite">
+          {wordLoading ? (
+            <div className="dictionary-card"><span className="eyebrow">DICTIONARY · LOOKING UP</span><p>Looking up “{selectedText.replace(/[.,!?;:]/g, '')}” on the web…</p></div>
+          ) : wordError ? (
+            <div className="dictionary-card"><span className="eyebrow">DICTIONARY</span><p role="alert">{wordError}</p><a href={googleDefinitionUrl(selectedText.replace(/[.,!?;:]/g, ''))} target="_blank" rel="noreferrer">Search on Google ↗</a></div>
+          ) : wordEntry ? <DictionaryResult entry={wordEntry} compact /> : null}
+        </section>
+      )}
       {assistantOpen && <BookCompanion
         context={selectedContext.slice(0, 6_000)}
         initialQuestion={assistantQuestion}
@@ -2191,6 +2251,34 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
   const [dictionary, setDictionary] = useState('');
   const [askOpen, setAskOpen] = useState(false);
   const [assistantQuestion, setAssistantQuestion] = useState('');
+  const [wordEntry, setWordEntry] = useState<DictionaryEntry | null>(null);
+  const [wordLoading, setWordLoading] = useState(false);
+  const [wordError, setWordError] = useState('');
+  const wordLookupRequest = useRef(0);
+  const resetWordLookup = () => {
+    wordLookupRequest.current += 1;
+    setWordEntry(null);
+    setWordError('');
+    setWordLoading(false);
+  };
+  const lookupWord = async (rawWord: string) => {
+    const term = rawWord.replace(/[.,!?;:]/g, '').trim();
+    if (!term) return;
+    const request = ++wordLookupRequest.current;
+    setAskOpen(false);
+    setAssistantQuestion('');
+    setWordEntry(null);
+    setWordError('');
+    setWordLoading(true);
+    try {
+      const entry = await apiJson<DictionaryEntry>(`/dictionary/${encodeURIComponent(term)}`);
+      if (request === wordLookupRequest.current) setWordEntry(entry);
+    } catch (cause) {
+      if (request === wordLookupRequest.current) setWordError(cause instanceof Error ? cause.message : 'Could not look up this word.');
+    } finally {
+      if (request === wordLookupRequest.current) setWordLoading(false);
+    }
+  };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'sepia' | 'dark'>('light');
   const [font, setFont] = useState<'serif' | 'sans' | 'dyslexia'>('serif');
@@ -2232,6 +2320,7 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
     window.setTimeout(() => {
       const details = getReaderSelection(window.getSelection());
       if (!details) return;
+      resetWordLookup();
       setSelection(details.text);
       setSelectionContext(details.context);
       setDictionary(details.isWord ? details.text.replace(/[.,!?;:]/g, '') : '');
@@ -2282,6 +2371,7 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
     setDictionary('');
     setAskOpen(false);
     setAssistantQuestion('');
+    resetWordLookup();
     window.getSelection()?.removeAllRanges();
   };
   const selectParagraph = () => {
@@ -2289,10 +2379,10 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
     setDictionary('');
     setAskOpen(false);
     setAssistantQuestion('');
+    resetWordLookup();
   };
   const showWordMeaning = () => {
-    setAssistantQuestion(`What does “${dictionary}” mean in this passage?`);
-    setAskOpen(true);
+    void lookupWord(dictionary);
   };
   return (
     <div className={`reader-page reader-theme-${theme}`}>
@@ -2341,6 +2431,15 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
               <button onClick={() => { setAssistantQuestion(''); setAskOpen(true); }}><Icon name="sparkle" size={15} /> Ask AI</button>
             </div>
           </div>}
+        {dictionary && (wordLoading || wordError || wordEntry) && (
+          <section className="dictionary-inline" aria-live="polite">
+            {wordLoading ? (
+              <div className="dictionary-card"><span className="eyebrow">DICTIONARY · LOOKING UP</span><p>Looking up “{dictionary}” on the web…</p></div>
+            ) : wordError ? (
+              <div className="dictionary-card"><span className="eyebrow">DICTIONARY</span><p role="alert">{wordError}</p><a href={googleDefinitionUrl(dictionary)} target="_blank" rel="noreferrer">Search on Google ↗</a></div>
+            ) : wordEntry ? <DictionaryResult entry={wordEntry} compact /> : null}
+          </section>
+        )}
         {askOpen && <BookCompanion
           context={selectionContext}
           initialQuestion={assistantQuestion}

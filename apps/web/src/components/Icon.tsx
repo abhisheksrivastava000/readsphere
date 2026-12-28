@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'book' | 'store' | 'shelf' | 'space' | 'search' | 'heart' | 'arrow' | 'clock' | 'sparkle' | 'close' | 'plus' | 'minus' | 'bookmark' | 'check' | 'menu' | 'pen' | 'message' | 'headphones' | 'target' | 'user' | 'settings' | 'quote' | 'list' | 'home' | 'library' | 'bell' | 'share';
+export type IconName = 'book' | 'store' | 'shelf' | 'space' | 'search' | 'heart' | 'arrow' | 'clock' | 'sparkle' | 'close' | 'plus' | 'minus' | 'bookmark' | 'check' | 'menu' | 'pen' | 'message' | 'headphones' | 'target' | 'user' | 'settings' | 'quote' | 'list' | 'home' | 'library' | 'bell' | 'share' | 'board';
 
 export function Icon({ name, size = 20, filled = false }: { name: IconName; size?: number; filled?: boolean }) {
   const common = {
@@ -42,6 +42,7 @@ export function Icon({ name, size = 20, filled = false }: { name: IconName; size
     library: <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M3 11h18M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
     share: <><path d="M12 15V3" /><path d="m7 8 5-5 5 5" /><path d="M5 13v6h14v-6" /></>,
+    board: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4M7.5 12l2.5-3 2 2 3-3.5" /></>,
   };
   return <svg {...common}>{shapes[name]}</svg>;
 }

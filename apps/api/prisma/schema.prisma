@@ -63,6 +63,7 @@ model User {
   auditLogs        AuditLog[]       @relation("AuditActor")
   articleMedia     ArticleMedia[]
   studioVersions   StudioProjectVersion[]
+  whiteboards      Whiteboard[]
 }
 
 enum Role {
@@ -625,4 +626,19 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([actorId, createdAt])
+}
+
+model Whiteboard {
+  id           String   @id @default(uuid())
+  userId       String
+  title        String   @default("Untitled board")
+  elements     Json     @default("[]")
+  appState     Json?
+  elementCount Int      @default(0)
+  shareToken   String?  @unique
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, updatedAt])
 }

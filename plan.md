@@ -151,7 +151,7 @@ Notes:
 
 - [x] AI story search: `POST /search/story` sends the query to OpenRouter, returns catalog book IDs with short reasons. Keep current local search as fallback.
 - [x] Recommendations: server endpoint using recent shelf books, ratings and genre; replace the local row.
-- [x] Dictionary: connect a dictionary provider with a small cache. Keep the demo words as fallback.
+- [x] Dictionary: web lookup when you select a word in a book or search in the Dictionary page. Uses Google Programmable Search (`GOOGLE_SEARCH_API_KEY`, `GOOGLE_SEARCH_CX`), then OpenRouter web search (`OPENROUTER_API_KEY`), then `DICTIONARY_API_URL`, with a small cache, source links, a "Search on Google" link and demo words only as a last fallback. The reader shows the definition card inline.
 - [x] Book chat: persist chat history per user and book, enforce spoiler-safe context up to the saved reading position, show citations.
 - [x] Rate limits and usage caps on `/ai/*` and `/audiobooks/*`; require a valid user.
 
@@ -225,6 +225,29 @@ Notes:
 - Tests: `auth.integration.spec.ts` covers mobile OAuth state, deep-link token return and deep-link error return.
 - `scripts/smoke.sh` checks health, catalog, payment options, profile, library, rentals, subscription and an owned book read. `scripts/backup.sh` backs up PostgreSQL and optionally the object-storage volume.
 - Still open before launch: device smoke tests, provider test purchase run, production env and HTTPS, backup restore test, uptime alerts, support/privacy/terms pages, store metadata.
+
+---
+
+## Phase 9 — Whiteboards
+
+- [x] Model `Whiteboard` (owner, title, elements JSON, canvas settings, element count, share token) with migration `20261227224233_whiteboards`.
+- [x] API: owner list, create, read, update and delete, plus share and unshare; public read-only `GET /whiteboards/shared/:token`. The server validates element types, colors, points, text and image sources.
+- [x] Web: Whiteboards gallery (`/whiteboards`), editor (`/whiteboard/:id`) and read-only shared page (`/board/shared/:token`).
+- [x] Editor tools: hand, select, rectangle, diamond, ellipse, arrow, line, free draw, text, image and eraser; move, multi-select, resize, rotate, layers, duplicate and delete.
+- [x] Creative controls: stroke and background colors, fill styles (solid, hachure, cross-hatch), stroke width and style, hand-drawn sloppiness, opacity, text sizes and fonts, canvas backgrounds, grid, pan and zoom.
+- [x] Save and share: auto-save with manual save and retry, undo and redo, export PNG, read-only share link that can be turned off, image upload and paste, keyboard shortcuts and help dialog.
+- [x] Personal notepad (`/notepad`) shows notes and whiteboard scribbles together, newest first. "Add new scribble" creates a board and opens the whiteboard editor; "Add new note" opens the note editor.
+- [x] Scribble cards show a live preview, element count and update time. Opening a scribble from the notepad returns there with the back arrow. Boards from the Whiteboards gallery also appear in the notepad.
+- [~] Real-time collaboration is not built. Sharing is read-only.
+- [x] Tests: `apps/api/src/whiteboard/whiteboard.service.spec.ts` covers ownership, validation, sharing and read-only delivery.
+
+Done when: a signed-in user can draw on a saved board, reopen it later, share a read-only link, and export the result as an image.
+
+Notes:
+- Migration `20261227224233_whiteboards` adds `Whiteboard`; board images upload through the existing `POST /space/media`.
+- Web: `apps/web/src/whiteboard/engine.ts` draws and edits the canvas; `apps/web/src/pages/WhiteboardPage.tsx` has the gallery, editor and shared page; styles live in `apps/web/src/whiteboard.css`.
+- Boards save to `PUT /me/whiteboards/:id` after 900 ms without a change, and on page leave.
+- Personal notepad reads `/me/notes` and `/me/whiteboards`, so every saved board appears there as a scribble.
 
 ---
 

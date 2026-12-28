@@ -138,6 +138,8 @@ describe('DiscoveryService', () => {
       example: 'We wander home.',
       synonyms: ['roam'],
       source: 'provider',
+      sources: [{ title: 'Wiktionary', url: 'https://en.wiktionary.org/wiki/wander' }],
+      searchUrl: 'https://www.google.com/search?q=define%20wander',
     });
     expect(second).toEqual(first);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -156,6 +158,85 @@ describe('DiscoveryService', () => {
       word: 'quiet',
       part: 'adjective',
       source: 'fallback',
+      searchUrl: 'https://www.google.com/search?q=define%20quiet',
     });
+  });
+
+  it('uses Google search results when Google search keys are configured', async () => {
+    (config.get as jest.Mock).mockImplementation((key: string) => (
+      key === 'GOOGLE_SEARCH_API_KEY' ? 'test-key' : key === 'GOOGLE_SEARCH_CX' ? 'test-cx' : undefined
+    ));
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        items: [{
+          title: 'serendipity noun - Definition, pictures, pronunciation and usage notes | Oxford Advanced Learner\'s Dictionary',
+          link: 'https://www.oxfordlearnersdictionaries.com/definition/english/serendipity',
+          displayLink: 'oxfordlearnersdictionaries.com',
+          snippet: 'serendipity noun /ˌserənˈdɪpəti/ the fact of something interesting or pleasant happening by chance.',
+        }],
+      }),
+    });
+
+    const entry = await service.lookupWord('Serendipity');
+
+    expect(entry).toMatchObject({
+      word: 'serendipity',
+      part: 'noun',
+      source: 'google',
+      searchUrl: 'https://www.google.com/search?q=define%20serendipity',
+    });
+    expect(entry.meaning).toContain('happening by chance');
+    expect(entry.sources).toEqual([{
+      title: expect.stringContaining('serendipity'),
+      url: 'https://www.oxfordlearnersdictionaries.com/definition/english/serendipity',
+    }]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('https://www.googleapis.com/customsearch/v1'), expect.any(Object));
+  });
+
+  it('uses OpenRouter web search when an OpenRouter key is configured', async () => {
+    (config.get as jest.Mock).mockImplementation((key: string) => (
+      key === 'OPENROUTER_API_KEY' ? 'sk-test' : key === 'OPENROUTER_MODEL' ? 'openai/gpt-4o-mini' : undefined
+    ));
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              word: 'wander',
+              pronunciation: '/ˈwɒndə/',
+              part: 'verb',
+              meaning: 'Walk slowly around without a fixed purpose.',
+              example: 'We wander home.',
+              synonyms: ['roam', 'stroll'],
+              sources: [{ title: 'Cambridge Dictionary', url: 'https://dictionary.cambridge.org/dictionary/english/wander' }],
+            }),
+            annotations: [],
+          },
+        }],
+      }),
+    });
+
+    const entry = await service.lookupWord('wander');
+
+    expect(entry).toMatchObject({
+      word: 'wander',
+      part: 'verb',
+      meaning: 'Walk slowly around without a fixed purpose.',
+      synonyms: ['roam', 'stroll'],
+      source: 'web',
+      sources: [{ title: 'Cambridge Dictionary', url: 'https://dictionary.cambridge.org/dictionary/english/wander' }],
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://openrouter.ai/api/v1/chat/completions',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    const requestBody = JSON.parse(fetchSpy.mock.calls[0][1].body as string) as { model: string; plugins: { id: string }[] };
+    expect(requestBody.model).toBe('openai/gpt-4o-mini:online');
+    expect(requestBody.plugins[0].id).toBe('web');
   });
 });
