@@ -563,20 +563,34 @@
 .m-whiteboard-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .m-whiteboard-canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
 .m-whiteboard-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--m-muted); font-size: 14px; text-align: center; padding: 20px; }
-.m-whiteboard-text-form { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--m-line); background: #fffdf9; }
+.m-whiteboard-text-form { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--m-line); background: #fffdf9; }
 .m-whiteboard-text-form input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid #e5dccd; border-radius: 12px; background: #fff; font-size: 15px; outline: none; }
 .m-whiteboard-text-form button { min-height: 40px; padding: 0 12px; border-radius: 12px; background: #eef4ec; color: #335343; font-size: 12.5px; font-weight: 700; }
 .m-whiteboard-text-form button[type="submit"] { background: #41604a; color: #fffdf9; }
 .m-whiteboard-text-form button:disabled { opacity: .45; }
 .m-whiteboard-tools { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--m-line); background: #fffdf9; }
-.m-whiteboard-row { display: flex; align-items: center; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.m-whiteboard-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .m-whiteboard-tool { flex: 0 0 auto; min-height: 38px; display: inline-flex; align-items: center; gap: 5px; padding: 0 11px; border: 1px solid #e5dccd; border-radius: 19px; background: #fff; color: #41604a; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
 .m-whiteboard-tool.active { background: #41604a; border-color: #41604a; color: #fffdf9; }
 .m-whiteboard-tool.danger { color: #b5523c; border-color: #efd6cf; background: #fff7f4; }
 .m-whiteboard-tool:disabled { opacity: .4; }
-.m-whiteboard-tool-spacer { flex: 1; }
 .m-whiteboard-swatch { flex: 0 0 auto; width: 30px; height: 30px; border: 2px solid #fffdf9; border-radius: 50%; box-shadow: 0 0 0 1px #e2d8c8; }
 .m-whiteboard-swatch.active { box-shadow: 0 0 0 2px #41604a; transform: scale(1.08); }
+.m-root.m-dark .m-whiteboard-page { background: var(--m-bg); color: var(--m-ink); }
+.m-root.m-dark .m-whiteboard-head input { color: var(--m-ink); }
+.m-root.m-dark .m-whiteboard-head input:focus { background: #1b221c; box-shadow: 0 0 0 1px #39453b; }
+.m-root.m-dark .m-whiteboard-share,
+.m-root.m-dark .m-whiteboard-text-form,
+.m-root.m-dark .m-whiteboard-tools { border-color: var(--m-line); background: var(--m-surface); }
+.m-root.m-dark .m-whiteboard-share code { background: #1b221c; color: var(--m-ink); }
+.m-root.m-dark .m-whiteboard-share button,
+.m-root.m-dark .m-whiteboard-text-form button { background: #2a382e; color: #cfe0d2; }
+.m-root.m-dark .m-whiteboard-text-form input { border-color: #39453b; background: #1b221c; color: var(--m-ink); }
+.m-root.m-dark .m-whiteboard-tool { border-color: #39453b; background: #1b221c; color: #cfe0d2; }
+.m-root.m-dark .m-whiteboard-tool.active { border-color: #4c7a5f; background: #4c7a5f; color: #fffdf9; }
+.m-root.m-dark .m-whiteboard-tool.danger { border-color: #6a3d33; background: #2a1f1c; color: #e58c77; }
+.m-root.m-dark .m-whiteboard-swatch { border-color: var(--m-surface); box-shadow: 0 0 0 1px #39453b; }
+.m-root.m-dark .m-whiteboard-swatch.active { box-shadow: 0 0 0 2px #7fa889; }
 
 /* Dark theme */
 .m-root.m-dark {

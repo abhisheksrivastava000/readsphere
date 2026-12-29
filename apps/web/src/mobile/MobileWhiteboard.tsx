@@ -5,7 +5,9 @@ import {
   DEFAULT_STYLE,
   STROKE_COLORS,
   createElement,
+  defaultShapeSize,
   fitCamera,
+  measureTextElement,
   renderBoard,
   type BoardAppState,
   type BoardElement,
@@ -33,7 +35,7 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
   const elementsRef = useRef<BoardElement[]>([]);
   const appStateRef = useRef<BoardAppState>({ background: '#ffffff', grid: false });
   const cameraRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
-  const draftRef = useRef<{ element: BoardElement; rawPoints?: [number, number][] } | null>(null);
+  const draftRef = useRef<{ element: BoardElement; rawPoints?: [number, number][]; start?: { x: number; y: number } } | null>(null);
   const cameraFitRef = useRef(false);
   const [floatTick, setFloatTick] = useState(0);
 
@@ -139,7 +141,7 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
       return;
     }
     const element = createElement(tool, point.x, point.y, 1, 1, style());
-    draftRef.current = { element };
+    draftRef.current = { element, start: point };
     paintList([...elementsRef.current, element]);
   };
 
@@ -163,12 +165,11 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
       draft.element.height = height;
       draft.element.points = draft.rawPoints.map(([x, y]) => [(x - minX) / width, (y - minY) / height]);
     } else {
-      const startX = draft.element.x;
-      const startY = draft.element.y;
-      draft.element.x = Math.min(startX, point.x);
-      draft.element.y = Math.min(startY, point.y);
-      draft.element.width = Math.max(1, Math.abs(point.x - startX));
-      draft.element.height = Math.max(1, Math.abs(point.y - startY));
+      const start = draft.start ?? { x: draft.element.x, y: draft.element.y };
+      draft.element.x = Math.min(start.x, point.x);
+      draft.element.y = Math.min(start.y, point.y);
+      draft.element.width = Math.max(1, Math.abs(point.x - start.x));
+      draft.element.height = Math.max(1, Math.abs(point.y - start.y));
     }
     paintList([...elementsRef.current, draft.element]);
   };
@@ -181,9 +182,13 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
       paintList(elementsRef.current);
       return;
     }
-    if ((draft.element.type === 'rect' || draft.element.type === 'ellipse') && (draft.element.width < 4 || draft.element.height < 4)) {
-      paintList(elementsRef.current);
-      return;
+    if ((draft.element.type === 'rect' || draft.element.type === 'ellipse') && draft.element.width < 4 && draft.element.height < 4) {
+      const start = draft.start ?? { x: draft.element.x, y: draft.element.y };
+      const size = defaultShapeSize(draft.element.type, start.x, start.y);
+      draft.element.x = size.x;
+      draft.element.y = size.y;
+      draft.element.width = size.width;
+      draft.element.height = size.height;
     }
     setElements((current) => [...current, draft.element]);
     setDirty(true);
@@ -194,7 +199,9 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
     event.preventDefault();
     if (!textPoint || !textDraft.trim()) return;
     const text = textDraft.trim();
-    const element = createElement('text', textPoint.x, textPoint.y, Math.max(120, text.length * 16), 34, { ...style(), fontSize: 24 }, { text });
+    const fontSize = 24;
+    const metrics = measureTextElement(text, fontSize, DEFAULT_STYLE.fontFamily);
+    const element = createElement('text', textPoint.x, textPoint.y, metrics.width, metrics.height, { ...style(), fontSize }, { text });
     setElements((current) => [...current, element]);
     setTextPoint(null);
     setTextDraft('');
@@ -287,6 +294,14 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
       )}
       {(error || message) && <p className={error ? 'm-inline-error m-whiteboard-message' : 'm-feature-notice m-whiteboard-message'} role={error ? 'alert' : 'status'}>{error || message}</p>}
 
+      {textPoint && (
+        <form className="m-whiteboard-text-form" onSubmit={addText}>
+          <input autoFocus value={textDraft} onChange={(event) => setTextDraft(event.target.value)} placeholder="Type text" aria-label="Whiteboard text" maxLength={200} enterKeyHint="done" />
+          <button type="submit" disabled={!textDraft.trim()}>Add</button>
+          <button type="button" onClick={() => { setTextPoint(null); setTextDraft(''); }}>Cancel</button>
+        </form>
+      )}
+
       <div className="m-whiteboard-stage" ref={stageRef} style={{ background: appState.background === 'transparent' ? '#ffffff' : appState.background }}>
         {status === 'loading' && <div className="m-whiteboard-status" role="status">Opening whiteboard…</div>}
         {status === 'error' && <div className="m-whiteboard-status" role="alert">{error || 'Could not open this whiteboard.'}</div>}
@@ -302,14 +317,6 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
         />
       </div>
 
-      {textPoint && (
-        <form className="m-whiteboard-text-form" onSubmit={addText}>
-          <input autoFocus value={textDraft} onChange={(event) => setTextDraft(event.target.value)} placeholder="Type text" aria-label="Whiteboard text" maxLength={200} />
-          <button type="submit" disabled={!textDraft.trim()}>Add</button>
-          <button type="button" onClick={() => { setTextPoint(null); setTextDraft(''); }}>Cancel</button>
-        </form>
-      )}
-
       <footer className="m-whiteboard-tools">
         <div className="m-whiteboard-row">
           {([
@@ -322,7 +329,6 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
               <Icon name={icon} size={18} /><span>{label}</span>
             </button>
           ))}
-          <span className="m-whiteboard-tool-spacer" />
           <button type="button" className="m-whiteboard-tool" onClick={undo} disabled={!elements.length}>Undo</button>
           <button type="button" className="m-whiteboard-tool danger" onClick={clearBoard} disabled={!elements.length}>Clear</button>
         </div>
@@ -330,7 +336,6 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
           {STROKE_COLORS.map((swatch) => (
             <button type="button" key={swatch} className={`m-whiteboard-swatch ${color === swatch ? 'active' : ''}`} style={{ background: swatch }} aria-label={`Use color ${swatch}`} aria-pressed={color === swatch} onClick={() => setColor(swatch)} />
           ))}
-          <span className="m-whiteboard-tool-spacer" />
           <button type="button" className="m-whiteboard-tool" onClick={() => void openShare()} disabled={busy === 'share'}><Icon name="share" size={17} /><span>{busy === 'share' ? 'Sharing…' : 'Share'}</span></button>
         </div>
       </footer>

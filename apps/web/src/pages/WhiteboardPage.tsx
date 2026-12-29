@@ -1201,6 +1201,23 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
     if (!canvas) return;
     const { screen, scene } = pointerPoint(event);
     pointerInsideRef.current = true;
+    if (toolRef.current === 'text') {
+      event.preventDefault();
+      const fontSize = styleRef.current.fontSize;
+      openInspector({
+        id: newId(),
+        isNew: true,
+        value: '',
+        x: scene.x,
+        y: scene.y - fontSize * 0.6,
+        fontSize,
+        fontFamily: styleRef.current.fontFamily,
+        color: styleRef.current.strokeColor,
+        opacity: styleRef.current.opacity,
+        angle: 0,
+      });
+      return;
+    }
     try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore */ }
     const zoom = cameraRef.current.zoom;
     if (event.button === 1 || spaceRef.current || toolRef.current === 'hand') {
@@ -1219,22 +1236,6 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
         changed = true;
       }
       interactionRef.current = { kind: 'erase', snapshot, changed };
-      return;
-    }
-    if (activeTool === 'text') {
-      const fontSize = styleRef.current.fontSize;
-      openInspector({
-        id: newId(),
-        isNew: true,
-        value: '',
-        x: scene.x,
-        y: scene.y - fontSize * 0.6,
-        fontSize,
-        fontFamily: styleRef.current.fontFamily,
-        color: styleRef.current.strokeColor,
-        opacity: styleRef.current.opacity,
-        angle: 0,
-      });
       return;
     }
     if (activeTool === 'select') {
@@ -1805,6 +1806,7 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
+            onMouseDown={(event) => { if (toolRef.current === 'text') event.preventDefault(); }}
             onPointerLeave={() => { pointerInsideRef.current = false; }}
             onDoubleClick={onDoubleClick}
             onContextMenu={(event) => event.preventDefault()}
