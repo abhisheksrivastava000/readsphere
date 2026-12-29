@@ -134,7 +134,7 @@ Done when: two accounts can publish, read, like, comment, follow and message eac
 - [x] Article narration ("Listen") uses stored audio when available, else browser speech.
 - [x] `AudioJob` model: bookId or articleId, voice, status (queued/processing/ready/failed), storage key, error.
 - [~] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage. (Worker polls `AudioJob`, claims jobs and stores MP3 in S3/MinIO for articles and books. Needs `ELEVENLABS_API_KEY` to generate real audio; storage paths: `audio/articles/<jobId>.mp3` and `audio/books/<jobId>.mp3`.)
-- [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio. The web and mobile book readers play stored book audio with speed and resume. Chapter skip is still open.)
+- [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio. The web and mobile book readers use the shared audio player with play/pause, seek, ±15s skip, speed and resume position. Chapter skip is still open.)
 - [x] Access control: article audio only for the owner or signed-in readers of a published post. Book audio needs audiobook ownership, an active AUDIO rental, an active subscription, or a free book.
 - [x] Podcast and video podcast feeds: `Podcast` and `PodcastEpisode` models, object-storage uploads (25 MB limit), public range streaming, list and play pages at `/podcasts`.
 

@@ -20,7 +20,8 @@ import BookCover from './components/BookCover';
 import { Icon, type IconName } from './components/Icon';
 import { MobileApp } from './mobile/MobileApp';
 import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
-import { loadBookNarrationAudio, startStoredAudio, type StoredAudioHandle } from './utils/bookNarration';
+import { useBookNarrationPlayer } from './utils/bookNarration';
+import { NarrationPlayer } from './components/NarrationPlayer';
 import { dualCents, formatDualMoney, formatMoney } from './utils/pricing';
 import { assignExternal } from './utils/externalRedirect';
 import {
@@ -1409,8 +1410,6 @@ function UploadedBookReader({ book }: { book: Book }) {
   const pdfStage = useRef<HTMLDivElement>(null);
   const speechRun = useRef(0);
   const speechCompletion = useRef<(() => void) | null>(null);
-  const narrationAudio = useRef<StoredAudioHandle | null>(null);
-  const narrationRequest = useRef(0);
   const pdfDocument = useRef<PDFDocumentProxy | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1441,11 +1440,11 @@ function UploadedBookReader({ book }: { book: Book }) {
   const [stageWidth, setStageWidth] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [narrationLoading, setNarrationLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const format = book.formats?.includes('EPUB')
     ? 'EPUB'
     : book.formats?.includes('PDF') ? 'PDF' : undefined;
+  const narration = useBookNarrationPlayer(book.id, (message) => setError(message));
   const visiblePages = pageMode === 'double' && pdfPageNumber < pdfPageCount
     ? [pdfPageNumber, pdfPageNumber + 1]
     : [pdfPageNumber];
@@ -1568,31 +1567,12 @@ function UploadedBookReader({ book }: { book: Book }) {
   const sheetHeight = pageHeight;
 
   const stopReadAloud = () => {
-    narrationRequest.current += 1;
     speechRun.current += 1;
     speechCompletion.current?.();
     speechCompletion.current = null;
     window.speechSynthesis?.cancel();
-    narrationAudio.current?.stop();
-    narrationAudio.current = null;
-    setNarrationLoading(false);
+    narration.stop();
     setIsSpeaking(false);
-  };
-
-  const playStoredBookAudio = async (blob: Blob) => {
-    const handle = startStoredAudio(blob, {
-      onEnded: () => stopReadAloud(),
-      onError: () => {
-        stopReadAloud();
-        setError('Stored narration could not be played.');
-      },
-    });
-    narrationAudio.current = handle;
-    setIsSpeaking(true);
-    if (!(await handle.play()) && narrationAudio.current === handle) {
-      stopReadAloud();
-      setError('The browser blocked playback. Press Read aloud again to start.');
-    }
   };
 
   useEffect(() => {
@@ -1738,12 +1718,10 @@ function UploadedBookReader({ book }: { book: Book }) {
     void loadBook();
     return () => {
       active = false;
-      narrationRequest.current += 1;
       speechRun.current += 1;
       speechCompletion.current?.();
       window.speechSynthesis?.cancel();
-      narrationAudio.current?.stop();
-      narrationAudio.current = null;
+      narration.stop();
       rendition.current?.destroy();
       epubBook.current?.destroy();
       void pdfDocument.current?.destroy();
@@ -1751,7 +1729,7 @@ function UploadedBookReader({ book }: { book: Book }) {
       epubBook.current = null;
       pdfDocument.current = null;
     };
-  }, [book.id, captureSelection, format]);
+  }, [book.id, captureSelection, format, narration.stop]);
 
   useEffect(() => {
     if (format !== 'EPUB') return;
@@ -1880,20 +1858,12 @@ function UploadedBookReader({ book }: { book: Book }) {
   };
 
   const readAloud = async () => {
-    if (isSpeaking || narrationLoading) {
+    if (isSpeaking || narration.loading || narration.active) {
       stopReadAloud();
       return;
     }
-    const requestId = ++narrationRequest.current;
     setError('');
-    setNarrationLoading(true);
-    const blob = await loadBookNarrationAudio(book.id, () => requestId !== narrationRequest.current);
-    if (requestId !== narrationRequest.current) return;
-    setNarrationLoading(false);
-    if (blob) {
-      await playStoredBookAudio(blob);
-      return;
-    }
+    if (await narration.start()) return;
     if (!('speechSynthesis' in window)) {
       setError('Read aloud is not supported by this browser.');
       return;
@@ -2026,7 +1996,7 @@ function UploadedBookReader({ book }: { book: Book }) {
         <button className={pageMode === 'single' ? 'active' : ''} aria-pressed={pageMode === 'single'} disabled={format === 'EPUB' && epubLocationsLoading} onClick={() => setPageMode('single')}>1 page</button>
         <button className={pageMode === 'double' ? 'active' : ''} aria-pressed={pageMode === 'double'} disabled={doublePageDisabled} title={stageWidth > 0 && stageWidth < 520 ? 'Two-page view needs a wider screen' : undefined} onClick={() => setPageMode('double')}>2 pages</button>
         <button className={thumbnailsOpen ? 'active' : ''} aria-pressed={thumbnailsOpen} onClick={() => setThumbnailsOpen((open) => !open)}><Icon name="list" size={16} /> {format === 'PDF' ? 'Thumbnails' : 'Contents'}</button>
-        <button className={isSpeaking || narrationLoading ? 'active' : ''} aria-pressed={isSpeaking} onClick={() => void readAloud()}><Icon name="headphones" size={16} /> {narrationLoading ? 'Preparing…' : isSpeaking ? 'Stop reading' : 'Read aloud'}</button>
+        <button className={isSpeaking || narration.loading || narration.active ? 'active' : ''} aria-pressed={isSpeaking || narration.active} onClick={() => void readAloud()}><Icon name="headphones" size={16} /> {narration.loading ? 'Preparing…' : isSpeaking || narration.active ? 'Stop reading' : 'Read aloud'}</button>
         {format === 'PDF'
           ? <input className="pdf-page-slider" type="range" min={1} max={Math.max(1, pdfPageCount)} value={pdfPageNumber} aria-label="Go to page" disabled={!pdfReady} onChange={(event) => setPdfPageNumber(Number(event.target.value))} />
           : <input className="pdf-page-slider" type="range" min={0} max={Math.max(0, epubLocations - 1)} value={Math.min(epubLocation, Math.max(0, epubLocations - 1))} aria-label="Go to EPUB location" disabled={!epubLocations} onChange={(event) => goToEpubLocation(Number(event.target.value))} />}
@@ -2038,6 +2008,7 @@ function UploadedBookReader({ book }: { book: Book }) {
       </div>}
       {loading && <p className="uploaded-reader-status" role="status">Opening your book…</p>}
       {error && <div className="uploaded-reader-error" role="alert">{error}</div>}
+      {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
       {selectionMessage && <p className="reader-selection-status" role="status">{selectionMessage}</p>}
       {(format === 'PDF' || format === 'EPUB') && <div className={`reader-workspace ${thumbnailsOpen ? 'with-side-panel' : ''}`}>
         {thumbnailsOpen && <aside className="pdf-thumbnail-panel" aria-label={format === 'PDF' ? 'Page thumbnails' : 'EPUB contents'}>

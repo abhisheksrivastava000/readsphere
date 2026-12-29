@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icon';
+import { NarrationPlayer } from '../components/NarrationPlayer';
 import { StoriesRail } from '../components/StoriesRail';
 import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
@@ -31,12 +32,6 @@ const SPACE_TABS: { id: 'Read' | 'Listen' | 'Chat' | 'My writing'; label: string
   { id: 'My writing', label: 'Write', icon: 'pen' },
 ];
 
-function formatAudioTime(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.floor(seconds % 60);
-  return `${minutes}:${String(rest).padStart(2, '0')}`;
-}
 type PostFormat = 'one-liner' | 'two-liner' | 'paragraph' | 'article';
 type QuickFormat = Exclude<PostFormat, 'article'>;
 type FeedFilter = 'all' | 'following' | PostFormat;
@@ -1070,18 +1065,7 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
         <button type="button" className="button button-dark" onClick={startNewArticle}>Start writing <span>↗</span></button>
       </div>}
     </div>}
-    {audioPlayer && <div className="narration-player" role="region" aria-label="Narration player">
-      <button type="button" className="narration-play" aria-label={audioPlayer.paused ? 'Play' : 'Pause'} onClick={toggleAudioPlay}>{audioPlayer.paused ? '▶' : '❚❚'}</button>
-      <span className="narration-title">{audioPlayer.title}</span>
-      <div className="narration-controls">
-        <button type="button" className="narration-skip" onClick={() => seekAudio(-15)} aria-label="Back 15 seconds">−15s</button>
-        <input className="narration-seek" type="range" min={0} max={audioPlayer.duration || 0} step={0.1} value={Math.min(audioPlayer.currentTime, audioPlayer.duration || 0)} aria-label="Audio position" onChange={(event) => setAudioPosition(Number(event.target.value))} />
-        <span className="narration-time">{formatAudioTime(audioPlayer.currentTime)} / {formatAudioTime(audioPlayer.duration)}</span>
-        <button type="button" className="narration-skip" onClick={() => seekAudio(15)} aria-label="Forward 15 seconds">+15s</button>
-        <button type="button" className="narration-rate" onClick={cycleAudioRate} aria-label="Playback speed">{audioPlayer.rate}×</button>
-        <button type="button" className="narration-close" onClick={stopNarration} aria-label="Close player">✕</button>
-      </div>
-    </div>}
+    {audioPlayer && <NarrationPlayer title={audioPlayer.title} playing={!audioPlayer.paused} currentTime={audioPlayer.currentTime} duration={audioPlayer.duration} rate={audioPlayer.rate} onToggle={toggleAudioPlay} onSeek={setAudioPosition} onSkip={seekAudio} onRate={cycleAudioRate} onClose={stopNarration} />}
   </div>;
 }
 

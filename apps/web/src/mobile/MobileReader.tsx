@@ -4,8 +4,9 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { Icon } from '../components/Icon';
 import type { DictionaryEntry } from '../components/DictionaryResult';
+import { NarrationPlayer } from '../components/NarrationPlayer';
 import { apiJson, authenticatedFetch, responseError } from '../utils/apiClient';
-import { loadBookNarrationAudio, startStoredAudio, type StoredAudioHandle } from '../utils/bookNarration';
+import { useBookNarrationPlayer } from '../utils/bookNarration';
 import { flattenEpubToc, getPdfSelectionInStage, getReaderSelection, isEpubCfi, type EpubTocItem, type ReaderSelection } from '../utils/readerSelection';
 import { MobilePdfPage, MobilePdfThumb } from './MobileReaderPdf';
 import { ReaderSettingsPanel, SelectionSheet } from './MobileReaderSheets';
@@ -75,8 +76,6 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   const pendingProgressRef = useRef<{ position: string; percent: number } | null>(null);
   const speechRunRef = useRef(0);
   const speechCompletionRef = useRef<(() => void) | null>(null);
-  const narrationAudioRef = useRef<StoredAudioHandle | null>(null);
-  const narrationRequestRef = useRef(0);
   const wordLookupRequestRef = useRef(0);
   const assistantRequestRef = useRef(0);
 
@@ -102,7 +101,6 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   const [zoom, setZoom] = useState(100);
   const [pageMode, setPageMode] = useState<PageMode>('single');
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [narrationLoading, setNarrationLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
   const [selectionMessage, setSelectionMessage] = useState('');
@@ -115,6 +113,7 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   const [assistantError, setAssistantError] = useState('');
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [resizeTick, setResizeTick] = useState(0);
+  const narration = useBookNarrationPlayer(book.id, (message) => setNotice(message));
 
   const queueProgress = useCallback((position: string, percent: number) => {
     pendingProgressRef.current = { position, percent };
@@ -252,32 +251,13 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   };
 
   const stopReadAloud = useCallback(() => {
-    narrationRequestRef.current += 1;
     speechRunRef.current += 1;
     speechCompletionRef.current?.();
     speechCompletionRef.current = null;
     window.speechSynthesis?.cancel();
-    narrationAudioRef.current?.stop();
-    narrationAudioRef.current = null;
-    setNarrationLoading(false);
+    narration.stop();
     setIsSpeaking(false);
-  }, []);
-
-  const playStoredBookAudio = async (blob: Blob) => {
-    const handle = startStoredAudio(blob, {
-      onEnded: () => stopReadAloud(),
-      onError: () => {
-        stopReadAloud();
-        setNotice('Stored narration could not be played.');
-      },
-    });
-    narrationAudioRef.current = handle;
-    setIsSpeaking(true);
-    if (!(await handle.play()) && narrationAudioRef.current === handle) {
-      stopReadAloud();
-      setNotice('Playback was blocked. Tap Read aloud again to start.');
-    }
-  };
+  }, [narration.stop]);
 
   useEffect(() => {
     let active = true;
@@ -433,13 +413,11 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
     void load();
     return () => {
       active = false;
-      narrationRequestRef.current += 1;
       speechRunRef.current += 1;
       speechCompletionRef.current?.();
       speechCompletionRef.current = null;
       window.speechSynthesis?.cancel();
-      narrationAudioRef.current?.stop();
-      narrationAudioRef.current = null;
+      narration.stop();
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -461,7 +439,7 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
     };
   // The reader loads once per book. Settings and text size change through effects below.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book.id, format, retryTick]);
+  }, [book.id, format, retryTick, narration.stop]);
 
   useEffect(() => {
     if (format !== 'EPUB' || phase !== 'ready') return;
@@ -619,20 +597,12 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   });
 
   const readAloud = async () => {
-    if (isSpeaking || narrationLoading) {
+    if (isSpeaking || narration.loading || narration.active) {
       stopReadAloud();
       return;
     }
-    const requestId = ++narrationRequestRef.current;
     setNotice('');
-    setNarrationLoading(true);
-    const blob = await loadBookNarrationAudio(book.id, () => requestId !== narrationRequestRef.current);
-    if (requestId !== narrationRequestRef.current) return;
-    setNarrationLoading(false);
-    if (blob) {
-      await playStoredBookAudio(blob);
-      return;
-    }
+    if (await narration.start()) return;
     if (!('speechSynthesis' in window)) {
       setNotice('Read aloud is not supported on this device.');
       return;
@@ -739,8 +709,8 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
           <button type="button" className={sidePanelOpen ? 'active' : ''} aria-pressed={sidePanelOpen} onClick={() => setSidePanelOpen((open) => !open)}>
             <Icon name="list" size={15} /> {format === 'PDF' ? 'Pages' : 'Contents'}
           </button>
-          <button type="button" className={isSpeaking || narrationLoading ? 'active' : ''} aria-pressed={isSpeaking} onClick={() => void readAloud()}>
-            <Icon name="headphones" size={15} /> {narrationLoading ? 'Preparing…' : isSpeaking ? 'Stop reading' : 'Read aloud'}
+          <button type="button" className={isSpeaking || narration.loading || narration.active ? 'active' : ''} aria-pressed={isSpeaking || narration.active} onClick={() => void readAloud()}>
+            <Icon name="headphones" size={15} /> {narration.loading ? 'Preparing…' : isSpeaking || narration.active ? 'Stop reading' : 'Read aloud'}
           </button>
           <button type="button" className={pageMode === 'single' ? 'active' : ''} aria-pressed={pageMode === 'single'} onClick={() => setPageMode('single')}>1 page</button>
           <button type="button" className={pageMode === 'double' ? 'active' : ''} aria-pressed={pageMode === 'double'} disabled={doublePageDisabled} title={doublePageDisabled ? 'Two-page view needs a wider screen' : undefined} onClick={() => setPageMode('double')}>2 pages</button>
@@ -748,6 +718,7 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
       )}
 
       {notice && <p className="m-reader-notice" role="alert">{notice}</p>}
+      {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
 
       <div className={`m-reader-body m-reader-body-${theme}`}>
         {phase === 'loading' && (
