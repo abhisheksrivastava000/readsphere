@@ -34,6 +34,14 @@
 .board-card-title { overflow: hidden; color: #2f3b32; font-family: var(--serif); font-size: 19px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
 .board-card-title:hover { color: #5a55cf; }
 .board-shared-pill { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; background: #ecebff; color: #5450b8; font-size: 8px; font-weight: 700; }
+.board-collab-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #e6f5ea; color: #2f7a4a; font-size: 9px; font-weight: 700; }
+.board-collab-section { display: grid; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #e8e2d5; }
+.board-collab-form { display: flex; gap: 6px; }
+.board-collab-form input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid #ddd7c9; border-radius: 8px; background: #faf8f2; color: #3d4a40; font-size: 10px; }
+.board-collab-list { display: grid; gap: 5px; margin: 2px 0 0; padding: 0; list-style: none; }
+.board-collab-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: #3d4a40; }
+.board-collab-list button { border: 0; background: transparent; padding: 0; color: #b54a37; font-size: 9px; font-weight: 600; cursor: pointer; }
+.board-collab-list button:disabled { opacity: .5; cursor: default; }
 .board-card-meta { color: #8e978a; font-size: 10px; }
 .board-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .board-open-button { min-height: 32px; padding: 0 15px; font-size: 10px; }
@@ -201,6 +209,10 @@
 .app-frame.theme-dark .whiteboard-page .board-popover-title { color: #e6ebe3; }
 .app-frame.theme-dark .whiteboard-page .board-share-popover p, .app-frame.theme-dark .whiteboard-page .board-popover-note { color: #9da89c; }
 .app-frame.theme-dark .whiteboard-page .board-share-link input { border-color: #465047; background: #202720; color: #e0e5dc; }
+.app-frame.theme-dark .whiteboard-page .board-collab-section { border-color: #414a42; }
+.app-frame.theme-dark .whiteboard-page .board-collab-form input { border-color: #465047; background: #202720; color: #e0e5dc; }
+.app-frame.theme-dark .whiteboard-page .board-collab-list li { color: #dbe2d6; }
+.app-frame.theme-dark .whiteboard-page .board-collab-pill { background: #264234; color: #a9e2bd; }
 .app-frame.theme-dark .whiteboard-page .board-toolbar, .app-frame.theme-dark .whiteboard-page .board-panel, .app-frame.theme-dark .whiteboard-page .board-zoom, .app-frame.theme-dark .whiteboard-page .board-panel-open { border-color: #414a42; background: rgba(37, 44, 39, .96); box-shadow: 0 12px 28px -16px rgba(0, 0, 0, .6); }
 .app-frame.theme-dark .whiteboard-page .board-tool { color: #c8d2c6; }
 .app-frame.theme-dark .whiteboard-page .board-tool:hover { background: #333c35; }

@@ -1,4 +1,5 @@
-import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export class UpdateReminderDto {
   @IsBoolean()
@@ -15,4 +16,34 @@ export class UpdateReminderDto {
   @Min(-840)
   @Max(840)
   utcOffset?: number;
+}
+
+class PushKeysDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  p256dh: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  auth: string;
+}
+
+export class PushSubscriptionDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2048)
+  endpoint: string;
+
+  @ValidateNested()
+  @Type(() => PushKeysDto)
+  keys: PushKeysDto;
+}
+
+export class DeletePushSubscriptionDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2048)
+  endpoint: string;
 }

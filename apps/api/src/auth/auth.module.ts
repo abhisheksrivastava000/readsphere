@@ -35,6 +35,6 @@ import { MailService } from './mail.service';
     VerifiedEmailGuard,
   ],
   controllers: [AuthController],
-  exports: [AuthService, AuthThrottleService, MailService, JwtAuthGuard, RolesGuard, VerifiedEmailGuard],
+  exports: [AuthService, AuthThrottleService, MailService, JwtAuthGuard, RolesGuard, VerifiedEmailGuard, JwtModule],
 })
 export class AuthModule {}

@@ -10,6 +10,7 @@ import { assignExternal } from '../utils/externalRedirect';
 import { fitCamera, renderBoard, requestImage, type BoardAppState, type BoardElement } from '../whiteboard/engine';
 import { WhiteboardPreview } from '../whiteboard/WhiteboardPreview';
 import { DictionaryResult, type DictionaryEntry } from '../components/DictionaryResult';
+import { browserSupportsPush, currentPushSubscription, subscribeToPush, unsubscribeFromPush } from '../utils/pushReminders';
 
 type PassageEntry = { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; text: string; bookId: string; bookTitle: string; author: string; chapter: string; color: string; createdAt: string };
 export type ApiArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; createdAt: string; updatedAt: string; author: { id: string; name: string; following?: boolean }; likeCount: number; commentCount: number; liked: boolean; mine: boolean; locked?: boolean; lockReason?: 'subscription' | 'purchase' | null; hasFirewall?: boolean; priceCents?: number; priceInrCents?: number; currency?: string };
@@ -2499,11 +2500,29 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
   const [reminderNotice, setReminderNotice] = useState('');
   const [reminderError, setReminderError] = useState('');
   const [reminderBusy, setReminderBusy] = useState(false);
+  const [pushKey, setPushKey] = useState<string | null>(null);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
   useEffect(() => {
     let active = true;
     apiJson<ReminderSettings>('/me/reminder')
       .then((result) => { if (active) { setReminder(result); setReminderError(''); } })
       .catch((cause: unknown) => { if (active) setReminderError(errorText(cause, 'Could not load reminder settings.')); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!browserSupportsPush()) return;
+    let active = true;
+    apiJson<{ publicKey: string | null }>('/me/reminder/push')
+      .then(async (result) => {
+        if (!active || !result.publicKey) return;
+        setPushKey(result.publicKey);
+        const existing = await currentPushSubscription();
+        if (!active) return;
+        setPushSupported(true);
+        setPushSubscribed(Boolean(existing));
+      })
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
   const toggle = (key: keyof typeof enabled) => { const next = { ...enabled, [key]: !enabled[key] }; setEnabled(next); save('readsphere-settings', next); };
@@ -2539,10 +2558,31 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
       setReminderBusy(false);
     }
   };
+  const togglePush = async () => {
+    setReminderBusy(true);
+    setReminderNotice('');
+    setReminderError('');
+    try {
+      if (pushSubscribed) {
+        await unsubscribeFromPush();
+        setPushSubscribed(false);
+        setReminderNotice('Browser push reminders turned off.');
+      } else {
+        if (!pushKey) return;
+        await subscribeToPush(pushKey);
+        setPushSubscribed(true);
+        setReminderNotice('Browser push reminders turned on.');
+      }
+    } catch (cause) {
+      setReminderError(errorText(cause, 'Could not update browser push reminders.'));
+    } finally {
+      setReminderBusy(false);
+    }
+  };
   return <div className="listing-page feature-page"><PageIntro label="MAKE IT YOURS" title="Settings" description="Reading preferences, payouts and account security." /><DemoLabel />
     <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} />
       <div className="setting-row"><div><strong>Reading reminders</strong><span>Get one email a day when you have not logged any reading yet.</span></div><button className={`toggle ${reminder?.enabled ? 'on' : ''}`} role="switch" aria-checked={Boolean(reminder?.enabled)} aria-label="Reading reminders" disabled={!reminder || reminderBusy} onClick={() => void saveReminder({ enabled: !(reminder?.enabled ?? false) })}><i /></button></div>
-      {reminder?.enabled && <div className="reminder-options"><label>Send reminder at<select value={reminder.hour} disabled={reminderBusy} onChange={(event) => void saveReminder({ hour: Number(event.target.value) })}>{[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label><small>Uses your device time zone. The server emails you when the hour arrives and you have not read yet.</small><button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void sendTestReminder()}>Send test email</button></div>}
+      {reminder?.enabled && <div className="reminder-options"><label>Send reminder at<select value={reminder.hour} disabled={reminderBusy} onChange={(event) => void saveReminder({ hour: Number(event.target.value) })}>{[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label><small>Uses your device time zone. The server emails you and sends a browser notification when the hour arrives and you have not read yet.</small>{pushSupported && <button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void togglePush()}>{pushSubscribed ? 'Turn off browser push' : 'Enable browser push'}</button>}<button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void sendTestReminder()}>Send test reminder</button></div>}
       {reminderNotice && <p className="form-success" role="status">{reminderNotice}</p>}
       {reminderError && <p className="login-error" role="alert">{reminderError}</p>}
       <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /></div>

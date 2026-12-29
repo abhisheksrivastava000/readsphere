@@ -100,7 +100,7 @@ Done when: two browsers signed in as the same user see the same highlights, quot
 - [x] Entitlement check reads library item (`hasEbook`, `hasAudio`), active rental, or active subscription.
 - [x] Shelf shows owned, rented and membership books with expiry dates (`/me/library`, `/me/rentals`, `/me/subscription`).
 - [x] Reader actions: buy ebook / rent ebook / buy audiobook / rent audiobook on uploaded books.
-- [~] Audiobook purchase and delivery: purchase creates audio access and the reader supports read-aloud; stored audio generation and playback wait for Phase 4.
+- [x] Audiobook purchase and delivery: purchase creates audio access, and the web and mobile readers play stored book narration when it is ready. They fall back to the browser voice when stored audio is not available.
 
 Done when: a user can rent a book, see the expiry, read it until it expires, and loses access after expiry.
 
@@ -133,9 +133,9 @@ Done when: two accounts can publish, read, like, comment, follow and message eac
 
 - [x] Article narration ("Listen") uses stored audio when available, else browser speech.
 - [x] `AudioJob` model: bookId or articleId, voice, status (queued/processing/ready/failed), storage key, error.
-- [~] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage. (Worker polls `AudioJob`, claims jobs and stores MP3 in S3/MinIO. Needs `ELEVENLABS_API_KEY` to generate real audio; deep link: `audio/articles/<jobId>.mp3`.)
-- [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio; chapter skip needs book audio jobs.)
-- [~] Access control: article audio only for the owner or signed-in readers of a published post. Book audio entitlements are not built yet.
+- [~] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage. (Worker polls `AudioJob`, claims jobs and stores MP3 in S3/MinIO for articles and books. Needs `ELEVENLABS_API_KEY` to generate real audio; storage paths: `audio/articles/<jobId>.mp3` and `audio/books/<jobId>.mp3`.)
+- [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio. The web and mobile book readers play stored book audio with speed and resume. Chapter skip is still open.)
+- [x] Access control: article audio only for the owner or signed-in readers of a published post. Book audio needs audiobook ownership, an active AUDIO rental, an active subscription, or a free book.
 - [x] Podcast and video podcast feeds: `Podcast` and `PodcastEpisode` models, object-storage uploads (25 MB limit), public range streaming, list and play pages at `/podcasts`.
 
 Done when: generated audio is stored once, reused on play, and only served to allowed users.
@@ -149,6 +149,8 @@ Notes:
 - New API modules: `apps/api/src/podcast` (`/podcasts`, `/podcasts/:id/episodes`, public `/podcasts/episodes/:id/media`) and `apps/api/src/reminders` (`/me/reminder`, `/me/reminder/test`). Chat safety routes live in `apps/api/src/chat`.
 - Reading reminders use the existing SMTP settings and `REMINDER_CHECK_INTERVAL_MS` (default 10 minutes). When SMTP is not configured in development, the email text goes to the server log.
 - Web: Podcasts page and sidebar link; Block and Report controls in the Space chat thread; reminder switch, hour choice and test email button in Settings.
+- Book narration routes: `GET /narration/books/:id`, `POST /narration/books/:id` and `GET /narration/books/:id/audio`. The worker extracts book text with `BookTextService`, calls ElevenLabs, and saves `audio/books/<jobId>.mp3`.
+- Tests: `apps/api/src/narration/narration.service.spec.ts` covers book audio access, audio delivery and book job generation.
 
 ---
 
@@ -181,9 +183,15 @@ Notes:
 - [x] Publish flow: owner submits a draft for admin review; an admin sets the final USD and INR price and publishes it. The API builds the EPUB, stores it, and creates or updates a catalog `Book`. A rejection returns a note to the author.
 - [x] Admin Studio review: `GET /admin/studio`, `POST /admin/studio/:id/approve`, `POST /admin/studio/:id/reject`, with an admin panel section for prices, approve and request changes. Approving a book already in the store rebuilds it with the new prices.
 - [x] Reader goals: day streak and week strip from `ReadingSession` data; goal progress sums logged amounts for books, pages, or minutes. The Goals page asks how many books, pages, or minutes you read.
-- [x] Reading reminders: a daily email nudge from the API worker when a reader has not logged reading that local day. Settings stores the switch, local hour and time zone offset per account and sends a test email. Push reminders are still open.
+- [x] Reading reminders: a daily nudge by email and browser push from the API worker when a reader has not logged reading that local day. Settings stores the switch, local hour and time zone offset per account, enables browser push and sends a test reminder. Native app push is not built.
 
 Done when: a writer can draft, submit, and track a book, and an admin can publish it to the Store.
+
+Notes:
+- Migration `20261231180000_push_reminders` adds `PushSubscription`.
+- New routes: `GET /me/reminder/push`, `POST /me/reminder/push` and `DELETE /me/reminder/push`. Set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and optional `WEB_PUSH_SUBJECT` to enable browser push. `POST /me/reminder/test` sends both the test email and a push notification when subscriptions exist.
+- Web: `apps/web/public/push-sw.js` shows notifications and opens `/goals` on click. Settings shows "Enable browser push" when the browser and server support it.
+- Tests: `apps/api/src/reminders/reminders.service.spec.ts` covers push subscription storage and delivery.
 
 ---
 
@@ -243,7 +251,7 @@ Notes:
 - [x] Save and share: auto-save with manual save and retry, undo and redo, export PNG, read-only share link that can be turned off, image upload and paste, keyboard shortcuts and help dialog.
 - [x] Personal notepad (`/notepad`) shows notes and whiteboard scribbles together, newest first. "Add new scribble" creates a board and opens the whiteboard editor; "Add new note" opens the note editor.
 - [x] Scribble cards show a live preview, element count and update time. Opening a scribble from the notepad returns there with the back arrow. Boards from the Whiteboards gallery also appear in the notepad.
-- [~] Real-time collaboration is not built. Sharing is read-only.
+- [x] Real-time collaboration: owners invite signed-in readers by email. Invited editors see the board in their list and edit together over WebSocket with a live presence count. Read-only link sharing stays for viewers. The web editor and native mobile editor both join the live board, and editors cannot manage sharing.
 - [x] Tests: `apps/api/src/whiteboard/whiteboard.service.spec.ts` covers ownership, validation, sharing and read-only delivery.
 
 Done when: a signed-in user can draw on a saved board, reopen it later, share a read-only link, and export the result as an image.
@@ -253,6 +261,11 @@ Notes:
 - Web: `apps/web/src/whiteboard/engine.ts` draws and edits the canvas; `apps/web/src/pages/WhiteboardPage.tsx` has the gallery, editor and shared page; styles live in `apps/web/src/whiteboard.css`.
 - Boards save to `PUT /me/whiteboards/:id` after 900 ms without a change, and on page leave.
 - Personal notepad reads `/me/notes` and `/me/whiteboards`, so every saved board appears there as a scribble.
+- Migration `20261231200000_whiteboard_collaboration` adds `WhiteboardCollaborator`.
+- Live editing uses WebSocket path `/ws/whiteboards` (`apps/api/src/whiteboard/whiteboard.gateway.ts`) and Vite proxies `/ws` to the API. The server checks the access token on join and validates each update before saving and broadcasting it.
+- Owner routes: `GET/POST /me/whiteboards/:id/collaborators` and `DELETE /me/whiteboards/:id/collaborators/:userId`.
+- Web: Share menu has an "Edit together" invite form and editor list. The board header shows a Live pill and the number of editors. The mobile editor uses the same WebSocket, shows the Live pill, and hides Share and Delete for invited editors.
+- Tests: `whiteboard.service.spec.ts` covers collaborator access, invites and shared board lists.
 
 ---
 

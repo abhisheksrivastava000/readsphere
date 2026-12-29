@@ -551,7 +551,10 @@
 /* Native whiteboard editor */
 .m-whiteboard-page { position: fixed; inset: 0; z-index: 95; display: flex; flex-direction: column; background: #fbf7ef; color: var(--m-ink); }
 .m-whiteboard-head { flex: 0 0 auto; display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 4px; }
-.m-whiteboard-head input { min-width: 0; height: 38px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: #23352a; font-family: var(--serif); font-size: 17px; font-weight: 600; outline: none; text-align: center; }
+.m-whiteboard-title { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.m-whiteboard-title input { flex: 1; min-width: 0; height: 38px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: #23352a; font-family: var(--serif); font-size: 17px; font-weight: 600; outline: none; text-align: center; }
+.m-whiteboard-live { flex: 0 0 auto; padding: 2px 6px; border-radius: 999px; background: #e6f5ea; color: #2f7a4a; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.m-root.m-dark .m-whiteboard-live { background: #264234; color: #a9e2bd; }
 .m-whiteboard-head input:focus { background: #fff; box-shadow: 0 0 0 1px #e5dccd; }
 .m-whiteboard-save { min-height: 36px; padding: 0 12px; border-radius: 18px; background: #41604a; color: #fffdf9; font-size: 12.5px; font-weight: 700; }
 .m-whiteboard-save:disabled { opacity: .6; }

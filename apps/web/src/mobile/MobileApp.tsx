@@ -108,6 +108,7 @@ type MBoard = {
   title: string;
   elementCount: number;
   shared: boolean;
+  isOwner?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -1784,11 +1785,11 @@ export function MobileApp() {
                         <div className="m-scribble-copy">
                           <div>
                             <strong>{board.title || 'Untitled board'}</strong>
-                            <span>{board.elementCount} {board.elementCount === 1 ? 'element' : 'elements'} · {postDate(board.updatedAt)}</span>
+                            <span>{board.isOwner === false ? 'Shared with you · ' : ''}{board.elementCount} {board.elementCount === 1 ? 'element' : 'elements'} · {postDate(board.updatedAt)}</span>
                           </div>
                           <div className="m-scribble-actions">
                             <button type="button" className="m-primary m-small" onClick={() => openBoard(board.id)}>Open</button>
-                            <button type="button" className="m-link-button m-danger-link" onClick={() => void deleteScribble(board)}>Delete</button>
+                            {board.isOwner !== false && <button type="button" className="m-link-button m-danger-link" onClick={() => void deleteScribble(board)}>Delete</button>}
                           </div>
                         </div>
                       </article>

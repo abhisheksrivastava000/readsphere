@@ -5,11 +5,13 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import webpush from 'web-push';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../auth/mail.service';
-import { UpdateReminderDto } from './dto/reminder.dto';
+import { PushSubscriptionDto, UpdateReminderDto } from './dto/reminder.dto';
 
 const DEFAULT_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -52,6 +54,33 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     return Number.isFinite(raw) && raw >= 1000 ? raw : DEFAULT_CHECK_INTERVAL_MS;
   }
 
+  private vapid() {
+    const publicKey = this.config.get<string>('WEB_PUSH_PUBLIC_KEY')?.trim();
+    const privateKey = this.config.get<string>('WEB_PUSH_PRIVATE_KEY')?.trim();
+    if (!publicKey || !privateKey) return null;
+    const subject = this.config.get<string>('WEB_PUSH_SUBJECT')?.trim() || 'mailto:support@readsphere.app';
+    return { publicKey, privateKey, subject };
+  }
+
+  getPushConfig(): { publicKey: string | null } {
+    return { publicKey: this.vapid()?.publicKey ?? null };
+  }
+
+  async savePushSubscription(userId: string, dto: PushSubscriptionDto) {
+    if (!this.vapid()) throw new ServiceUnavailableException('Push reminders are not configured.');
+    await this.prisma.pushSubscription.upsert({
+      where: { endpoint: dto.endpoint },
+      create: { userId, endpoint: dto.endpoint, p256dh: dto.keys.p256dh, auth: dto.keys.auth },
+      update: { userId, p256dh: dto.keys.p256dh, auth: dto.keys.auth },
+    });
+    return { subscribed: true };
+  }
+
+  async removePushSubscription(userId: string, endpoint: string) {
+    await this.prisma.pushSubscription.deleteMany({ where: { userId, endpoint } });
+    return { subscribed: false };
+  }
+
   async getSettings(userId: string): Promise<ReminderSettings> {
     const profile = await this.prisma.userProfile.findUnique({
       where: { userId },
@@ -87,12 +116,18 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     if (!user) throw new NotFoundException('User not found');
     if (user.isBlocked) throw new ForbiddenException('This account is blocked');
     const delivered = await this.deliver(user, new Date(), false);
-    return {
-      sent: true,
-      message: delivered
-        ? `A test reminder was sent to ${user.email}.`
-        : 'SMTP is not configured, so the test reminder was written to the server log.',
-    };
+    const parts: string[] = [];
+    if (delivered.email) parts.push(`email to ${user.email}`);
+    if (delivered.push > 0) parts.push(`${delivered.push} browser push ${delivered.push === 1 ? 'notification' : 'notifications'}`);
+    if (!parts.length) {
+      return {
+        sent: true,
+        message: 'SMTP is not configured, so the test reminder was written to the server log.',
+      };
+    }
+    let message = `A test reminder was sent by ${parts.join(' and ')}.`;
+    if (!delivered.email) message += ' SMTP is not configured, so the test email was written to the server log.';
+    return { sent: true, message };
   }
 
   async runDueReminders(now = new Date()): Promise<number> {
@@ -161,12 +196,46 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       '',
       '— ReadSphere',
     ].join('\n');
-    const delivered = await this.mail.send(user.email, subject, text);
+    const email = await this.mail.send(user.email, subject, text);
+    const push = await this.sendPush(user.id, {
+      title: subject,
+      body: goalLine,
+      url: '/goals',
+    });
     if (markSent) {
       await this.prisma.userProfile.updateMany({
         where: { userId: user.id },
         data: { lastReminderSentAt: now },
       });
+    }
+    return { email, push };
+  }
+
+  private async sendPush(userId: string, payload: { title: string; body: string; url: string }) {
+    const vapid = this.vapid();
+    if (!vapid) return 0;
+    const subscriptions = await this.prisma.pushSubscription.findMany({ where: { userId } });
+    if (!subscriptions.length) return 0;
+    webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+    let delivered = 0;
+    for (const subscription of subscriptions) {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: subscription.endpoint,
+            keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+          },
+          JSON.stringify(payload),
+        );
+        delivered += 1;
+      } catch (error) {
+        const statusCode = (error as { statusCode?: number }).statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          await this.prisma.pushSubscription.deleteMany({ where: { id: subscription.id } });
+        } else {
+          this.logger.warn(`Push reminder failed for subscription ${subscription.id}: ${error instanceof Error ? error.message : 'unknown'}`);
+        }
+      }
     }
     return delivered;
   }

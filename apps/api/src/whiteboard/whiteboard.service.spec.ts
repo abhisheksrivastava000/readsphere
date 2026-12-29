@@ -44,6 +44,12 @@ describe('WhiteboardService', () => {
       update: jest.fn(),
       deleteMany: jest.fn(),
     },
+    user: { findFirst: jest.fn() },
+    whiteboardCollaborator: {
+      findMany: jest.fn(),
+      upsert: jest.fn(),
+      deleteMany: jest.fn(),
+    },
   } as unknown as PrismaService;
   const service = new WhiteboardService(prisma);
 
@@ -158,7 +164,9 @@ describe('WhiteboardService', () => {
       appState: { grid: false },
     });
 
-    expect(prisma.whiteboard.findFirst).toHaveBeenCalledWith({ where: { id: 'board-1', userId: 'user-1' } });
+    expect(prisma.whiteboard.findFirst).toHaveBeenCalledWith({
+      where: { id: 'board-1', OR: [{ userId: 'user-1' }, { collaborators: { some: { userId: 'user-1' } } }] },
+    });
     expect(prisma.whiteboard.update).toHaveBeenCalledWith({
       where: { id: 'board-1' },
       data: expect.objectContaining({
@@ -196,6 +204,60 @@ describe('WhiteboardService', () => {
     (prisma.whiteboard.update as jest.Mock).mockClear();
     await expect(service.unshare('user-1', 'board-1')).resolves.toEqual({ shared: false });
     expect(prisma.whiteboard.update).toHaveBeenCalledWith({ where: { id: 'board-1' }, data: { shareToken: null } });
+  });
+
+  it('lets a collaborator read and update a board but not manage sharing', async () => {
+    (prisma.whiteboard.findFirst as jest.Mock).mockResolvedValue(board);
+    (prisma.whiteboard.update as jest.Mock).mockResolvedValue({ ...board, title: 'Edited together' });
+
+    const view = await service.get('user-2', 'board-1');
+    expect(view).toMatchObject({ title: 'Story map', isOwner: false, shareToken: null });
+    await expect(service.update('user-2', 'board-1', { title: 'Edited together' })).resolves.toMatchObject({ title: 'Edited together' });
+
+    (prisma.whiteboard.findFirst as jest.Mock).mockResolvedValue(null);
+    await expect(service.share('user-2', 'board-1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('invites and removes a collaborator by email', async () => {
+    (prisma.whiteboard.findFirst as jest.Mock).mockResolvedValue(board);
+    (prisma.user.findFirst as jest.Mock).mockResolvedValueOnce({ id: 'user-2' });
+    (prisma.whiteboardCollaborator.upsert as jest.Mock).mockResolvedValue({ id: 'collab-1' });
+    (prisma.whiteboardCollaborator.findMany as jest.Mock).mockResolvedValue([
+      { id: 'collab-1', userId: 'user-2', createdAt: now, user: { id: 'user-2', email: 'bob@example.com', profile: { name: 'Bob' } } },
+    ]);
+
+    const added = await service.addCollaborator('user-1', 'board-1', 'BOB@example.com');
+    expect(prisma.user.findFirst).toHaveBeenCalledWith({
+      where: { email: { equals: 'BOB@example.com', mode: 'insensitive' } },
+      select: { id: true },
+    });
+    expect(prisma.whiteboardCollaborator.upsert).toHaveBeenCalledWith({
+      where: { whiteboardId_userId: { whiteboardId: 'board-1', userId: 'user-2' } },
+      create: { whiteboardId: 'board-1', userId: 'user-2' },
+      update: {},
+    });
+    expect(added).toEqual([{ id: 'collab-1', userId: 'user-2', email: 'bob@example.com', name: 'Bob', createdAt: now }]);
+
+    await expect(service.removeCollaborator('user-1', 'board-1', 'user-2')).resolves.toEqual(added);
+    expect(prisma.whiteboardCollaborator.deleteMany).toHaveBeenCalledWith({ where: { whiteboardId: 'board-1', userId: 'user-2' } });
+
+    (prisma.user.findFirst as jest.Mock).mockResolvedValueOnce({ id: 'user-1' });
+    await expect(service.addCollaborator('user-1', 'board-1', 'owner@example.com')).rejects.toBeInstanceOf(BadRequestException);
+    (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
+    await expect(service.addCollaborator('user-1', 'board-1', 'nobody@example.com')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('list includes boards shared with a collaborator', async () => {
+    (prisma.whiteboard.findMany as jest.Mock).mockResolvedValue([board]);
+
+    const list = await service.list('user-2');
+
+    expect(prisma.whiteboard.findMany).toHaveBeenCalledWith({
+      where: { OR: [{ userId: 'user-2' }, { collaborators: { some: { userId: 'user-2' } } }] },
+      orderBy: { updatedAt: 'desc' },
+      take: 100,
+    });
+    expect(list[0]).toMatchObject({ id: 'board-1', isOwner: false });
   });
 
   it('serves a shared board read-only by token', async () => {

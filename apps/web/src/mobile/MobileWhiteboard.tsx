@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { apiJson } from '../utils/apiClient';
+import { useWhiteboardCollab } from '../utils/whiteboardCollab';
 import {
   DEFAULT_STYLE,
   STROKE_COLORS,
@@ -21,6 +22,7 @@ type BoardDetail = {
   elements: BoardElement[];
   appState: BoardAppState | null;
   shareToken?: string | null;
+  isOwner?: boolean;
 };
 
 type Tool = 'draw' | 'text' | 'rect' | 'ellipse';
@@ -53,6 +55,7 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
   const [shareUrl, setShareUrl] = useState('');
   const [textPoint, setTextPoint] = useState<{ x: number; y: number } | null>(null);
   const [textDraft, setTextDraft] = useState('');
+  const [isOwner, setIsOwner] = useState(true);
 
   elementsRef.current = elements;
   appStateRef.current = appState;
@@ -66,9 +69,15 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
     apiJson<BoardDetail>(`/me/whiteboards/${encodeURIComponent(boardId)}`)
       .then((board) => {
         if (!active) return;
-        setTitle(board.title || 'Untitled board');
-        setElements(board.elements ?? []);
-        setAppState(board.appState ?? { background: '#ffffff', grid: false });
+        const loadedElements = board.elements ?? [];
+        const loadedAppState = board.appState ?? { background: '#ffffff', grid: false };
+        const loadedTitle = board.title || 'Untitled board';
+        elementsRef.current = loadedElements;
+        appStateRef.current = loadedAppState;
+        setTitle(loadedTitle);
+        setElements(loadedElements);
+        setAppState(loadedAppState);
+        setIsOwner(board.isOwner !== false);
         setDirty(false);
         setStatus('ready');
       })
@@ -79,6 +88,24 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
       });
     return () => { active = false; };
   }, [boardId]);
+
+  const { live: collabLive, count: collabCount } = useWhiteboardCollab({
+    boardId,
+    enabled: status === 'ready',
+    title,
+    elements,
+    appState,
+    onRemote: (board) => {
+      elementsRef.current = board.elements;
+      appStateRef.current = board.appState;
+      setTitle(board.title);
+      setElements(board.elements);
+      setAppState(board.appState);
+      setDirty(false);
+      setFloatTick((tick) => tick + 1);
+    },
+    onError: (text) => setMessage(text),
+  });
 
   useEffect(() => {
     const node = stageRef.current;
@@ -277,7 +304,10 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
     <div className="m-whiteboard-page">
       <header className="m-page-bar m-whiteboard-head">
         <button type="button" className="m-back" onClick={() => void close()} aria-label="Close whiteboard"><Icon name="arrow" size={22} /></button>
-        <input value={title} onChange={(event) => { setTitle(event.target.value); setDirty(true); }} maxLength={120} placeholder="Untitled board" aria-label="Whiteboard title" />
+        <div className="m-whiteboard-title">
+          <input value={title} onChange={(event) => { setTitle(event.target.value); setDirty(true); }} maxLength={120} placeholder="Untitled board" aria-label="Whiteboard title" />
+          {collabLive && <span className="m-whiteboard-live">{collabCount > 1 ? `${collabCount} editing` : 'Live'}</span>}
+        </div>
         <button type="button" className="m-whiteboard-save" disabled={busy === 'save'} onClick={() => void save()}>{busy === 'save' ? 'Saving…' : dirty ? 'Save' : 'Saved'}</button>
       </header>
 
@@ -336,7 +366,7 @@ export default function MobileWhiteboard({ boardId, onClose, webBase }: {
           {STROKE_COLORS.map((swatch) => (
             <button type="button" key={swatch} className={`m-whiteboard-swatch ${color === swatch ? 'active' : ''}`} style={{ background: swatch }} aria-label={`Use color ${swatch}`} aria-pressed={color === swatch} onClick={() => setColor(swatch)} />
           ))}
-          <button type="button" className="m-whiteboard-tool" onClick={() => void openShare()} disabled={busy === 'share'}><Icon name="share" size={17} /><span>{busy === 'share' ? 'Sharing…' : 'Share'}</span></button>
+          {isOwner && <button type="button" className="m-whiteboard-tool" onClick={() => void openShare()} disabled={busy === 'share'}><Icon name="share" size={17} /><span>{busy === 'share' ? 'Sharing…' : 'Share'}</span></button>}
         </div>
       </footer>
     </div>

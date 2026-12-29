@@ -127,14 +127,28 @@ A whiteboard is a free canvas saved per user. Elements are validated on the serv
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/me/whiteboards` | List your boards, newest first: `{ id, title, elementCount, shared, createdAt, updatedAt }`. |
+| `GET` | `/me/whiteboards` | List your boards and boards shared with you, newest first: `{ id, title, elementCount, shared, isOwner, createdAt, updatedAt }`. |
 | `POST` | `/me/whiteboards` | Create a board. Body: `{ "title"?: string, "elements"?: WhiteboardElement[], "appState"?: { "background"?: "#rrggbb", "grid"?: boolean } }`. Returns the full board. |
 | `GET` | `/me/whiteboards/:id` | Open one of your boards with `elements`, `appState` and `shareToken`. |
 | `PUT` | `/me/whiteboards/:id` | Save the board. Body accepts any of `title`, `elements`, `appState`. A full save replaces `elements`. |
 | `DELETE` | `/me/whiteboards/:id` | Delete one of your boards. |
+| `GET` | `/me/whiteboards/:id/collaborators` | Owner only. List readers who can edit this board. |
+| `POST` | `/me/whiteboards/:id/collaborators` | Owner only. Invite a signed-in reader by `email`. Returns the updated editor list. |
+| `DELETE` | `/me/whiteboards/:id/collaborators/:userId` | Owner only. Remove an editor. Returns the updated editor list. |
 | `POST` | `/me/whiteboards/:id/share` | Turn on the read-only link and return `{ shareToken, shared: true }`. Calling it again keeps the same token. |
 | `DELETE` | `/me/whiteboards/:id/share` | Turn off the read-only link. |
 | `GET` | `/whiteboards/shared/:token` | Public. Return the shared board `{ title, elements, appState, updatedAt }` without owner data. |
+
+### Live board editing
+
+Owners and invited editors connect to the WebSocket path `/ws/whiteboards`.
+Send `{ "type": "join", "boardId": "...", "token": "<access token>" }` first.
+The server replies with `{ "type": "init", "board": ..., "presence": number }` and
+sends `presence` messages when readers join or leave. Send
+`{ "type": "update", "title"?: string, "elements"?: [], "appState"?: {} }` to
+save and copy the change to other editors on the board. Updates use the same
+validation rules as `PUT /me/whiteboards/:id`. Only the owner can manage sharing
+and editors.
 
 Supported element types: `rect`, `diamond`, `ellipse`, `arrow`, `line`, `draw`, `text`, `image`. A board holds up to 2000 elements and 2 MB of JSON. Each element keeps a known set of fields (`id`, `type`, `x`, `y`, `width`, `height`, `angle`, `strokeColor`, `backgroundColor`, `fillStyle`, `strokeWidth`, `strokeStyle`, `opacity`, `roughness`, `seed`, plus `text`/`fontSize`/`fontFamily` for text, normalized `points` for lines and free draw, and `src`/`name` for images). Unknown fields are removed. Image sources must be files uploaded through `POST /space/media`. Angles are radians and points are in the 0–1 range.
 
@@ -300,7 +314,10 @@ All routes need a signed-in user unless marked public.
 | `GET` | `/podcasts/episodes/:episodeId/media` | Public episode stream. Supports `Range` requests for audio and video seeking. |
 | `GET` | `/me/reminder` | Read the daily reading reminder setting (`enabled`, `hour`, `utcOffset`, `lastSentAt`). |
 | `PUT` | `/me/reminder` | Save `enabled`, local `hour` (0–23) and device `utcOffset` in minutes. |
-| `POST` | `/me/reminder/test` | Send one test reminder email now. |
+| `POST` | `/me/reminder/test` | Send one test reminder now by email and to saved browser push subscriptions. |
+| `GET` | `/me/reminder/push` | Read the browser push public key (`publicKey`, or `null` when push is not configured). |
+| `POST` | `/me/reminder/push` | Save a browser push subscription (`endpoint` and `keys.p256dh` / `keys.auth`). |
+| `DELETE` | `/me/reminder/push` | Remove a browser push subscription by `endpoint`. |
 | `POST` | `/chat/users/:userId/block` | Block a reader in chat. Blocked readers cannot message you. |
 | `DELETE` | `/chat/users/:userId/block` | Unblock a reader. |
 | `POST` | `/chat/reports` | Report a reader or a direct message (`reportedUserId`, optional `messageId`, `reason`, optional `detail`). Reasons: `spam`, `harassment`, `abuse`, `impersonation`, `other`. |
@@ -313,7 +330,9 @@ inline; video files play with the browser video player. The reminders worker che
 once every `REMINDER_CHECK_INTERVAL_MS` (default 10 minutes) and emails readers who
 enabled reminders, verified their email, passed their chosen local hour, have not
 logged reading that local day and have not received a reminder that day. When SMTP is
-not configured in development, the email text goes to the server log.
+not configured in development, the email text goes to the server log. When
+`WEB_PUSH_PUBLIC_KEY` and `WEB_PUSH_PRIVATE_KEY` are set, the same reminder is also
+sent to saved browser push subscriptions. Expired subscriptions (404 or 410) are removed.
 
 ## Stories
 

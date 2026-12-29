@@ -70,6 +70,8 @@ model User {
   reportsReceived  UserReport[]     @relation("ReportReported")
   podcasts         Podcast[]
   stories          Story[]
+  pushSubscriptions PushSubscription[]
+  whiteboardCollaborations WhiteboardCollaborator[]
 }
 
 enum Role {
@@ -715,8 +717,21 @@ model Whiteboard {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collaborators WhiteboardCollaborator[]
 
   @@index([userId, updatedAt])
+}
+
+model WhiteboardCollaborator {
+  id           String   @id @default(uuid())
+  whiteboardId String
+  userId       String
+  createdAt    DateTime @default(now())
+  whiteboard   Whiteboard @relation(fields: [whiteboardId], references: [id], onDelete: Cascade)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([whiteboardId, userId])
+  @@index([userId])
 }
 
 enum StoryKind {
@@ -740,4 +755,16 @@ model Story {
 
   @@index([expiresAt])
   @@index([userId, createdAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

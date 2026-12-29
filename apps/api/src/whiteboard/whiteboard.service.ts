@@ -36,11 +36,11 @@ export class WhiteboardService {
 
   async list(userId: string) {
     const boards = await this.prisma.whiteboard.findMany({
-      where: { userId },
+      where: { OR: [{ userId }, { collaborators: { some: { userId } } }] },
       orderBy: { updatedAt: 'desc' },
       take: 100,
     });
-    return boards.map((board) => this.toSummary(board));
+    return boards.map((board) => this.toSummary(board, userId));
   }
 
   async create(userId: string, dto: CreateWhiteboardDto) {
@@ -55,15 +55,15 @@ export class WhiteboardService {
         elementCount: elements.length,
       },
     });
-    return this.toView(board as WhiteboardRecord);
+    return this.toView(board as WhiteboardRecord, userId);
   }
 
   async get(userId: string, id: string) {
-    return this.toView(await this.requireOwned(userId, id));
+    return this.toView(await this.requireEditable(userId, id), userId);
   }
 
   async update(userId: string, id: string, dto: UpdateWhiteboardDto) {
-    const board = await this.requireOwned(userId, id);
+    const board = await this.requireEditable(userId, id);
     const data: Prisma.WhiteboardUpdateInput = {};
     if (dto.title !== undefined) data.title = this.normalizeTitle(dto.title);
     if (dto.elements !== undefined) {
@@ -76,7 +76,7 @@ export class WhiteboardService {
       data.appState = this.sanitizeAppState({ ...current, ...dto.appState }) as Prisma.InputJsonValue;
     }
     const updated = await this.prisma.whiteboard.update({ where: { id: board.id }, data });
-    return this.toView(updated as WhiteboardRecord);
+    return this.toView(updated as WhiteboardRecord, userId);
   }
 
   async remove(userId: string, id: string) {
@@ -101,6 +101,49 @@ export class WhiteboardService {
     return { shared: false };
   }
 
+  async listCollaborators(userId: string, id: string) {
+    await this.requireOwned(userId, id);
+    return this.collaboratorsFor(id);
+  }
+
+  async addCollaborator(userId: string, id: string, rawEmail: string) {
+    await this.requireOwned(userId, id);
+    const email = rawEmail.trim();
+    const target = await this.prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (!target) throw new NotFoundException('No ReadSphere account uses that email.');
+    if (target.id === userId) throw new BadRequestException('You already own this board.');
+    await this.prisma.whiteboardCollaborator.upsert({
+      where: { whiteboardId_userId: { whiteboardId: id, userId: target.id } },
+      create: { whiteboardId: id, userId: target.id },
+      update: {},
+    });
+    return this.collaboratorsFor(id);
+  }
+
+  async removeCollaborator(userId: string, id: string, targetId: string) {
+    await this.requireOwned(userId, id);
+    await this.prisma.whiteboardCollaborator.deleteMany({ where: { whiteboardId: id, userId: targetId } });
+    return this.collaboratorsFor(id);
+  }
+
+  private async collaboratorsFor(id: string) {
+    const rows = await this.prisma.whiteboardCollaborator.findMany({
+      where: { whiteboardId: id },
+      include: { user: { select: { id: true, email: true, profile: { select: { name: true } } } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      email: row.user.email,
+      name: row.user.profile?.name?.trim() || row.user.email.split('@')[0],
+      createdAt: row.createdAt,
+    }));
+  }
+
   async getShared(token: string) {
     const trimmed = token.trim();
     if (!trimmed || trimmed.length > 100) throw new NotFoundException('Board not found');
@@ -116,6 +159,14 @@ export class WhiteboardService {
 
   private async requireOwned(userId: string, id: string): Promise<WhiteboardRecord> {
     const board = await this.prisma.whiteboard.findFirst({ where: { id, userId } });
+    if (!board) throw new NotFoundException('Board not found');
+    return board as WhiteboardRecord;
+  }
+
+  private async requireEditable(userId: string, id: string): Promise<WhiteboardRecord> {
+    const board = await this.prisma.whiteboard.findFirst({
+      where: { id, OR: [{ userId }, { collaborators: { some: { userId } } }] },
+    });
     if (!board) throw new NotFoundException('Board not found');
     return board as WhiteboardRecord;
   }
@@ -266,23 +317,24 @@ export class WhiteboardService {
     return value;
   }
 
-  private toSummary(board: WhiteboardRecord) {
+  private toSummary(board: WhiteboardRecord, viewerId: string) {
     return {
       id: board.id,
       title: board.title,
       elementCount: board.elementCount,
       shared: Boolean(board.shareToken),
+      isOwner: board.userId === viewerId,
       createdAt: board.createdAt,
       updatedAt: board.updatedAt,
     };
   }
 
-  private toView(board: WhiteboardRecord) {
+  private toView(board: WhiteboardRecord, viewerId: string) {
     return {
-      ...this.toSummary(board),
+      ...this.toSummary(board, viewerId),
       elements: Array.isArray(board.elements) ? board.elements : [],
       appState: this.currentAppState(board.appState),
-      shareToken: board.shareToken,
+      shareToken: board.userId === viewerId ? board.shareToken : null,
     };
   }
 }

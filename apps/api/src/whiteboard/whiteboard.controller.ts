@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Req, Us
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { WhiteboardService } from './whiteboard.service';
-import { CreateWhiteboardDto, UpdateWhiteboardDto } from './dto/whiteboard.dto';
+import { AddCollaboratorDto, CreateWhiteboardDto, UpdateWhiteboardDto } from './dto/whiteboard.dto';
 
 type AuthedRequest = Request & { user: { id: string; email: string; role: string } };
 
@@ -34,6 +34,21 @@ export class WhiteboardController {
   @Delete(':id')
   remove(@Req() req: AuthedRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.whiteboards.remove(req.user.id, id);
+  }
+
+  @Get(':id/collaborators')
+  listCollaborators(@Req() req: AuthedRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.whiteboards.listCollaborators(req.user.id, id);
+  }
+
+  @Post(':id/collaborators')
+  addCollaborator(@Req() req: AuthedRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AddCollaboratorDto) {
+    return this.whiteboards.addCollaborator(req.user.id, id, dto.email);
+  }
+
+  @Delete(':id/collaborators/:userId')
+  removeCollaborator(@Req() req: AuthedRequest, @Param('id', ParseUUIDPipe) id: string, @Param('userId', ParseUUIDPipe) collaboratorId: string) {
+    return this.whiteboards.removeCollaborator(req.user.id, id, collaboratorId);
   }
 
   @Post(':id/share')

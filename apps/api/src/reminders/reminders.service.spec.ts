@@ -3,6 +3,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../auth/mail.service';
 import { RemindersService } from './reminders.service';
 
+jest.mock('web-push', () => ({
+  __esModule: true,
+  default: {
+    setVapidDetails: jest.fn(),
+    sendNotification: jest.fn(),
+  },
+}));
+
+import webpush from 'web-push';
+
 function profile(overrides: Record<string, unknown> = {}) {
   return {
     userId: 'user-1',
@@ -25,19 +35,30 @@ describe('RemindersService', () => {
     readingSession: { findFirst: jest.fn() },
     readingGoal: { findUnique: jest.fn() },
     user: { findUnique: jest.fn() },
+    pushSubscription: {
+      findMany: jest.fn(),
+      upsert: jest.fn(),
+      deleteMany: jest.fn(),
+    },
   } as unknown as PrismaService;
+  const env: Record<string, string | undefined> = {
+    WEB_BASE_URL: 'https://readsphere.test',
+  };
   const config = {
-    get: jest.fn((key: string) =>
-      key === 'WEB_BASE_URL' ? 'https://readsphere.test' : undefined,
-    ),
+    get: jest.fn((key: string) => env[key]),
   } as unknown as ConfigService;
   const mail = { send: jest.fn().mockResolvedValue(true) } as unknown as MailService;
   const service = new RemindersService(prisma, config, mail);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    env.WEB_PUSH_PUBLIC_KEY = undefined;
+    env.WEB_PUSH_PRIVATE_KEY = undefined;
     (prisma.userProfile.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
     (prisma.readingGoal.findUnique as jest.Mock).mockResolvedValue(null);
+    (prisma.pushSubscription.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.pushSubscription.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
+    (webpush.sendNotification as jest.Mock).mockResolvedValue({ statusCode: 201 });
   });
 
   it('sends one reminder when the local hour is due and nothing was read today', async () => {
@@ -115,5 +136,72 @@ describe('RemindersService', () => {
     (prisma.readingSession.findFirst as jest.Mock).mockResolvedValue(null);
 
     await expect(service.runDueReminders(new Date('2026-12-29T08:10:00Z'))).resolves.toBe(1);
+  });
+
+  it('saves and removes a browser push subscription', async () => {
+    env.WEB_PUSH_PUBLIC_KEY = 'public-key';
+    env.WEB_PUSH_PRIVATE_KEY = 'private-key';
+    (prisma.pushSubscription.upsert as jest.Mock).mockResolvedValue({ id: 'sub-1' });
+
+    await expect(service.savePushSubscription('user-1', {
+      endpoint: 'https://push.example.test/abc',
+      keys: { p256dh: 'key', auth: 'secret' },
+    })).resolves.toEqual({ subscribed: true });
+    expect(prisma.pushSubscription.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { endpoint: 'https://push.example.test/abc' },
+      create: expect.objectContaining({ userId: 'user-1' }),
+    }));
+
+    await expect(service.removePushSubscription('user-1', 'https://push.example.test/abc')).resolves.toEqual({ subscribed: false });
+    expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', endpoint: 'https://push.example.test/abc' },
+    });
+  });
+
+  it('rejects a push subscription when VAPID keys are not set', async () => {
+    await expect(service.savePushSubscription('user-1', {
+      endpoint: 'https://push.example.test/abc',
+      keys: { p256dh: 'key', auth: 'secret' },
+    })).rejects.toThrow('Push reminders are not configured.');
+  });
+
+  it('sends a daily reminder to browser push subscriptions and removes expired ones', async () => {
+    env.WEB_PUSH_PUBLIC_KEY = 'public-key';
+    env.WEB_PUSH_PRIVATE_KEY = 'private-key';
+    (prisma.userProfile.findMany as jest.Mock).mockResolvedValue([profile()]);
+    (prisma.readingSession.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.pushSubscription.findMany as jest.Mock).mockResolvedValue([
+      { id: 'sub-1', endpoint: 'https://push.example.test/ok', p256dh: 'key', auth: 'secret' },
+      { id: 'sub-2', endpoint: 'https://push.example.test/gone', p256dh: 'key', auth: 'secret' },
+    ]);
+    (webpush.sendNotification as jest.Mock)
+      .mockResolvedValueOnce({ statusCode: 201 })
+      .mockRejectedValueOnce({ statusCode: 410 });
+
+    const sent = await service.runDueReminders(new Date('2026-12-29T09:00:00Z'));
+
+    expect(sent).toBe(1);
+    expect(webpush.setVapidDetails).toHaveBeenCalledWith('mailto:support@readsphere.app', 'public-key', 'private-key');
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+    expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({ where: { id: 'sub-2' } });
+  });
+
+  it('reports push delivery in the test reminder message', async () => {
+    env.WEB_PUSH_PUBLIC_KEY = 'public-key';
+    env.WEB_PUSH_PRIVATE_KEY = 'private-key';
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'user-1',
+      email: 'alice@example.com',
+      isBlocked: false,
+      profile: { name: 'Alice' },
+    });
+    (prisma.pushSubscription.findMany as jest.Mock).mockResolvedValue([
+      { id: 'sub-1', endpoint: 'https://push.example.test/ok', p256dh: 'key', auth: 'secret' },
+    ]);
+
+    const result = await service.sendTest('user-1');
+
+    expect(result.message).toContain('email to alice@example.com');
+    expect(result.message).toContain('1 browser push notification');
   });
 });

@@ -11,6 +11,6 @@ import { BookTextService } from './book-text.service';
   imports: [PrismaModule, BooksModule],
   controllers: [AiController, BookChatController],
   providers: [AiService, BookChatService, BookTextService],
-  exports: [AiService],
+  exports: [AiService, BookTextService],
 })
 export class AiModule {}

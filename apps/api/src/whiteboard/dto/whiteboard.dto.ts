@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsEmail, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateWhiteboardDto {
   @IsOptional()
@@ -14,6 +14,12 @@ export class CreateWhiteboardDto {
   @IsOptional()
   @IsObject()
   appState?: Record<string, unknown>;
+}
+
+export class AddCollaboratorDto {
+  @IsEmail()
+  @MaxLength(254)
+  email: string;
 }
 
 export class UpdateWhiteboardDto {

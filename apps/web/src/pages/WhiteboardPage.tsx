@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type FormEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -10,6 +11,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { apiJson, apiUpload } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
+import { useWhiteboardCollab } from '../utils/whiteboardCollab';
 import {
   BACKGROUND_COLORS,
   CANVAS_BACKGROUNDS,
@@ -54,8 +56,17 @@ type BoardSummary = {
   title: string;
   elementCount: number;
   shared: boolean;
+  isOwner?: boolean;
   createdAt: string;
   updatedAt: string;
+};
+
+type Collaborator = {
+  id: string;
+  userId: string;
+  email: string;
+  name: string;
+  createdAt: string;
 };
 
 type BoardDetail = BoardSummary & {
@@ -349,15 +360,18 @@ export function WhiteboardsPage({ onNotify }: { onNotify: (message: string) => v
                 <div className="board-card-title-row">
                   <Link to={`/whiteboard/${board.id}`} className="board-card-title">{board.title || 'Untitled board'}</Link>
                   {board.shared && <span className="board-shared-pill"><BoardIcon name="link" size={11} /> Shared</span>}
+                  {board.isOwner === false && <span className="board-shared-pill">Shared with you</span>}
                 </div>
                 <span className="board-card-meta">
                   {board.elementCount} {board.elementCount === 1 ? 'element' : 'elements'} · {formatWhen(board.updatedAt)}
                 </span>
                 <div className="board-card-actions">
                   <Link to={`/whiteboard/${board.id}`} className="button button-dark board-open-button">Open</Link>
-                  <button type="button" className="board-text-button is-danger" disabled={deletingId === board.id} onClick={() => void removeBoard(board)}>
-                    {deletingId === board.id ? 'Deleting…' : 'Delete'}
-                  </button>
+                  {board.isOwner !== false && (
+                    <button type="button" className="board-text-button is-danger" disabled={deletingId === board.id} onClick={() => void removeBoard(board)}>
+                      {deletingId === board.id ? 'Deleting…' : 'Delete'}
+                    </button>
+                  )}
                 </div>
               </div>
             </article>
@@ -610,6 +624,11 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [isOwner, setIsOwner] = useState(true);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState('');
 
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -667,6 +686,8 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
         setTitleState(board.title || 'Untitled board');
         setAppStateState(loadedAppState);
         setShareToken(board.shareToken ?? null);
+        setIsOwner(board.isOwner !== false);
+        setCollaborators([]);
         setStyleState(DEFAULT_STYLE);
         setSelectedIds([]);
         setToolState('select');
@@ -686,6 +707,31 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
       });
     return () => { active = false; };
   }, [boardId, reloadTick]);
+
+  const { live: collabLive, count: collabCount } = useWhiteboardCollab({
+    boardId,
+    enabled: loaded,
+    title,
+    elements,
+    appState,
+    onRemote: (board) => {
+      setTitleState(board.title);
+      elementsRef.current = board.elements;
+      setElementsState(board.elements);
+      setAppStateState(board.appState);
+      setSelectedIds((current) => current.filter((selected) => board.elements.some((element) => element.id === selected)));
+    },
+    onError: onNotify,
+  });
+
+  useEffect(() => {
+    if (!shareOpen || !isOwner) return;
+    let active = true;
+    apiJson<Collaborator[]>(`/me/whiteboards/${encodeURIComponent(boardId)}/collaborators`)
+      .then((list) => { if (active) setCollaborators(list); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [shareOpen, isOwner, boardId]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -1105,6 +1151,41 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
       onNotify('Image added to the board.');
     } catch (cause) {
       onNotify(cause instanceof Error ? cause.message : 'Could not upload this image.');
+    }
+  };
+
+  const inviteCollaborator = async (event: FormEvent) => {
+    event.preventDefault();
+    const email = inviteEmail.trim();
+    if (!email) return;
+    setInviteBusy(true);
+    setInviteError('');
+    try {
+      const list = await apiJson<Collaborator[]>(`/me/whiteboards/${encodeURIComponent(boardId)}/collaborators`, {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+      setCollaborators(list);
+      setInviteEmail('');
+      onNotify('Editor added. They can open this board from their whiteboards.');
+    } catch (cause) {
+      setInviteError(cause instanceof Error ? cause.message : 'Could not add this editor.');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const removeCollaborator = async (userId: string) => {
+    setInviteBusy(true);
+    setInviteError('');
+    try {
+      const list = await apiJson<Collaborator[]>(`/me/whiteboards/${encodeURIComponent(boardId)}/collaborators/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+      setCollaborators(list);
+      onNotify('Editor removed.');
+    } catch (cause) {
+      setInviteError(cause instanceof Error ? cause.message : 'Could not remove this editor.');
+    } finally {
+      setInviteBusy(false);
     }
   };
 
@@ -1697,6 +1778,7 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
               }}
             />
             <span className={`board-save ${autoSave.status === 'error' ? 'is-error' : ''}`} role="status">{saveLabel}</span>
+            {collabLive && <span className="board-collab-pill" role="status">{collabCount > 1 ? `${collabCount} editing` : 'Live'}</span>}
             {autoSave.status === 'error' && <button type="button" className="board-text-button" onClick={() => void saveNow()}>Retry</button>}
           </div>
           <div className="board-top-right">
@@ -1704,7 +1786,7 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
             <button type="button" className="board-icon-button" disabled={!canRedo} onClick={redo} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)"><BoardIcon name="redo" size={18} /></button>
             {!embedded && (
               <>
-                <div className="board-popover-wrap">
+                {isOwner && <div className="board-popover-wrap">
                   <button ref={shareButtonRef} type="button" className="board-button board-button-primary" aria-expanded={shareOpen} onClick={toggleShare}>
                     <Icon name="share" size={15} /><span>Share</span>
                   </button>
@@ -1726,9 +1808,28 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
                         </div>
                       )}
                       {shareToken && <button type="button" className="board-text-button is-danger" onClick={() => void disableShare()}>Stop sharing</button>}
+                      <div className="board-collab-section">
+                          <span className="board-popover-title">Edit together</span>
+                          <p>Invite a ReadSphere reader by email. They can edit this board with you in real time.</p>
+                          <form className="board-collab-form" onSubmit={(event) => void inviteCollaborator(event)}>
+                            <input type="email" value={inviteEmail} placeholder="reader@example.com" aria-label="Collaborator email" onChange={(event) => setInviteEmail(event.target.value)} />
+                            <button type="submit" className="board-button" disabled={inviteBusy || !inviteEmail.trim()}>{inviteBusy ? 'Adding…' : 'Invite'}</button>
+                          </form>
+                          {inviteError && <div className="board-popover-error" role="alert"><span>{inviteError}</span></div>}
+                          {collaborators.length > 0 && (
+                            <ul className="board-collab-list">
+                              {collaborators.map((person) => (
+                                <li key={person.id}>
+                                  <span>{person.name || person.email}</span>
+                                  <button type="button" disabled={inviteBusy} onClick={() => void removeCollaborator(person.userId)} aria-label={`Remove ${person.name || person.email}`}>Remove</button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                      </div>
                     </div>
                   )}
-                </div>
+                </div>}
                 <button type="button" className="board-button" onClick={() => void handleExport()} disabled={exporting}>
                   <BoardIcon name="download" size={15} /><span>{exporting ? 'Exporting…' : 'Export'}</span>
                 </button>
@@ -1777,7 +1878,7 @@ export function WhiteboardEditorPage({ onNotify, embedded = false }: { onNotify:
                   <button type="button" role="menuitem" onClick={resetCanvas}><BoardIcon name="reset" size={16} />Reset the canvas</button>
                   <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setHelpOpen(true); }}><BoardIcon name="help" size={16} />Help &amp; shortcuts<span className="board-menu-key">?</span></button>
                   <span className="board-menu-rule" />
-                  {!embedded && <button type="button" role="menuitem" className="is-danger" onClick={() => void deleteBoard()}><BoardIcon name="trash" size={16} />Delete board</button>}
+                  {!embedded && isOwner && <button type="button" role="menuitem" className="is-danger" onClick={() => void deleteBoard()}><BoardIcon name="trash" size={16} />Delete board</button>}
                 </div>
               )}
             </div>
