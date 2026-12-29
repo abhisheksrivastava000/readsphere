@@ -2053,3 +2053,14 @@ body:has(.app-frame.theme-dark) { background: #141a16; }
 .app-frame.theme-dark .book-chat-form input { border-color: #465047; background: #222824; color: #e0e5dc; }
 .app-frame.theme-dark .book-chat-clear { color: #bdcfb4; }
 .app-frame.theme-dark .recommendation-reason { color: #aab2a6; }
+
+/* Reading reminder settings */
+.reminder-options { display: grid; gap: 8px; margin: -4px 0 10px; padding: 12px 14px; border: 1px solid #e2e6dc; border-radius: 12px; background: #f8faf5; }
+.reminder-options label { display: flex; align-items: center; gap: 10px; font-size: 10px; font-weight: 600; color: #414a3d; }
+.reminder-options select { padding: 6px 8px; border: 1px solid #d7ddcf; border-radius: 8px; background: #fff; color: #414a3d; font: inherit; }
+.reminder-options small { color: #7c8477; font-size: 9px; }
+.reminder-options .quiet-text-button { justify-self: start; }
+.app-frame.theme-dark .reminder-options { border-color: #3d483f; background: #232c26; }
+.app-frame.theme-dark .reminder-options label { color: #dbe2d6; }
+.app-frame.theme-dark .reminder-options select { border-color: #465246; background: #1a221c; color: #e3e8df; }
+.app-frame.theme-dark .reminder-options small { color: #9aa595; }

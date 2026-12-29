@@ -284,6 +284,50 @@ Apply database changes before starting the API:
 pnpm --filter api exec prisma migrate deploy
 ```
 
+## Podcasts, reading reminders and chat safety
+
+All routes need a signed-in user unless marked public.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/podcasts` | List podcasts with owner, episode count and `mine` flag. |
+| `POST` | `/podcasts` | Create a podcast (`title`, optional `description`). |
+| `GET` | `/podcasts/:id` | Podcast details with episodes and stream URLs. |
+| `PATCH` | `/podcasts/:id` | Rename or change the description (owner or admin). |
+| `DELETE` | `/podcasts/:id` | Delete a podcast, its episodes and stored files (owner or admin). |
+| `POST` | `/podcasts/:id/episodes` | Upload an episode as multipart `file` plus `title` and optional `description` (owner or admin, up to 25 MB). |
+| `DELETE` | `/podcasts/:id/episodes/:episodeId` | Delete an episode and its stored file (owner or admin). |
+| `GET` | `/podcasts/episodes/:episodeId/media` | Public episode stream. Supports `Range` requests for audio and video seeking. |
+| `GET` | `/me/reminder` | Read the daily reading reminder setting (`enabled`, `hour`, `utcOffset`, `lastSentAt`). |
+| `PUT` | `/me/reminder` | Save `enabled`, local `hour` (0–23) and device `utcOffset` in minutes. |
+| `POST` | `/me/reminder/test` | Send one test reminder email now. |
+| `POST` | `/chat/users/:userId/block` | Block a reader in chat. Blocked readers cannot message you. |
+| `DELETE` | `/chat/users/:userId/block` | Unblock a reader. |
+| `POST` | `/chat/reports` | Report a reader or a direct message (`reportedUserId`, optional `messageId`, `reason`, optional `detail`). Reasons: `spam`, `harassment`, `abuse`, `impersonation`, `other`. |
+| `GET` | `/admin/reports?status=OPEN` | Admin list of chat reports with reporter, reported reader and message. |
+| `PATCH` | `/admin/reports/:id` | Admin resolve or dismiss a report (`status`: `RESOLVED` or `DISMISSED`, optional `note`). |
+
+Podcast episodes accept MP3, M4A, OGG, WAV, WebM, MP4 and MOV files. The server
+checks the file type and signature and stores the file in object storage. Audio files play
+inline; video files play with the browser video player. The reminders worker checks
+once every `REMINDER_CHECK_INTERVAL_MS` (default 10 minutes) and emails readers who
+enabled reminders, verified their email, passed their chosen local hour, have not
+logged reading that local day and have not received a reminder that day. When SMTP is
+not configured in development, the email text goes to the server log.
+
+## Stories
+
+All routes need a signed-in user unless marked public. A story is active for 24 hours, then it disappears.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/stories` | List active stories from you and the writers you follow. Returns groups with `userId`, `name`, `avatarUrl`, `mine` and `stories`. Each story has `kind` (`TEXT`, `IMAGE`, `AUDIO` or `VIDEO`), `text`, `mediaUrl`, `createdAt` and `expiresAt`. |
+| `POST` | `/stories` | Create a story as multipart `text` (up to 500 characters) and optional `file`. Without a file it makes a text story. With a file it makes an image, audio or video story; `text` becomes the caption. |
+| `DELETE` | `/stories/:id` | Delete a story and its stored file (owner or admin). |
+| `GET` | `/stories/:id/media` | Public story media stream. Supports `Range` requests for audio and video seeking. Expired stories return 404. |
+
+Images accept PNG, JPEG, GIF, WebP and AVIF up to 10 MB. Audio and video accept MP3, M4A, OGG, WAV, WebM, MP4 and MOV up to 25 MB. The server checks the file type and signature. Expired stories are removed from the database and object storage when the story list or composer runs.
+
 ## Error handling
 
 All error responses follow the RFC 7807 *problem+json* format, e.g.:

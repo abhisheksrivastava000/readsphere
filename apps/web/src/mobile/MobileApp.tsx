@@ -3,9 +3,28 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import BookCover from '../components/BookCover';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
 import type { Book } from '../data/books';
 import { MarkdownBody } from '../pages/PreviewPages';
+import { WhiteboardPreview } from '../whiteboard/WhiteboardPreview';
+import { StoriesRail } from '../components/StoriesRail';
+import MobileReader, { type MobileReaderBook } from './MobileReader';
+import MobileWhiteboard from './MobileWhiteboard';
+import {
+  MobileDictionaryScreen,
+  MobileGoalsScreen,
+  MobileMembershipScreen,
+  MobilePassagesScreen,
+  MobileProfileScreen,
+  MobileRequestsScreen,
+  MobileSettingsScreen,
+  MobileShelfScreen,
+  MobileStudioScreen,
+  MobileWishlistScreen,
+  toReaderBook,
+  type FeatureBook,
+  type MFeatureKey,
+} from './MobileFeatureScreens';
 import { apiJson, apiPath, authenticatedFetch, responseError } from '../utils/apiClient';
 import { dualCents, formatDualMoney } from '../utils/pricing';
 import './mobile.css';
@@ -53,6 +72,45 @@ type MConversation = {
   lastMessage: { body: string; createdAt: string; mine: boolean } | null;
 };
 type MMessage = { id: string; body: string; createdAt: string; mine: boolean };
+type MPodcast = {
+  id: string;
+  title: string;
+  description: string;
+  ownerName: string;
+  mine: boolean;
+  episodeCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+type MPodcastEpisode = {
+  id: string;
+  title: string;
+  description: string;
+  kind: 'AUDIO' | 'VIDEO';
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  streamUrl: string;
+};
+type MPodcastDetail = MPodcast & { episodes: MPodcastEpisode[] };
+type MNote = {
+  id: string;
+  title: string;
+  subtitle: string;
+  body: string;
+  authors: string[];
+  bookId?: string | null;
+  bookTitle?: string | null;
+  updatedAt: string;
+};
+type MBoard = {
+  id: string;
+  title: string;
+  elementCount: number;
+  shared: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
 type MProfile = {
   id: string;
   email: string;
@@ -68,7 +126,41 @@ type MActivity = {
 };
 
 type NarrationStatus = { status?: string; ready: boolean; configured?: boolean; error?: string | null };
-type MTab = 'home' | 'listen' | 'library' | 'chat' | 'activity' | 'search';
+type MTab = 'home' | 'listen' | 'library' | 'chat' | 'activity' | 'search' | 'podcasts' | 'notepad' | 'more';
+type MoreKey = MFeatureKey | 'store' | 'home' | 'notepad' | 'whiteboards';
+type MoreEntry = { key: MoreKey; title: string; detail: string; icon: IconName };
+const MORE_GROUPS: { label: string; pages: MoreEntry[] }[] = [
+  {
+    label: 'Read and listen',
+    pages: [
+      { key: 'store', title: 'Store and reader', detail: 'Browse books and read them in the native reader.', icon: 'store' },
+      { key: 'shelf', title: 'My shelf', detail: 'Books you own or rent, ready to read.', icon: 'shelf' },
+      { key: 'wishlist', title: 'Read-list', detail: 'Books you saved to read later.', icon: 'heart' },
+      { key: 'dictionary', title: 'Dictionary', detail: 'Look up words and read the meaning.', icon: 'book' },
+      { key: 'home', title: 'Community feed', detail: 'Read posts, write and chat.', icon: 'home' },
+    ],
+  },
+  {
+    label: 'Write and create',
+    pages: [
+      { key: 'studio', title: 'Book Studio', detail: 'Write a book and send it for review.', icon: 'pen' },
+      { key: 'notepad', title: 'Notepad', detail: 'Notes, note reader and whiteboard scribbles.', icon: 'quote' },
+      { key: 'whiteboards', title: 'Whiteboards', detail: 'Draw, save and share boards with your finger.', icon: 'board' },
+      { key: 'highlights', title: 'Highlights', detail: 'Passages you marked while reading.', icon: 'quote' },
+      { key: 'quotes', title: 'Saved quotes', detail: 'Quotes you kept from books.', icon: 'bookmark' },
+      { key: 'goals', title: 'Reading goals', detail: 'Set a target and log reading sessions.', icon: 'target' },
+      { key: 'requests', title: 'Book requests', detail: 'Ask for a book you want to read.', icon: 'list' },
+    ],
+  },
+  {
+    label: 'Account',
+    pages: [
+      { key: 'membership', title: 'Membership', detail: 'See plans and your active rentals.', icon: 'sparkle' },
+      { key: 'profile', title: 'Profile', detail: 'Name, bio and avatar.', icon: 'user' },
+      { key: 'settings', title: 'Settings', detail: 'Dark mode, reminders, payouts, 2FA and account security.', icon: 'settings' },
+    ],
+  },
+];
 type ComposeFormat = 'One-liner' | 'Two-liner' | 'Paragraph' | 'Article';
 type ActivityTab = 'posts' | 'liked' | 'comments';
 
@@ -82,7 +174,6 @@ const COVER_STYLES: [string, string][] = [
   ['cover-green', 'leaves'],
   ['cover-pink', 'heart'],
 ];
-const WRITER_TILE_CLASSES = ['m-tile-1', 'm-tile-2', 'm-tile-3', 'm-tile-4', 'm-tile-5', 'm-tile-6', 'm-tile-7', 'm-tile-8'];
 const AVATAR_TINTS = ['#f4c7a1', '#b8d4c2', '#c9c3e6', '#f2b8b5', '#b9d6e8', '#e8d59d'];
 const COMPOSE_FORMATS: { id: ComposeFormat; label: string; max: number }[] = [
   { id: 'One-liner', label: 'One-liner', max: 180 },
@@ -90,11 +181,11 @@ const COMPOSE_FORMATS: { id: ComposeFormat; label: string; max: number }[] = [
   { id: 'Paragraph', label: 'Paragraph', max: 1400 },
   { id: 'Article', label: 'Article', max: 200000 },
 ];
-const NAV_ITEMS: { id: MTab; label: string; icon: 'home' | 'library' | 'message' | 'bell' }[] = [
+const NAV_ITEMS: { id: MTab; label: string; icon: 'home' | 'library' | 'message' | 'headphones' }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'library', label: 'Library', icon: 'library' },
   { id: 'chat', label: 'Chat', icon: 'message' },
-  { id: 'activity', label: 'Activity', icon: 'bell' },
+  { id: 'listen', label: 'Listen', icon: 'headphones' },
 ];
 const BODY_IMAGE_PATTERN = /!\[([^\]]*)\]\(((?:https?:\/\/[^\s)]+|data:image\/(?:png|jpeg|gif|webp|avif);base64,[\da-z+/]+=*))\)/i;
 const LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)]+)/g;
@@ -164,6 +255,25 @@ function displayText(body: string) {
 function excerptText(body: string, max = 110) {
   const text = displayText(body);
   return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
+}
+
+function noteBoardIds(body: string) {
+  const ids: string[] = [];
+  const pattern = /^:::whiteboard\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/gim;
+  let match = pattern.exec(body);
+  while (match) {
+    if (!ids.includes(match[1])) ids.push(match[1]);
+    match = pattern.exec(body);
+  }
+  return ids;
+}
+
+function noteBodyText(body: string) {
+  return body.replace(/^:::whiteboard\s+[0-9a-f-]{36}\s*\n:::\s*$/gim, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function noteBodyWithoutBoards(body: string) {
+  return body.replace(/^:::whiteboard\s+[0-9a-f-]{36}\s*\n:::\s*$/gim, '').trim();
 }
 
 function RichText({ text }: { text: string }) {
@@ -277,7 +387,7 @@ function PostCard({
   );
 }
 
-function MobileLogin({ onAuthed, googleError = '' }: { onAuthed: () => void; googleError?: string }) {
+function MobileLogin({ onAuthed, googleError = '', darkMode = false }: { onAuthed: () => void; googleError?: string; darkMode?: boolean }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -360,7 +470,7 @@ function MobileLogin({ onAuthed, googleError = '' }: { onAuthed: () => void; goo
     }
   };
   return (
-    <div className="m-root m-login-screen">
+    <div className={`m-root m-login-screen${darkMode ? ' m-dark' : ''}`}>
       <div className="m-login-card">
         <div className="m-login-brand"><span className="brand-mark"><Icon name="book" size={28} /></span><span className="brand-name">readsphere<span>.</span></span></div>
         <h1>{mode === 'login' ? 'Welcome back.' : 'Join ReadSphere.'}</h1>
@@ -394,6 +504,7 @@ function MobileLogin({ onAuthed, googleError = '' }: { onAuthed: () => void; goo
 
 export function MobileApp() {
   const [authed, setAuthed] = useState(() => Boolean(window.sessionStorage.getItem('readsphere-access-token')));
+  const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('readsphere-theme') === 'dark');
   const [tab, setTab] = useState<MTab>('home');
   const [articles, setArticles] = useState<MArticle[]>([]);
   const [writers, setWriters] = useState<MWriter[]>([]);
@@ -405,7 +516,6 @@ export function MobileApp() {
   const [activityTab, setActivityTab] = useState<ActivityTab>('posts');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [selectedWriter, setSelectedWriter] = useState<string | null>(null);
   const [hiddenPosts, setHiddenPosts] = useState<Set<string>>(new Set());
   const [selectedArticle, setSelectedArticle] = useState<MArticle | null>(null);
   const [comments, setComments] = useState<MComment[]>([]);
@@ -426,6 +536,37 @@ export function MobileApp() {
   const [sending, setSending] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBook, setSelectedBook] = useState<MBook | null>(null);
+  const [readerBook, setReaderBook] = useState<MobileReaderBook | null>(null);
+  const [podcasts, setPodcasts] = useState<MPodcast[]>([]);
+  const [podcastsLoading, setPodcastsLoading] = useState(false);
+  const [podcastsError, setPodcastsError] = useState('');
+  const [podcastsTick, setPodcastsTick] = useState(0);
+  const [podcastId, setPodcastId] = useState<string | null>(null);
+  const [podcastDetail, setPodcastDetail] = useState<MPodcastDetail | null>(null);
+  const [podcastDetailLoading, setPodcastDetailLoading] = useState(false);
+  const [podcastDetailError, setPodcastDetailError] = useState('');
+  const [podcastCreateOpen, setPodcastCreateOpen] = useState(false);
+  const [podcastTitle, setPodcastTitle] = useState('');
+  const [podcastDescription, setPodcastDescription] = useState('');
+  const [podcastCreating, setPodcastCreating] = useState(false);
+  const [podcastFormError, setPodcastFormError] = useState('');
+  const [deletingPodcast, setDeletingPodcast] = useState(false);
+  const [deletingEpisodeId, setDeletingEpisodeId] = useState('');
+  const [episodeTitle, setEpisodeTitle] = useState('');
+  const [episodeDescription, setEpisodeDescription] = useState('');
+  const [episodeFile, setEpisodeFile] = useState<File | null>(null);
+  const [episodeUploading, setEpisodeUploading] = useState(false);
+  const [episodeError, setEpisodeError] = useState('');
+  const episodeFileRef = useRef<HTMLInputElement>(null);
+  const [notepadNotes, setNotepadNotes] = useState<MNote[]>([]);
+  const [notepadScribbles, setNotepadScribbles] = useState<MBoard[]>([]);
+  const [notepadLoading, setNotepadLoading] = useState(false);
+  const [notepadError, setNotepadError] = useState('');
+  const [notepadTick, setNotepadTick] = useState(0);
+  const [notepadCreating, setNotepadCreating] = useState(false);
+  const [noteDetail, setNoteDetail] = useState<MNote | null>(null);
+  const [whiteboardId, setWhiteboardId] = useState<string | null>(null);
+  const [feature, setFeature] = useState<MFeatureKey | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [savedBookIds, setSavedBookIds] = useState<string[]>(() => {
     const raw = window.localStorage.getItem('readsphere-wishlist');
@@ -496,6 +637,29 @@ export function MobileApp() {
   }, [authed, loadAll]);
 
   useEffect(() => {
+    window.localStorage.setItem('readsphere-theme', darkMode ? 'dark' : 'light');
+    document.documentElement.style.colorScheme = darkMode ? 'dark' : 'light';
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || (!readerBook && !feature && !whiteboardId)) return;
+    let active = true;
+    let listener: PluginListenerHandle | undefined;
+    void CapacitorApp.addListener('backButton', () => {
+      if (readerBook) setReaderBook(null);
+      else if (whiteboardId) closeBoard();
+      else setFeature(null);
+    }).then((handle) => {
+      listener = handle;
+      if (!active) void handle.remove();
+    });
+    return () => {
+      active = false;
+      if (listener) void listener.remove();
+    };
+  }, [readerBook, feature, whiteboardId]);
+
+  useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let active = true;
     let listener: PluginListenerHandle | undefined;
@@ -527,17 +691,38 @@ export function MobileApp() {
     };
   }, []);
 
-  const openWebBook = (bookId: string) => {
-    if (!webBase) {
-      showToast('Buy on the ReadSphere website, then sign in here to read.');
-      return;
-    }
-    const url = `${webBase}/book/${encodeURIComponent(bookId)}`;
+  const openExternalUrl = (url: string) => {
     if (Capacitor.isNativePlatform()) {
-      void Browser.open({ url }).catch(() => showToast('Could not open the web page.'));
+      void Browser.open({ url }).catch(() => showToast('Could not open the page.'));
       return;
     }
     window.open(url, '_blank', 'noopener');
+  };
+
+  const openWebPath = (path: string) => {
+    if (!webBase) {
+      showToast('Open the ReadSphere website to continue.');
+      return;
+    }
+    openExternalUrl(`${webBase}${path}`);
+  };
+
+  const openWebBook = (bookId: string) => openWebPath(`/book/${encodeURIComponent(bookId)}`);
+
+  const openReaderById = async (bookId: string) => {
+    try {
+      const book = await apiJson<FeatureBook>(`/books/${encodeURIComponent(bookId)}`);
+      setReaderBook(toReaderBook(book));
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not open this book.'));
+    }
+  };
+
+  const openMoreEntry = (key: MoreKey) => {
+    if (key === 'store') { closePodcast(); selectTab('library'); return; }
+    if (key === 'home') { closePodcast(); selectTab('home'); return; }
+    if (key === 'notepad' || key === 'whiteboards') { closePodcast(); setWhiteboardId(null); setNoteDetail(null); selectTab('notepad'); return; }
+    setFeature(key);
   };
 
   const refreshConversations = useCallback(async () => {
@@ -558,6 +743,34 @@ export function MobileApp() {
       .finally(() => { if (active) setActivityLoading(false); });
     return () => { active = false; };
   }, [authed, tab, showToast]);
+
+  useEffect(() => {
+    if (!authed || tab !== 'podcasts') return;
+    let active = true;
+    setPodcastsLoading(true);
+    setPodcastsError('');
+    apiJson<MPodcast[]>('/podcasts')
+      .then((list) => { if (active) setPodcasts(list); })
+      .catch((cause: unknown) => { if (active) setPodcastsError(errorText(cause, 'Could not load podcasts.')); })
+      .finally(() => { if (active) setPodcastsLoading(false); });
+    return () => { active = false; };
+  }, [authed, tab, podcastsTick]);
+
+  useEffect(() => {
+    if (!authed || tab !== 'notepad') return;
+    let active = true;
+    setNotepadLoading(true);
+    setNotepadError('');
+    Promise.all([apiJson<MNote[]>('/me/notes'), apiJson<MBoard[]>('/me/whiteboards')])
+      .then(([notes, boards]) => {
+        if (!active) return;
+        setNotepadNotes(notes);
+        setNotepadScribbles(boards);
+      })
+      .catch((cause: unknown) => { if (active) setNotepadError(errorText(cause, 'Could not load your notepad.')); })
+      .finally(() => { if (active) setNotepadLoading(false); });
+    return () => { active = false; };
+  }, [authed, tab, notepadTick]);
 
   const selectedId = selectedArticle?.id;
   useEffect(() => {
@@ -600,8 +813,7 @@ export function MobileApp() {
   }, [tab, selectedId, chatUserId]);
 
   const published = useMemo(() => articles.filter((article) => article.status === 'PUBLISHED' && !hiddenPosts.has(article.id)), [articles, hiddenPosts]);
-  const feed = useMemo(() => (selectedWriter ? published.filter((article) => article.author.id === selectedWriter) : published), [published, selectedWriter]);
-  const selectedWriterName = writers.find((writer) => writer.id === selectedWriter)?.name;
+  const feed = published;
   const totalUnread = conversations.reduce((total, item) => total + item.unreadCount, 0);
   const displayName = profile?.profile?.name?.trim() || profile?.email?.split('@')[0] || 'Reader';
   const isAdmin = profile?.role === 'ADMIN' || profile?.role === 'SUPER_ADMIN';
@@ -646,6 +858,184 @@ export function MobileApp() {
     setChatUser(user);
     setMessages([]);
     setMessageDraft('');
+  };
+
+  const resetEpisodeForm = () => {
+    setEpisodeTitle('');
+    setEpisodeDescription('');
+    setEpisodeFile(null);
+    setEpisodeError('');
+    if (episodeFileRef.current) episodeFileRef.current.value = '';
+  };
+
+  const closePodcast = () => {
+    setPodcastId(null);
+    setPodcastDetail(null);
+    setPodcastDetailError('');
+    setDeletingEpisodeId('');
+    resetEpisodeForm();
+  };
+
+  const openPodcast = async (id: string) => {
+    setPodcastId(id);
+    setPodcastDetail(null);
+    setPodcastDetailError('');
+    resetEpisodeForm();
+    setPodcastDetailLoading(true);
+    try {
+      setPodcastDetail(await apiJson<MPodcastDetail>(`/podcasts/${encodeURIComponent(id)}`));
+    } catch (cause) {
+      setPodcastDetailError(errorText(cause, 'Could not load this podcast.'));
+    } finally {
+      setPodcastDetailLoading(false);
+    }
+  };
+
+  const openBoard = (id: string) => {
+    setNoteDetail(null);
+    setWhiteboardId(id);
+  };
+
+  const closeBoard = () => {
+    setWhiteboardId(null);
+    setNotepadTick((tick) => tick + 1);
+  };
+
+  const createScribble = async () => {
+    setNotepadCreating(true);
+    setNotepadError('');
+    try {
+      const created = await apiJson<MBoard>('/me/whiteboards', {
+        method: 'POST',
+        body: JSON.stringify({ title: 'Untitled board' }),
+      });
+      setNotepadScribbles((current) => [created, ...current]);
+      openBoard(created.id);
+    } catch (cause) {
+      setNotepadError(errorText(cause, 'Could not create a scribble.'));
+    } finally {
+      setNotepadCreating(false);
+    }
+  };
+
+  const deleteScribble = async (board: MBoard) => {
+    const id = board.id;
+    if (!window.confirm(`Delete “${board.title || 'Untitled board'}”? This cannot be undone.`)) return;
+    try {
+      await apiJson(`/me/whiteboards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setNotepadScribbles((current) => current.filter((item) => item.id !== id));
+      showToast('Scribble deleted.');
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not delete this scribble.'));
+    }
+  };
+
+  const createPodcast = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!podcastTitle.trim()) {
+      setPodcastFormError('Add a podcast title.');
+      return;
+    }
+    setPodcastCreating(true);
+    setPodcastFormError('');
+    try {
+      const created = await apiJson<MPodcastDetail>('/podcasts', {
+        method: 'POST',
+        body: JSON.stringify({ title: podcastTitle.trim(), description: podcastDescription.trim() }),
+      });
+      const summary: MPodcast = {
+        id: created.id,
+        title: created.title,
+        description: created.description,
+        ownerName: created.ownerName,
+        mine: true,
+        episodeCount: 0,
+        createdAt: created.createdAt,
+        updatedAt: created.updatedAt,
+      };
+      setPodcasts((current) => [summary, ...current]);
+      setPodcastCreateOpen(false);
+      setPodcastTitle('');
+      setPodcastDescription('');
+      setPodcastId(created.id);
+      setPodcastDetail(created);
+      setPodcastDetailError('');
+      showToast('Podcast created. Upload the first episode.');
+    } catch (cause) {
+      setPodcastFormError(errorText(cause, 'Could not create the podcast.'));
+    } finally {
+      setPodcastCreating(false);
+    }
+  };
+
+  const uploadEpisode = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!podcastDetail) return;
+    if (!episodeTitle.trim()) {
+      setEpisodeError('Add an episode title.');
+      return;
+    }
+    if (!episodeFile) {
+      setEpisodeError('Choose an audio or video file (up to 25 MB).');
+      return;
+    }
+    setEpisodeUploading(true);
+    setEpisodeError('');
+    try {
+      const form = new FormData();
+      form.append('title', episodeTitle.trim());
+      form.append('description', episodeDescription.trim());
+      form.append('file', episodeFile);
+      const response = await authenticatedFetch(`/podcasts/${encodeURIComponent(podcastDetail.id)}/episodes`, {
+        method: 'POST',
+        body: form,
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const episode = await response.json() as MPodcastEpisode;
+      setPodcastDetail((current) => current && current.id === podcastDetail.id
+        ? { ...current, episodeCount: current.episodeCount + 1, episodes: [episode, ...current.episodes] }
+        : current);
+      setPodcasts((current) => current.map((item) => item.id === podcastDetail.id ? { ...item, episodeCount: item.episodeCount + 1 } : item));
+      resetEpisodeForm();
+      showToast(`Episode uploaded as ${episode.kind === 'AUDIO' ? 'audio' : 'video'}.`);
+    } catch (cause) {
+      setEpisodeError(errorText(cause, 'Could not upload the episode.'));
+    } finally {
+      setEpisodeUploading(false);
+    }
+  };
+
+  const deletePodcast = async (podcast: MPodcastDetail) => {
+    if (!window.confirm(`Delete "${podcast.title}" and all of its episodes? This cannot be undone.`)) return;
+    setDeletingPodcast(true);
+    try {
+      await apiJson(`/podcasts/${encodeURIComponent(podcast.id)}`, { method: 'DELETE' });
+      setPodcasts((current) => current.filter((item) => item.id !== podcast.id));
+      closePodcast();
+      showToast('Podcast deleted.');
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not delete the podcast.'));
+    } finally {
+      setDeletingPodcast(false);
+    }
+  };
+
+  const deleteEpisode = async (episode: MPodcastEpisode) => {
+    if (!podcastDetail) return;
+    if (!window.confirm(`Delete the episode "${episode.title}"? This cannot be undone.`)) return;
+    setDeletingEpisodeId(episode.id);
+    try {
+      await apiJson(`/podcasts/${encodeURIComponent(podcastDetail.id)}/episodes/${encodeURIComponent(episode.id)}`, { method: 'DELETE' });
+      setPodcastDetail((current) => current && current.id === podcastDetail.id
+        ? { ...current, episodeCount: Math.max(0, current.episodeCount - 1), episodes: current.episodes.filter((item) => item.id !== episode.id) }
+        : current);
+      setPodcasts((current) => current.map((item) => item.id === podcastDetail.id ? { ...item, episodeCount: Math.max(0, item.episodeCount - 1) } : item));
+      showToast('Episode deleted.');
+    } catch (cause) {
+      showToast(errorText(cause, 'Could not delete the episode.'));
+    } finally {
+      setDeletingEpisodeId('');
+    }
   };
 
   const shareArticle = async (article: MArticle) => {
@@ -703,7 +1093,6 @@ export function MobileApp() {
       setComposeTitle('');
       setComposeSubtitle('');
       setComposeBody('');
-      setSelectedWriter(null);
       setTab('home');
       showToast('Your post is live.');
     } catch (cause) {
@@ -850,6 +1239,14 @@ export function MobileApp() {
     setProfileOpen(false);
     setSelectedArticle(null);
     setChatUser(null);
+    closePodcast();
+    setWhiteboardId(null);
+    setFeature(null);
+    setReaderBook(null);
+    setNotepadNotes([]);
+    setNotepadScribbles([]);
+    setNoteDetail(null);
+    setPodcasts([]);
     setArticles([]);
     setWriters([]);
     setBooks([]);
@@ -878,7 +1275,6 @@ export function MobileApp() {
   const selectTab = (next: MTab) => {
     if (next !== 'listen') stopListening();
     setTab(next);
-    if (next === 'home') setSelectedWriter(null);
     if (next === 'chat') void refreshConversations();
   };
 
@@ -911,14 +1307,59 @@ export function MobileApp() {
     );
   };
 
-  if (!authed) return <MobileLogin onAuthed={() => setAuthed(true)} googleError={googleAuthError} />;
+  if (!authed) return <MobileLogin onAuthed={() => setAuthed(true)} googleError={googleAuthError} darkMode={darkMode} />;
+
+  const renderFeature = () => {
+    if (!feature) return null;
+    const onBack = () => setFeature(null);
+    switch (feature) {
+      case 'shelf':
+        return <MobileShelfScreen onBack={onBack} onOpenBook={setReaderBook} onBrowse={() => { setFeature(null); selectTab('library'); }} />;
+      case 'wishlist':
+        return <MobileWishlistScreen onBack={onBack} books={books} savedIds={savedBookIds} onToggleSaved={toggleSavedBook} onOpenBook={setReaderBook} onBrowse={() => { setFeature(null); selectTab('library'); }} />;
+      case 'dictionary':
+        return <MobileDictionaryScreen onBack={onBack} onOpenExternal={openExternalUrl} />;
+      case 'highlights':
+        return <MobilePassagesScreen onBack={onBack} kind="HIGHLIGHT" onOpenBookById={(id) => void openReaderById(id)} />;
+      case 'quotes':
+        return <MobilePassagesScreen onBack={onBack} kind="QUOTE" onOpenBookById={(id) => void openReaderById(id)} />;
+      case 'goals':
+        return <MobileGoalsScreen onBack={onBack} />;
+      case 'requests':
+        return <MobileRequestsScreen onBack={onBack} />;
+      case 'membership':
+        return <MobileMembershipScreen onBack={onBack} onOpenBook={setReaderBook} onOpenWebPath={openWebPath} />;
+      case 'profile':
+        return <MobileProfileScreen onBack={onBack} onSaved={() => void loadAll()} />;
+      case 'settings':
+        return <MobileSettingsScreen onBack={onBack} onOpenExternal={openExternalUrl} darkMode={darkMode} onDarkModeChange={setDarkMode} />;
+      case 'studio':
+        return <MobileStudioScreen onBack={onBack} onOpenBook={(id) => void openReaderById(id)} />;
+      default:
+        return null;
+    }
+  };
 
   const isDetail = Boolean(selectedArticle);
+  const isPodcast = Boolean(podcastId) && !isDetail;
   const isThread = Boolean(chatUser) && !isDetail;
+  const embeddedBoardIds = new Set(notepadNotes.flatMap((note) => noteBoardIds(note.body)));
+  const visibleScribbles = notepadScribbles.filter((board) => !embeddedBoardIds.has(board.id));
 
   return (
-    <div className="m-root">
-      {isDetail && selectedArticle ? (
+    <div className={`m-root${darkMode ? ' m-dark' : ''}`}>
+      {readerBook ? (
+        <MobileReader
+          book={readerBook}
+          darkMode={darkMode}
+          onClose={() => setReaderBook(null)}
+          onOpenWeb={() => { const current = readerBook; setReaderBook(null); setSelectedBook(null); if (current) openWebBook(current.id); }}
+        />
+      ) : whiteboardId ? (
+        <MobileWhiteboard boardId={whiteboardId} onClose={closeBoard} webBase={webBase} />
+      ) : feature ? (
+        renderFeature()
+      ) : isDetail && selectedArticle ? (
         <div className="m-page">
           <header className="m-page-bar">
             <button type="button" className="m-back" onClick={() => setSelectedArticle(null)} aria-label="Back"><Icon name="arrow" size={22} /></button>
@@ -977,6 +1418,66 @@ export function MobileApp() {
             </section>
           </main>
         </div>
+      ) : isPodcast && podcastId ? (
+        <div className="m-page">
+          <header className="m-page-bar">
+            <button type="button" className="m-back" onClick={closePodcast} aria-label="Back to podcasts"><Icon name="arrow" size={22} /></button>
+            <span>Podcast</span>
+            <span className="m-bar-spacer" />
+          </header>
+          <main className="m-section m-podcast-detail">
+            {podcastDetailLoading && <p className="m-muted m-center">Loading podcast…</p>}
+            {podcastDetailError && <div className="m-inline-error" role="alert">{podcastDetailError} <button type="button" onClick={() => void openPodcast(podcastId)}>Retry</button></div>}
+            {podcastDetail && <>
+              <div className="m-podcast-head">
+                <span className="m-podcast-meta">{podcastDetail.ownerName} · {podcastDetail.episodeCount} {podcastDetail.episodeCount === 1 ? 'episode' : 'episodes'}</span>
+                <h1>{podcastDetail.title}</h1>
+                {podcastDetail.description && <p>{podcastDetail.description}</p>}
+                {podcastDetail.mine && (
+                  <button type="button" className="m-podcast-delete" disabled={deletingPodcast} onClick={() => void deletePodcast(podcastDetail)}>
+                    {deletingPodcast ? 'Deleting…' : 'Delete podcast'}
+                  </button>
+                )}
+              </div>
+              {podcastDetail.mine && (
+                <form className="m-podcast-upload" onSubmit={(event) => void uploadEpisode(event)}>
+                  <span className="m-podcast-meta">UPLOAD AN EPISODE</span>
+                  <input className="m-input" value={episodeTitle} onChange={(event) => setEpisodeTitle(event.target.value)} placeholder="Episode title" aria-label="Episode title" maxLength={160} />
+                  <textarea className="m-textarea" value={episodeDescription} onChange={(event) => setEpisodeDescription(event.target.value)} placeholder="Short description (optional)" aria-label="Episode description" maxLength={2000} rows={3} />
+                  <label className="m-podcast-file">Audio or video file
+                    <input ref={episodeFileRef} type="file" accept="audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/m4a,audio/ogg,audio/wav,audio/x-wav,audio/webm,video/mp4,video/webm,video/quicktime,video/ogg" onChange={(event) => setEpisodeFile(event.target.files?.[0] ?? null)} />
+                    <small>MP3, M4A, OGG, WAV, WebM, MP4 or MOV · up to 25 MB{episodeFile ? ` · ${episodeFile.name}` : ''}</small>
+                  </label>
+                  {episodeError && <p className="m-error" role="alert">{episodeError}</p>}
+                  <button type="submit" className="m-primary m-small" disabled={episodeUploading || !episodeTitle.trim() || !episodeFile}>{episodeUploading ? 'Uploading…' : 'Upload episode'}</button>
+                </form>
+              )}
+              {podcastDetail.episodes.length === 0 ? (
+                <div className="m-empty"><span className="m-empty-icon"><Icon name="headphones" size={22} /></span><h2>No episodes yet</h2><p>New episodes from this show will show up here.</p></div>
+              ) : (
+                <div className="m-podcast-episodes">
+                  {podcastDetail.episodes.map((episode) => (
+                    <article className="m-podcast-episode" key={episode.id}>
+                      <div className="m-podcast-episode-head">
+                        <span className="m-podcast-meta">{episode.kind === 'VIDEO' ? 'VIDEO EPISODE' : 'AUDIO EPISODE'} · {postDate(episode.createdAt)}</span>
+                        {podcastDetail.mine && (
+                          <button type="button" className="m-podcast-delete m-podcast-delete-small" disabled={deletingEpisodeId === episode.id} onClick={() => void deleteEpisode(episode)}>
+                            {deletingEpisodeId === episode.id ? 'Deleting…' : 'Delete'}
+                          </button>
+                        )}
+                      </div>
+                      <h2>{episode.title}</h2>
+                      {episode.description && <p>{episode.description}</p>}
+                      {episode.kind === 'VIDEO'
+                        ? <video className="m-podcast-video" controls playsInline preload="metadata" src={episode.streamUrl} />
+                        : <audio className="m-podcast-audio" controls preload="metadata" src={episode.streamUrl} />}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>}
+          </main>
+        </div>
       ) : isThread && chatUser ? (
         <div className="m-page m-chat-page">
           <header className="m-page-bar">
@@ -1007,52 +1508,33 @@ export function MobileApp() {
               <span className="brand-mark"><Icon name="book" size={22} /></span>
               <span className="brand-name">readsphere<span>.</span></span>
             </button>
-            <button type="button" className="m-avatar-button" onClick={() => setProfileOpen(true)} aria-label="Open profile">
-              {profile?.profile?.avatarUrl
-                ? <img className="m-header-avatar" src={profile.profile.avatarUrl} alt="" />
-                : <span className="m-header-avatar" style={{ background: avatarTint(displayName) }}>{initial(displayName)}</span>}
-            </button>
+            <div className="m-top-actions">
+              <button type="button" className={`m-top-icon ${tab === 'search' ? 'active' : ''}`} onClick={() => selectTab('search')} aria-label="Search">
+                <Icon name="search" size={21} />
+              </button>
+              <button type="button" className="m-top-icon" onClick={() => { closePodcast(); setFeature('settings'); }} aria-label="Open settings">
+                <Icon name="settings" size={20} />
+              </button>
+              <button type="button" className="m-avatar-button" onClick={() => setProfileOpen(true)} aria-label="Open profile">
+                {profile?.profile?.avatarUrl
+                  ? <img className="m-header-avatar" src={profile.profile.avatarUrl} alt="" />
+                  : <span className="m-header-avatar" style={{ background: avatarTint(displayName) }}>{initial(displayName)}</span>}
+              </button>
+            </div>
           </header>
-
-          <nav className="m-quick-actions" aria-label="Quick actions">
-            <button type="button" className={`m-quick ${tab === 'home' ? 'active' : ''}`} onClick={() => { setSelectedWriter(null); selectTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-              <Icon name="book" size={20} /><span>Read</span>
-            </button>
-            <button type="button" className={`m-quick ${tab === 'listen' ? 'active' : ''}`} onClick={() => selectTab('listen')}>
-              <Icon name="headphones" size={20} /><span>Listen</span>
-            </button>
-            <button type="button" className={`m-quick ${tab === 'chat' ? 'active' : ''}`} onClick={() => selectTab('chat')}>
-              <Icon name="message" size={20} /><span>Chat</span>{totalUnread > 0 && <i className="m-quick-dot" />}
-            </button>
-            <button type="button" className="m-quick m-quick-write" onClick={() => setComposeOpen(true)}>
-              <Icon name="pen" size={20} /><span>Write</span>
-            </button>
-          </nav>
 
           {tab === 'home' && (
             <div className="m-home">
-              <div className="m-pub-rail" aria-label="Writers">
-                <button type="button" className={`m-pub ${selectedWriter === null ? 'active' : ''}`} onClick={() => setSelectedWriter(null)}>
-                  <span className="m-pub-tile m-pub-all"><Icon name="sparkle" size={25} /></span>
-                  <span className="m-pub-name">For you</span>
-                </button>
-                {writers.map((writer, index) => (
-                  <button type="button" key={writer.id} className={`m-pub ${selectedWriter === writer.id ? 'active' : ''}`} onClick={() => setSelectedWriter(selectedWriter === writer.id ? null : writer.id)}>
-                    <span className={`m-pub-tile ${WRITER_TILE_CLASSES[index % WRITER_TILE_CLASSES.length]}`}>{initial(writer.name)}</span>
-                    <span className="m-pub-name">{writer.name}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="m-rail-divider" />
+              <StoriesRail onNotify={showToast} variant="mobile" />
               {loadError && <div className="m-inline-error" role="alert">{loadError} <button type="button" onClick={() => void loadAll()}>Retry</button></div>}
               {loading ? (
                 <div className="m-skeleton" aria-label="Loading posts"><i /><i /><i /><i /><i /></div>
               ) : feed.length === 0 ? (
                 <div className="m-empty">
                   <span className="m-empty-icon"><Icon name="pen" size={22} /></span>
-                  <h2>{selectedWriterName ? `No posts from ${selectedWriterName} yet` : 'It’s quiet here for now'}</h2>
-                  <p>{selectedWriterName ? 'Follow them, or check back soon.' : 'Write the first note and start the conversation.'}</p>
-                  {!selectedWriterName && <button type="button" className="m-primary m-small" onClick={() => setComposeOpen(true)}>Write a note</button>}
+                  <h2>It’s quiet here for now</h2>
+                  <p>Write the first note and start the conversation.</p>
+                  <button type="button" className="m-primary m-small" onClick={() => setComposeOpen(true)}>Write a note</button>
                 </div>
               ) : (
                 <div className="m-feed">
@@ -1111,6 +1593,36 @@ export function MobileApp() {
                       </article>
                     );
                   })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'podcasts' && (
+            <div className="m-section">
+              <div className="m-section-head">
+                <h1>Podcasts</h1>
+                <p>Audio shows and video episodes from readers and writers.</p>
+                <button type="button" className="m-primary m-small m-podcast-new" onClick={() => { setPodcastFormError(''); setPodcastCreateOpen(true); }}><Icon name="plus" size={16} /> Start a podcast</button>
+              </div>
+              {podcastsError && <div className="m-inline-error" role="alert">{podcastsError} <button type="button" onClick={() => setPodcastsTick((tick) => tick + 1)}>Retry</button></div>}
+              {podcastsLoading ? (
+                <p className="m-muted m-center">Loading podcasts…</p>
+              ) : podcasts.length === 0 ? (
+                <div className="m-empty"><span className="m-empty-icon"><Icon name="headphones" size={22} /></span><h2>No podcasts yet</h2><p>Shows published on ReadSphere will show up here.</p></div>
+              ) : (
+                <div className="m-podcast-list">
+                  {podcasts.map((podcast) => (
+                    <button type="button" className="m-podcast-card" key={podcast.id} onClick={() => void openPodcast(podcast.id)}>
+                      <span className="m-podcast-mark"><Icon name="headphones" size={22} /></span>
+                      <span className="m-podcast-copy">
+                        <span className="m-podcast-meta">{podcast.ownerName} · {podcast.episodeCount} {podcast.episodeCount === 1 ? 'episode' : 'episodes'}</span>
+                        <strong>{podcast.title}</strong>
+                        {podcast.description && <small>{podcast.description}</small>}
+                      </span>
+                      <Icon name="arrow" size={18} />
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -1246,19 +1758,106 @@ export function MobileApp() {
             </div>
           )}
 
-          <button type="button" className="m-fab" onClick={() => setComposeOpen(true)} aria-label="New post"><Icon name="plus" size={28} /></button>
+          {tab === 'notepad' && (
+            <div className="m-section m-notepad">
+              <div className="m-section-head">
+                <h1>Notepad</h1>
+                <p>Your notes and scribbles, in one place.</p>
+              </div>
+              <button type="button" className="m-primary m-notepad-new" disabled={notepadCreating} onClick={() => void createScribble()}>
+                <Icon name="plus" size={18} /> {notepadCreating ? 'Opening…' : 'New scribble'}
+              </button>
+              {notepadError && <div className="m-inline-error" role="alert">{notepadError} <button type="button" onClick={() => setNotepadTick((tick) => tick + 1)}>Try again</button></div>}
+              {notepadLoading && notepadNotes.length === 0 && notepadScribbles.length === 0 && <p className="m-muted m-center">Loading your notepad…</p>}
+              {!notepadLoading && !notepadError && notepadNotes.length === 0 && visibleScribbles.length === 0 && (
+                <div className="m-empty"><span className="m-empty-icon"><Icon name="board" size={22} /></span><h2>A blank canvas is waiting</h2><p>Start a scribble. Draw with your finger, add shapes and write text.</p></div>
+              )}
+              {visibleScribbles.length > 0 && (
+                <>
+                  <h2 className="m-list-label">Scribbles</h2>
+                  <div className="m-scribble-list">
+                    {visibleScribbles.map((board) => (
+                      <article className="m-scribble-card" key={board.id}>
+                        <button type="button" className="m-scribble-open" onClick={() => openBoard(board.id)} aria-label={`Open ${board.title || 'Untitled board'}`}>
+                          <WhiteboardPreview boardId={board.id} height={130} />
+                        </button>
+                        <div className="m-scribble-copy">
+                          <div>
+                            <strong>{board.title || 'Untitled board'}</strong>
+                            <span>{board.elementCount} {board.elementCount === 1 ? 'element' : 'elements'} · {postDate(board.updatedAt)}</span>
+                          </div>
+                          <div className="m-scribble-actions">
+                            <button type="button" className="m-primary m-small" onClick={() => openBoard(board.id)}>Open</button>
+                            <button type="button" className="m-link-button m-danger-link" onClick={() => void deleteScribble(board)}>Delete</button>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </>
+              )}
+              {notepadNotes.length > 0 && (
+                <>
+                  <h2 className="m-list-label">Notes</h2>
+                  <div className="m-note-list">
+                    {notepadNotes.map((note) => {
+                      const boards = noteBoardIds(note.body);
+                      const text = noteBodyText(note.body);
+                      return (
+                        <button type="button" className="m-note-card" key={note.id} onClick={() => setNoteDetail(note)}>
+                          <strong>{note.title || 'Untitled note'}</strong>
+                          {note.subtitle && <span>{note.subtitle}</span>}
+                          <p>{text ? (text.length > 120 ? `${text.slice(0, 120).trimEnd()}…` : text) : boards.length ? 'A whiteboard inside a note.' : 'An empty note.'}</p>
+                          <small>{postDate(note.updatedAt)}{boards.length > 0 ? ` · ${boards.length} ${boards.length === 1 ? 'whiteboard' : 'whiteboards'}` : ''}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {tab === 'more' && (
+            <div className="m-section m-more-page">
+              <div className="m-section-head">
+                <h1>All features</h1>
+                <p>Every ReadSphere tool, in one place.</p>
+              </div>
+              {MORE_GROUPS.map((group) => (
+                <section className="m-more-group" key={group.label}>
+                  <h2 className="m-list-label">{group.label}</h2>
+                  <div className="m-more-list">
+                    {group.pages.map((page) => (
+                      <button type="button" className="m-more-row" key={page.key} onClick={() => openMoreEntry(page.key)}>
+                        <span className="m-more-icon"><Icon name={page.icon} size={19} /></span>
+                        <span className="m-more-copy"><strong>{page.title}</strong><small>{page.detail}</small></span>
+                        <Icon name="arrow" size={17} />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+
           <nav className="m-tabbar" aria-label="Main navigation">
             <div className="m-tab-pill">
-              {NAV_ITEMS.map((item) => (
+              {NAV_ITEMS.slice(0, 2).map((item) => (
                 <button type="button" key={item.id} className={`m-tab-button ${tab === item.id ? 'active' : ''}`} onClick={() => selectTab(item.id)} aria-label={item.label} aria-current={tab === item.id ? 'page' : undefined}>
-                  <Icon name={item.icon} size={24} />
+                  <Icon name={item.icon} size={23} />
+                </button>
+              ))}
+              <button type="button" className="m-tab-button m-tab-write" onClick={() => setComposeOpen(true)} aria-label="Write a post">
+                <span className="m-tab-write-circle"><Icon name="plus" size={25} /></span>
+              </button>
+              {NAV_ITEMS.slice(2).map((item) => (
+                <button type="button" key={item.id} className={`m-tab-button ${tab === item.id ? 'active' : ''}`} onClick={() => selectTab(item.id)} aria-label={item.label} aria-current={tab === item.id ? 'page' : undefined}>
+                  <Icon name={item.icon} size={23} />
                   {item.id === 'chat' && totalUnread > 0 && <span className="m-nav-dot" />}
                 </button>
               ))}
             </div>
-            <button type="button" className={`m-search-fab ${tab === 'search' ? 'active' : ''}`} onClick={() => selectTab('search')} aria-label="Search">
-              <Icon name="search" size={24} />
-            </button>
           </nav>
         </div>
       )}
@@ -1296,6 +1895,7 @@ export function MobileApp() {
         const index = books.findIndex((book) => book.id === selectedBook.id);
         const mapped = toMobileBook(selectedBook, Math.max(0, index));
         const saved = savedBookIds.includes(selectedBook.id);
+        const readable = selectedBook.files.some((file) => file.format === 'EPUB' || file.format === 'PDF');
         return (
           <div className="m-sheet-backdrop" onClick={() => setSelectedBook(null)}>
             <div className="m-sheet m-book-sheet" onClick={(event) => event.stopPropagation()}>
@@ -1313,7 +1913,12 @@ export function MobileApp() {
                 </div>
               </div>
               <p className="m-book-desc">{selectedBook.description || selectedBook.tagline || 'More details coming soon.'}</p>
-              <p className="m-checkout-policy">Buying and renting are web-only. Complete purchases on the ReadSphere website, then sign in here to read your library.</p>
+              <p className="m-checkout-policy">{readable ? 'Owned, rented and free books open in the reader. Buying and renting are web-only.' : 'This book has no readable file yet. Buying and renting are web-only.'}</p>
+              {readable && (
+                <button type="button" className="m-primary m-read-book" onClick={() => { setReaderBook(selectedBook); setSelectedBook(null); }}>
+                  Read book
+                </button>
+              )}
               <button type="button" className={`m-primary m-save ${saved ? 'saved' : ''}`} onClick={() => toggleSavedBook(selectedBook.id)}>
                 {saved ? 'Saved to read-list' : 'Add to read-list'}
               </button>
@@ -1338,8 +1943,14 @@ export function MobileApp() {
             </div>
             {profile?.profile?.bio && <p className="m-profile-bio">{profile.profile.bio}</p>}
             <div className="m-profile-actions">
+              <button type="button" onClick={() => { setProfileOpen(false); setFeature(null); closePodcast(); selectTab('more'); }}><Icon name="list" size={18} /> All features</button>
+              <button type="button" onClick={() => { setProfileOpen(false); setFeature('profile'); }}><Icon name="user" size={18} /> Edit profile</button>
+              <button type="button" onClick={() => { setProfileOpen(false); setFeature('settings'); }}><Icon name="settings" size={18} /> Settings</button>
               <button type="button" onClick={() => { setProfileOpen(false); selectTab('activity'); }}><Icon name="pen" size={18} /> My posts and activity</button>
               <button type="button" onClick={() => { setProfileOpen(false); selectTab('library'); }}><Icon name="book" size={18} /> Library</button>
+              <button type="button" onClick={() => { setProfileOpen(false); setFeature('wishlist'); }}><Icon name="heart" size={18} /> Read-list</button>
+              <button type="button" onClick={() => { setProfileOpen(false); closePodcast(); selectTab('podcasts'); }}><Icon name="headphones" size={18} /> Podcasts</button>
+              <button type="button" onClick={() => { setProfileOpen(false); setWhiteboardId(null); setNoteDetail(null); closePodcast(); selectTab('notepad'); }}><Icon name="pen" size={18} /> Notepad &amp; scribbles</button>
               <button type="button" className="danger" onClick={() => void signOut()}><Icon name="arrow" size={18} /> Sign out</button>
             </div>
           </div>
@@ -1378,6 +1989,49 @@ export function MobileApp() {
               </button>
             )}
             <button type="button" className="m-menu-row m-menu-cancel" onClick={() => setMenuArticle(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {podcastCreateOpen && (
+        <div className="m-sheet-backdrop" onClick={() => { if (!podcastCreating) setPodcastCreateOpen(false); }}>
+          <form className="m-sheet" onClick={(event) => event.stopPropagation()} onSubmit={(event) => void createPodcast(event)}>
+            <div className="m-sheet-head">
+              <span>New podcast</span>
+              <button type="button" className="m-icon-button" onClick={() => setPodcastCreateOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            <input className="m-input" value={podcastTitle} onChange={(event) => setPodcastTitle(event.target.value)} placeholder="Podcast title" aria-label="Podcast title" maxLength={120} />
+            <textarea className="m-textarea" value={podcastDescription} onChange={(event) => setPodcastDescription(event.target.value)} placeholder="What is your show about? (optional)" aria-label="Podcast description" maxLength={2000} rows={4} />
+            {podcastFormError && <p className="m-error" role="alert">{podcastFormError}</p>}
+            <div className="m-sheet-foot">
+              <span />
+              <button type="submit" className="m-primary m-small" disabled={podcastCreating || !podcastTitle.trim()}>{podcastCreating ? 'Creating…' : 'Create podcast'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {noteDetail && (
+        <div className="m-sheet-backdrop" onClick={() => setNoteDetail(null)}>
+          <div className="m-sheet m-note-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="m-sheet-head">
+              <span>Note</span>
+              <button type="button" className="m-icon-button" onClick={() => setNoteDetail(null)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            <div className="m-note-detail">
+              <h2>{noteDetail.title || 'Untitled note'}</h2>
+              {noteDetail.subtitle && <p className="m-note-subtitle">{noteDetail.subtitle}</p>}
+              <small className="m-note-date">{postDate(noteDetail.updatedAt)}</small>
+              {noteBodyWithoutBoards(noteDetail.body) && (
+                <div className="m-detail-body"><MarkdownBody body={noteBodyWithoutBoards(noteDetail.body)} /></div>
+              )}
+              {noteBoardIds(noteDetail.body).map((boardId) => (
+                <button type="button" className="m-note-board" key={boardId} onClick={() => openBoard(boardId)}>
+                  <WhiteboardPreview boardId={boardId} height={120} />
+                  <span className="m-note-board-open"><Icon name="pen" size={15} /> Open whiteboard</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

@@ -471,3 +471,27 @@
 .article-comment-delete:hover { border-color: #d7aaaa; background: #fff3f2; color: #8d3434; }
 .app-frame.theme-dark .space-admin-delete { border-color: #5a3d3a; background: #332624; color: #e6a4a0; }
 .app-frame.theme-dark .article-comment-delete { border-color: #5a3d3a; background: #332624; color: #e6a4a0; }
+
+/* Reader chat safety: block and report */
+.chat-head-action { padding: 4px 9px; border: 1px solid #dfe4d8; border-radius: 12px; background: #fff; color: #515b4c; font-size: 8.5px; font-weight: 600; cursor: pointer; }
+.chat-head-action:hover { border-color: #c3ccb9; background: #f4f7f0; }
+.chat-message-row { display: flex; align-items: center; gap: 6px; }
+.chat-message-row.mine { justify-content: flex-end; }
+.chat-message-row .chat-message { margin: 0; }
+.chat-message-row + .chat-message-row { margin-top: 6px; }
+.chat-message-report { padding: 2px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #8a9384; font-size: 8px; cursor: pointer; }
+.chat-message-report:hover { border-color: #e3c7c1; background: #fff5f3; color: #a05252; }
+.chat-restricted-tag { margin-left: auto; padding: 2px 6px; border-radius: 8px; background: #f3e9e5; color: #8d5a4a; font-size: 8px; font-weight: 600; }
+.chat-report-form { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid #e6ded5; border-radius: 12px; background: #fbf8f3; font-size: 9px; color: #515b4c; }
+.chat-report-form label { display: grid; gap: 4px; font-weight: 600; }
+.chat-report-form select,
+.chat-report-form textarea { width: 100%; padding: 7px 9px; border: 1px solid #dbdfd4; border-radius: 8px; background: #fff; color: #3d4638; font: inherit; font-weight: 400; }
+.chat-report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.chat-blocked-note { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f4f1ea; color: #6d6658; font-size: 9px; }
+.app-frame.theme-dark .space-page .chat-head-action { border-color: #3f4a41; background: #232c26; color: #c8d1c3; }
+.app-frame.theme-dark .space-page .chat-head-action:hover { border-color: #56655a; background: #2b352e; }
+.app-frame.theme-dark .space-page :is(.chat-report-form, .chat-blocked-note) { border-color: #3c463d; background: #232c26; color: #c8d1c3; }
+.app-frame.theme-dark .space-page .chat-report-form :is(select, textarea) { border-color: #445045; background: #1a221c; color: #e3e8df; }
+.app-frame.theme-dark .space-page .chat-restricted-tag { background: #3a2e2a; color: #e0a693; }
+.app-frame.theme-dark .space-page .chat-message-report { color: #98a393; }
+.chat-restricted-tag + .chat-unread { margin-left: 0; }

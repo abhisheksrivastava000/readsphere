@@ -121,7 +121,8 @@ Notes:
 - [x] Read tab: articles from the API; post images upload to S3/MinIO through `/space/media` and render from the stored URL. Audio and video attachments in the editor still use small embedded data URLs.
 - [x] Home feed tab: latest published articles from followed authors and all readers. (Covered by the Space Read tab: "For you" lists published articles and the "Following" filter lists followed authors.)
 - [x] Profile tabs: Posts, Likes, Comments come from articles, likes, article comments and book comments.
-- [x] Direct messages: `DirectMessage` model, list conversations, send message, unread count. (Block/report is still open.)
+- [x] Direct messages: `DirectMessage` model, list conversations, send message, unread count.
+- [x] Chat safety: block and unblock readers, report a message or profile, and an admin report queue (`GET /admin/reports`, `PATCH /admin/reports/:id`).
 - [x] Chat tab uses the API. Message button on each author opens a chat.
 
 Done when: two accounts can publish, read, like, comment, follow and message each other, and the data survives reload.
@@ -135,7 +136,7 @@ Done when: two accounts can publish, read, like, comment, follow and message eac
 - [~] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage. (Worker polls `AudioJob`, claims jobs and stores MP3 in S3/MinIO. Needs `ELEVENLABS_API_KEY` to generate real audio; deep link: `audio/articles/<jobId>.mp3`.)
 - [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio; chapter skip needs book audio jobs.)
 - [~] Access control: article audio only for the owner or signed-in readers of a published post. Book audio entitlements are not built yet.
-- [ ] Podcast and video podcast feeds: `Podcast` and `Episode` models, media storage, list and play pages.
+- [x] Podcast and video podcast feeds: `Podcast` and `PodcastEpisode` models, object-storage uploads (25 MB limit), public range streaming, list and play pages at `/podcasts`.
 
 Done when: generated audio is stored once, reused on play, and only served to allowed users.
 
@@ -144,6 +145,10 @@ Notes:
 - New API module `apps/api/src/narration`: `GET /narration/articles/:id`, `POST /narration/articles/:id`, `GET /narration/articles/:id/audio`.
 - When `ELEVENLABS_API_KEY` is empty, `POST /narration/articles/:id` returns 503 and the web app falls back to browser speech.
 - Narration position and playback speed are stored in `localStorage` (device preference).
+- Migration `20261229120000_podcasts_reminders_chat_safety` adds `Podcast`, `PodcastEpisode`, `UserBlock`, `UserReport` and the `UserProfile` reminder fields.
+- New API modules: `apps/api/src/podcast` (`/podcasts`, `/podcasts/:id/episodes`, public `/podcasts/episodes/:id/media`) and `apps/api/src/reminders` (`/me/reminder`, `/me/reminder/test`). Chat safety routes live in `apps/api/src/chat`.
+- Reading reminders use the existing SMTP settings and `REMINDER_CHECK_INTERVAL_MS` (default 10 minutes). When SMTP is not configured in development, the email text goes to the server log.
+- Web: Podcasts page and sidebar link; Block and Report controls in the Space chat thread; reminder switch, hour choice and test email button in Settings.
 
 ---
 
@@ -176,7 +181,7 @@ Notes:
 - [x] Publish flow: owner submits a draft for admin review; an admin sets the final USD and INR price and publishes it. The API builds the EPUB, stores it, and creates or updates a catalog `Book`. A rejection returns a note to the author.
 - [x] Admin Studio review: `GET /admin/studio`, `POST /admin/studio/:id/approve`, `POST /admin/studio/:id/reject`, with an admin panel section for prices, approve and request changes. Approving a book already in the store rebuilds it with the new prices.
 - [x] Reader goals: day streak and week strip from `ReadingSession` data; goal progress sums logged amounts for books, pages, or minutes. The Goals page asks how many books, pages, or minutes you read.
-- [ ] Reading reminders: scheduled email or push nudge. The Settings toggle stays a device preference only.
+- [x] Reading reminders: a daily email nudge from the API worker when a reader has not logged reading that local day. Settings stores the switch, local hour and time zone offset per account and sends a test email. Push reminders are still open.
 
 Done when: a writer can draft, submit, and track a book, and an admin can publish it to the Store.
 

@@ -101,6 +101,20 @@ export default defineConfig({
           if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
         },
       },
+      '/podcasts': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+        // Only forward API calls. Browser page loads for the /podcasts route must get the web app.
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
+        },
+      },
+      '/stories': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
 });

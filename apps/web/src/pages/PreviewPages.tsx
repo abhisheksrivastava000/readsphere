@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { formatDualMoney } from '../utils/pricing';
+import { assignExternal } from '../utils/externalRedirect';
 import { fitCamera, renderBoard, requestImage, type BoardAppState, type BoardElement } from '../whiteboard/engine';
 import { WhiteboardPreview } from '../whiteboard/WhiteboardPreview';
 import { DictionaryResult, type DictionaryEntry } from '../components/DictionaryResult';
@@ -2490,11 +2491,61 @@ export function ProfilePage() {
   </div>;
 }
 
+type ReminderSettings = { enabled: boolean; hour: number; utcOffset: number; lastSentAt: string | null };
+
 export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean; onDarkModeChange: (enabled: boolean) => void }) {
-  const [enabled, setEnabled] = useState(() => stored('readsphere-settings', { reminders: true, analytics: false, largeText: false }));
+  const [enabled, setEnabled] = useState(() => stored('readsphere-settings', { analytics: false, largeText: false }));
+  const [reminder, setReminder] = useState<ReminderSettings | null>(null);
+  const [reminderNotice, setReminderNotice] = useState('');
+  const [reminderError, setReminderError] = useState('');
+  const [reminderBusy, setReminderBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    apiJson<ReminderSettings>('/me/reminder')
+      .then((result) => { if (active) { setReminder(result); setReminderError(''); } })
+      .catch((cause: unknown) => { if (active) setReminderError(errorText(cause, 'Could not load reminder settings.')); });
+    return () => { active = false; };
+  }, []);
   const toggle = (key: keyof typeof enabled) => { const next = { ...enabled, [key]: !enabled[key] }; setEnabled(next); save('readsphere-settings', next); };
+  const saveReminder = async (patch: Partial<Pick<ReminderSettings, 'enabled' | 'hour'>>) => {
+    if (!reminder) return;
+    const previous = reminder;
+    const next = { enabled: reminder.enabled, hour: reminder.hour, utcOffset: new Date().getTimezoneOffset(), ...patch };
+    setReminder({ ...reminder, ...next });
+    setReminderBusy(true);
+    setReminderNotice('');
+    setReminderError('');
+    try {
+      const saved = await apiJson<ReminderSettings>('/me/reminder', { method: 'PUT', body: JSON.stringify(next) });
+      setReminder(saved);
+      setReminderNotice(saved.enabled ? 'Reminder saved.' : 'Reminders turned off.');
+    } catch (cause) {
+      setReminder(previous);
+      setReminderError(errorText(cause, 'Could not save reminder settings.'));
+    } finally {
+      setReminderBusy(false);
+    }
+  };
+  const sendTestReminder = async () => {
+    setReminderBusy(true);
+    setReminderNotice('');
+    setReminderError('');
+    try {
+      const result = await apiJson<{ sent: boolean; message: string }>('/me/reminder/test', { method: 'POST' });
+      setReminderNotice(result.message);
+    } catch (cause) {
+      setReminderError(errorText(cause, 'Could not send the test reminder.'));
+    } finally {
+      setReminderBusy(false);
+    }
+  };
   return <div className="listing-page feature-page"><PageIntro label="MAKE IT YOURS" title="Settings" description="Reading preferences, payouts and account security." /><DemoLabel />
-    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} /><SettingToggle title="Reading reminders" description="A gentle nudge to make time for a few pages." enabled={enabled.reminders} onToggle={() => toggle('reminders')} /><SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /></div>
+    <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} />
+      <div className="setting-row"><div><strong>Reading reminders</strong><span>Get one email a day when you have not logged any reading yet.</span></div><button className={`toggle ${reminder?.enabled ? 'on' : ''}`} role="switch" aria-checked={Boolean(reminder?.enabled)} aria-label="Reading reminders" disabled={!reminder || reminderBusy} onClick={() => void saveReminder({ enabled: !(reminder?.enabled ?? false) })}><i /></button></div>
+      {reminder?.enabled && <div className="reminder-options"><label>Send reminder at<select value={reminder.hour} disabled={reminderBusy} onChange={(event) => void saveReminder({ hour: Number(event.target.value) })}>{[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label><small>Uses your device time zone. The server emails you when the hour arrives and you have not read yet.</small><button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void sendTestReminder()}>Send test email</button></div>}
+      {reminderNotice && <p className="form-success" role="status">{reminderNotice}</p>}
+      {reminderError && <p className="login-error" role="alert">{reminderError}</p>}
+      <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /></div>
   </div>;
 }
 
@@ -2746,7 +2797,7 @@ function PayoutSettingsCard() {
     try {
       const result = await apiJson<{ url: string }>(`/payments/payout/connect/${provider}/start`, { method: 'POST' });
       if (!result.url) throw new Error('The payment provider did not return a connection link.');
-      window.location.assign(result.url);
+      assignExternal(result.url);
     } catch (cause) {
       setError(errorText(cause, `Could not start ${provider === 'razorpay' ? 'Razorpay' : 'Stripe'} connection.`));
       setBusy('');
@@ -2930,7 +2981,7 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
 
   const startGoogleSignIn = () => {
     const query = new URLSearchParams({ returnTo });
-    window.location.assign(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
+    assignExternal(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
   };
 
   const finishSignIn = (tokens: { accessToken: string; refreshToken: string }, message?: string) => {

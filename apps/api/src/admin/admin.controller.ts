@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseGuards,
@@ -22,6 +23,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { AdminService } from './admin.service';
 import { CreateBookDto } from './dto/create-book.dto';
 import { RejectStudioProjectDto, ReviewStudioProjectDto } from './dto/review-studio.dto';
+import { ResolveReportDto } from './dto/resolve-report.dto';
 
 type AdminRequest = Request & { user: { id: string; email: string; role: Role } };
 
@@ -141,5 +143,19 @@ export class AdminController {
   @Get('audit-logs')
   listAuditLogs() {
     return this.adminService.listAuditLogs();
+  }
+
+  @Get('reports')
+  listReports(@Query('status') status?: string) {
+    return this.adminService.listReports(status);
+  }
+
+  @Patch('reports/:id')
+  resolveReport(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ResolveReportDto,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.resolveReport(id, dto, actorFrom(request));
   }
 }

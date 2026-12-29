@@ -21,6 +21,15 @@ import { Icon, type IconName } from './components/Icon';
 import { MobileApp } from './mobile/MobileApp';
 import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
 import { dualCents, formatDualMoney, formatMoney } from './utils/pricing';
+import { assignExternal } from './utils/externalRedirect';
+import {
+  flattenEpubToc,
+  getPdfSelectionInStage,
+  getReaderSelection,
+  isEpubCfi,
+  type EpubTocItem,
+  type PdfParagraphSelection,
+} from './utils/readerSelection';
 import type { Book } from './data/books';
 import './checkout.css';
 import {
@@ -39,6 +48,7 @@ import {
   SubscriptionPage,
 } from './pages/PreviewPages';
 import { PublicDraftPage, SpacePage } from './pages/SpacePage';
+import { PodcastsPage } from './pages/PodcastsPage';
 import { SharedWhiteboardPage, WhiteboardEditorPage, WhiteboardsPage } from './pages/WhiteboardPage';
 import { DictionaryResult, googleDefinitionUrl, type DictionaryEntry } from './components/DictionaryResult';
 
@@ -223,6 +233,7 @@ function AppContent() {
     { label: 'Personal notepad', path: '/notepad', icon: 'pen' },
     { label: 'Book Studio', path: '/studio', icon: 'book' },
     { label: 'Whiteboards', path: '/whiteboards', icon: 'board' },
+    { label: 'Podcasts', path: '/podcasts', icon: 'headphones' },
     { label: 'Book requests', path: '/requests', icon: 'list' },
     { label: 'Rentals & membership', path: '/membership', icon: 'headphones' },
     { label: 'Settings & security', path: '/settings', icon: 'settings' },
@@ -503,6 +514,7 @@ function AppContent() {
           <NavLink to="/wishlist" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="heart" />Read-list<span className="nav-count">{wishlistIds.length}</span></NavLink>
           <NavLink to="/space" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="space" />Space<span className="soon-dot" /></NavLink>
           <NavLink to="/whiteboards" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="board" />Whiteboards</NavLink>
+          <NavLink to="/podcasts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="headphones" />Podcasts</NavLink>
         </nav>
         <div className="sidebar-note">
           <div className="note-icon"><Icon name="sparkle" size={17} /></div>
@@ -555,6 +567,7 @@ function AppContent() {
             <Route path="/notepad" element={<NotepadPage />} />
             <Route path="/studio" element={<BookStudioPage onNotify={notify} />} />
             <Route path="/whiteboards" element={<WhiteboardsPage onNotify={notify} />} />
+            <Route path="/podcasts" element={<PodcastsPage />} />
             <Route path="/whiteboard/:id" element={<WhiteboardEditorPage onNotify={notify} />} />
             <Route path="/board/shared/:token" element={<SharedWhiteboardPage />} />
             <Route path="/requests" element={<RequestsPage />} />
@@ -1273,173 +1286,6 @@ function BookCompanion({
   );
 }
 
-function getReaderSelection(selection: Selection | null, fallbackContext = '') {
-  const text = selection?.toString().trim() ?? '';
-  if (!text) return null;
-  const anchor = selection?.anchorNode;
-  const anchorElement = anchor?.nodeType === Node.ELEMENT_NODE
-    ? anchor as Element
-    : anchor?.parentElement;
-  const paragraph = anchorElement?.closest('p')?.textContent?.trim();
-  return {
-    text,
-    context: paragraph || fallbackContext || text,
-    hasParagraphContext: Boolean(paragraph || fallbackContext),
-    isWord: text.split(/\s+/).length === 1 && /^[\p{L}\p{N}'’-]+$/u.test(text),
-  };
-}
-
-type PdfParagraphSelection = { text: string; startSpan: HTMLSpanElement; endSpan: HTMLSpanElement };
-type EpubTocItem = { label: string; href: string; subitems?: EpubTocItem[]; depth?: number };
-
-function flattenEpubToc(items: EpubTocItem[], depth = 0): EpubTocItem[] {
-  return items.flatMap((item) => {
-    const current = typeof item.label === 'string' && item.label.trim() &&
-      typeof item.href === 'string' && item.href.trim()
-      ? [{ label: item.label, href: item.href, depth }]
-      : [];
-    return [...current, ...flattenEpubToc(item.subitems ?? [], depth + 1)];
-  });
-}
-
-function isEpubCfi(value: unknown): value is string {
-  return typeof value === 'string' && /^epubcfi\(.+\)$/.test(value);
-}
-
-type PdfTextSpan = { span: HTMLSpanElement; rect: DOMRect; text: string };
-type PdfLine = { top: number; bottom: number; left: number; right: number; items: PdfTextSpan[] };
-
-function getPdfTextSpans(layer: Element): PdfTextSpan[] {
-  return Array.from(layer.querySelectorAll('span[role="presentation"]'))
-    .filter((span): span is HTMLSpanElement => span instanceof HTMLSpanElement)
-    .map((span) => ({ span, rect: span.getBoundingClientRect(), text: span.textContent ?? '' }))
-    .filter((item) => item.text.trim() && item.rect.height > 0);
-}
-
-function groupPdfLines(spans: PdfTextSpan[]): { lines: PdfLine[]; textHeight: number } {
-  const heights = spans.map((item) => item.rect.height).sort((a, b) => a - b);
-  const textHeight = heights[Math.floor(heights.length / 2)] ?? 12;
-  const lineTolerance = Math.max(2, textHeight * 0.35);
-  const lines: PdfLine[] = [];
-  for (const item of spans) {
-    const centerY = item.rect.top + item.rect.height / 2;
-    let line = lines.find((candidate) => Math.abs((candidate.top + candidate.bottom) / 2 - centerY) <= lineTolerance);
-    if (!line) {
-      line = { top: item.rect.top, bottom: item.rect.bottom, left: item.rect.left, right: item.rect.right, items: [] };
-      lines.push(line);
-    }
-    line.items.push(item);
-    line.top = Math.min(line.top, item.rect.top);
-    line.bottom = Math.max(line.bottom, item.rect.bottom);
-    line.left = Math.min(line.left, item.rect.left);
-    line.right = Math.max(line.right, item.rect.right);
-  }
-  lines.sort((left, right) => left.top - right.top || left.left - right.left);
-  return { lines, textHeight };
-}
-
-function getPdfSelectionText(range: Range, textLayers: Element[]) {
-  const selectedLines: string[] = [];
-  for (const layer of textLayers) {
-    if (!range.intersectsNode(layer)) continue;
-    const items = getPdfTextSpans(layer)
-      .filter((item) => range.intersectsNode(item.span))
-      .map((item) => {
-        const spanRange = document.createRange();
-        spanRange.selectNodeContents(item.span);
-        if (range.compareBoundaryPoints(Range.START_TO_START, spanRange) > 0) {
-          spanRange.setStart(range.startContainer, range.startOffset);
-        }
-        if (range.compareBoundaryPoints(Range.END_TO_END, spanRange) < 0) {
-          spanRange.setEnd(range.endContainer, range.endOffset);
-        }
-        return { ...item, text: spanRange.toString() };
-      })
-      .filter((item) => item.text.trim());
-    if (!items.length) continue;
-
-    const averageCharacterWidth = items.reduce(
-      (total, item) => total + item.rect.width / Math.max(1, (item.span.textContent ?? '').trim().length),
-      0,
-    ) / items.length;
-    for (const line of groupPdfLines(items).lines) {
-      const words = [...line.items].sort((left, right) => left.rect.left - right.rect.left);
-      const text = words.reduce((value, item, index) => {
-        if (index === 0 || !value) return item.text;
-        const previous = words[index - 1];
-        const gap = item.rect.left - previous.rect.right;
-        const needsSpace = gap > Math.max(1, averageCharacterWidth * 0.2) && !/\s$/.test(value) && !/^\s/.test(item.text);
-        return `${value}${needsSpace ? ' ' : ''}${item.text}`;
-      }, '').trim();
-      if (text) selectedLines.push(text);
-    }
-  }
-
-  return selectedLines.reduce((value, line, index) => {
-    if (!value) return line;
-    const wrappedHyphen = /-\s*$/.test(selectedLines[index - 1] ?? '') && /^\p{Ll}/u.test(line);
-    return `${wrappedHyphen ? value.replace(/-\s*$/, '') : value} ${line}`;
-  }, '').replace(/\s+/g, ' ').trim();
-}
-
-function getPdfParagraph(textLayer: Element, anchorElement: Element | null) {
-  const spans = getPdfTextSpans(textLayer);
-  const anchorSpan = anchorElement?.closest('span');
-  if (!anchorSpan || !spans.length) return null;
-
-  const { lines: lineGroups, textHeight } = groupPdfLines(spans);
-  const lineSpacings = lineGroups.slice(1)
-    .map((line, index) => line.top - lineGroups[index].top)
-    .filter((spacing) => spacing > textHeight * 0.6 && spacing < textHeight * 2)
-    .sort((a, b) => a - b);
-  const typicalLineSpacing = lineSpacings[Math.floor(lineSpacings.length / 2)] ?? textHeight * 1.2;
-  const commonLeft = [...lineGroups].map((line) => line.left).sort((a, b) => a - b)[Math.floor(lineGroups.length / 2)];
-  const averageCharacterWidth = spans.reduce((total, item) => total + item.rect.width / Math.max(1, item.text.trim().length), 0) / spans.length;
-  const indentThreshold = Math.max(6, averageCharacterWidth * 1.5);
-  const paragraphs: typeof lineGroups[] = [];
-  for (const line of lineGroups) {
-    const paragraph = paragraphs[paragraphs.length - 1];
-    const previousLine = paragraph?.[paragraph.length - 1];
-    const hasParagraphGap = previousLine !== undefined &&
-      line.top - previousLine.bottom > Math.max(textHeight * 0.55, typicalLineSpacing * 0.45);
-    const hasFirstLineIndent = previousLine !== undefined &&
-      line.left - commonLeft > indentThreshold &&
-      previousLine.left - commonLeft <= indentThreshold;
-    if (!previousLine || hasParagraphGap || hasFirstLineIndent) paragraphs.push([line]);
-    else paragraph.push(line);
-  }
-
-  const selectedLineIndex = lineGroups.findIndex((line) => line.items.some((item) => item.span === anchorSpan));
-  const paragraph = paragraphs.find((group) => group.some((line) => lineGroups.indexOf(line) === selectedLineIndex));
-  if (!paragraph) return null;
-
-  const lines = paragraph.map((line) => {
-    const words = line.items.sort((left, right) => left.rect.left - right.rect.left);
-    const text = words.reduce((value, item, index) => {
-      const current = item.text.trim();
-      if (!current) return value;
-      if (index === 0 || !value) return current;
-      const previous = words[index - 1];
-      const gap = item.rect.left - previous.rect.right;
-      const separator = gap > Math.max(1, averageCharacterWidth * 0.2) && !/\s$/.test(value) ? ' ' : '';
-      return `${value}${separator}${current}`;
-    }, '');
-    return { text, firstSpan: words[0]?.span, lastSpan: words.at(-1)?.span };
-  });
-  const text = lines.reduce((value, line, index) => {
-    if (!line) return value;
-    if (!value) return line.text;
-    const previousLine = lines[index - 1];
-    const startsNextLineWithLowercase = /^\p{Ll}/u.test(line.text);
-    const lastItemText = previousLine?.lastSpan?.textContent?.trimEnd() ?? '';
-    const wrappedHyphen = lastItemText.endsWith('-') && startsNextLineWithLowercase;
-    return `${wrappedHyphen ? value.slice(0, -1) : value} ${line.text}`;
-  }, '').trim();
-  const startSpan = lines[0]?.firstSpan;
-  const endSpan = lines.at(-1)?.lastSpan;
-  return text && startSpan && endSpan ? { text, startSpan, endSpan } : null;
-}
-
 function PdfPageCanvas({
   document,
   pageNumber,
@@ -1651,18 +1497,9 @@ function UploadedBookReader({ book }: { book: Book }) {
   const capturePdfSelection = useCallback(() => {
     window.setTimeout(() => {
       const selection = window.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-      const range = selection.getRangeAt(0);
-      const start = range.startContainer;
-      const startElement = start.nodeType === Node.ELEMENT_NODE
-        ? start as Element
-        : start.parentElement;
-      const textLayer = startElement?.closest('.pdf-text-layer');
-      if (!textLayer) return;
-      const paragraph = getPdfParagraph(textLayer, startElement);
-      const layers = Array.from(pdfStage.current?.querySelectorAll('.pdf-text-layer') ?? []);
-      const pdfText = getPdfSelectionText(range, layers.length ? layers : [textLayer]);
-      captureSelection(selection, paragraph?.text ?? '', paragraph, pdfText);
+      const details = getPdfSelectionInStage(pdfStage.current, selection);
+      if (!selection || !details) return;
+      captureSelection(selection, details.context, details.paragraph, details.text);
     }, 0);
   }, [captureSelection]);
   const clearSelection = () => {
@@ -2585,7 +2422,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
         if (response.status === 401) setAuthenticated(false);
         if (!response.ok) throw new Error(await responseError(response));
         const result = await response.json() as { url: string };
-        window.location.assign(result.url);
+        assignExternal(result.url);
         return;
       }
 
@@ -2657,7 +2494,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
             disabled={busy}
             onClick={() => {
               const query = new URLSearchParams({ returnTo: `${window.location.pathname}${window.location.search}` });
-              window.location.assign(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
+              assignExternal(`${import.meta.env.VITE_API_URL || ''}/auth/google?${query}`);
             }}
           >
             <span aria-hidden="true">G</span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
@@ -2754,7 +2591,8 @@ function NotFoundPage() {
 }
 
 function App() {
-  if (new URLSearchParams(window.location.search).get('shell') === 'mobile' || Capacitor.isNativePlatform()) {
+  const isEmbeddedFrame = window.self !== window.top;
+  if (!isEmbeddedFrame && (new URLSearchParams(window.location.search).get('shell') === 'mobile' || Capacitor.isNativePlatform())) {
     return <MobileApp />;
   }
   return <BrowserRouter><AppContent /></BrowserRouter>;

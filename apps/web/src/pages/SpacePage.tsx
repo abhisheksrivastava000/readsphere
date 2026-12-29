@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icon';
+import { StoriesRail } from '../components/StoriesRail';
 import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { formatDualMoney, formatMoney } from '../utils/pricing';
@@ -17,7 +18,8 @@ type AuthorEarnings = {
 };
 type SpaceComment = { id: string; body: string; createdAt: string; author: string; authorId: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
-type ChatConversation = { id: string; name: string; following: boolean; unreadCount: number; lastMessage: { body: string; createdAt: string; mine: boolean } | null };
+type ChatConversation = { id: string; name: string; following: boolean; blockedByMe?: boolean; blockedMe?: boolean; unreadCount: number; lastMessage: { body: string; createdAt: string; mine: boolean } | null };
+type ReportReason = 'spam' | 'harassment' | 'abuse' | 'impersonation' | 'other';
 type ChatMessage = { id: string; body: string; createdAt: string; mine: boolean };
 type NarrationStatus = { status: 'NONE' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED'; ready: boolean; configured: boolean; audioUrl: string | null; error: string | null; jobId: string | null };
 type AudioPlayerState = { articleId: string; title: string; duration: number; currentTime: number; rate: number; paused: boolean };
@@ -187,6 +189,12 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
   const [chatDraft, setChatDraft] = useState('');
   const [chatError, setChatError] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatBlockedByMe, setChatBlockedByMe] = useState(false);
+  const [chatBlockedMe, setChatBlockedMe] = useState(false);
+  const [reportTarget, setReportTarget] = useState<{ messageId?: string } | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReason>('spam');
+  const [reportDetail, setReportDetail] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [quickFormat, setQuickFormat] = useState<QuickFormat>('one-liner');
   const [quickText, setQuickText] = useState('');
@@ -733,16 +741,63 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
     setChatUser(user);
     setChatDraft('');
     setChatError('');
+    setChatBlockedByMe(false);
+    setChatBlockedMe(false);
+    setReportTarget(null);
+    setReportDetail('');
     setChatLoading(true);
     try {
-      const data = await apiJson<{ user: { id: string; name: string }; messages: ChatMessage[] }>(`/chat/messages/${encodeURIComponent(user.id)}`);
+      const data = await apiJson<{ user: { id: string; name: string }; messages: ChatMessage[]; blockedByMe?: boolean; blockedMe?: boolean }>(`/chat/messages/${encodeURIComponent(user.id)}`);
       setChatMessages(data.messages);
+      setChatBlockedByMe(Boolean(data.blockedByMe));
+      setChatBlockedMe(Boolean(data.blockedMe));
       setConversations((current) => current.map((item) => item.id === user.id ? { ...item, unreadCount: 0 } : item));
     } catch (cause) {
       setChatMessages([]);
       setChatError(errorText(cause, 'Could not load this conversation.'));
     } finally {
       setChatLoading(false);
+    }
+  };
+
+  const toggleChatBlock = async () => {
+    if (!chatUser) return;
+    const next = !chatBlockedByMe;
+    if (next && !window.confirm(`Block ${chatUser.name}? They will not be able to send you messages.`)) return;
+    try {
+      const result = await apiJson<{ blocked: boolean }>(`/chat/users/${encodeURIComponent(chatUser.id)}/block`, { method: next ? 'POST' : 'DELETE' });
+      setChatBlockedByMe(result.blocked);
+      setConversations((current) => current.map((item) => item.id === chatUser.id ? { ...item, blockedByMe: result.blocked } : item));
+      setChatError('');
+      onNotify(result.blocked ? `You blocked ${chatUser.name}.` : `You unblocked ${chatUser.name}.`);
+    } catch (cause) {
+      setChatError(errorText(cause, 'Could not update the block.'));
+    }
+  };
+
+  const submitReport = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!chatUser || !reportTarget) return;
+    setReportBusy(true);
+    try {
+      await apiJson('/chat/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportedUserId: chatUser.id,
+          ...(reportTarget.messageId ? { messageId: reportTarget.messageId } : {}),
+          reason: reportReason,
+          detail: reportDetail.trim(),
+        }),
+      });
+      setReportTarget(null);
+      setReportDetail('');
+      setReportReason('spam');
+      setChatError('');
+      onNotify('Report sent to the moderators.');
+    } catch (cause) {
+      setChatError(errorText(cause, 'Could not send the report.'));
+    } finally {
+      setReportBusy(false);
     }
   };
 
@@ -881,7 +936,7 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
           </section>
           <p className="article-narration-note">Listen plays stored audio when it is ready. Otherwise it uses your browser’s voice.</p>
         </article>
-        : <div className="space-layout">
+        : <><StoriesRail onNotify={onNotify} /><div className="space-layout">
           <div className="space-main">
             <section className="space-composer">
               <div className="space-composer-head">
@@ -965,11 +1020,11 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
               {!writersError && !writers.length && <p className="space-rail-empty">When other readers publish, their names will appear here.</p>}
             </section>
           </aside>
-        </div>)}
+        </div></>)}
 
     {tab === 'Listen' && <><div className="listen-intro"><span className="listen-wave">♫</span><div><h2>Good words, out loud.</h2><p>Listen to stored narration, or use your browser’s voice. Open any post in Read.</p></div></div><div className="listen-list">{publishedArticles.map((article) => <article className="listen-card" key={article.id}><button type="button" className={`play-button ${playing === article.id ? 'playing' : ''}`} aria-label={`${playing === article.id ? 'Stop' : 'Play'} ${article.title}`} onClick={() => void toggleNarration(article)}>{narrationLoadingFor === article.id ? '…' : playing === article.id ? '■' : '▶'}</button><div><span className="eyebrow">{article.author.toUpperCase()} · {formatLabel(article.category).toUpperCase()}</span><button type="button" className="listen-article-link" onClick={() => openArticle(article)}>{formatLabel(article.category) === 'Article' ? article.title : plainText(article.body)}</button><span>Stored narration when ready · browser voice otherwise</span></div><span className="audio-duration">{readMinutes(article.body)} min</span></article>)}</div></>}
 
-    {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat</strong><small>Send private messages to other ReadSphere users. Follow a writer to see their new posts and articles in the Following feed.</small></span></div><div className="chat-layout"><div className="conversation-list"><span className="eyebrow">CONVERSATIONS</span>{conversations.length ? conversations.map((conversation) => <button type="button" className={`conversation-row ${chatUser?.id === conversation.id ? 'active' : ''}`} key={conversation.id} onClick={() => void openChat({ id: conversation.id, name: conversation.name })}><span className="avatar chat-avatar">{conversation.name.charAt(0).toUpperCase()}</span><span><strong>{conversation.name}</strong><small>{conversation.lastMessage ? `${conversation.lastMessage.mine ? 'You: ' : ''}${conversation.lastMessage.body}` : 'No messages yet'}</small></span>{conversation.unreadCount > 0 && <span className="chat-unread">{conversation.unreadCount}</span>}</button>) : <p className="space-rail-empty">No messages yet. Choose a person below to say hello.</p>}<span className="eyebrow chat-people-label">PEOPLE</span>{writers.map((writer) => <button type="button" className={`conversation-row ${chatUser?.id === writer.id ? 'active' : ''}`} key={writer.id} onClick={() => void openChat({ id: writer.id, name: writer.name })}><span className="avatar chat-avatar">{writer.name.charAt(0).toUpperCase()}</span><span><strong>{writer.name}</strong><small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small></span></button>)}</div><div className="chat-thread">{chatUser ? <><div className="chat-thread-head"><strong>{chatUser.name}</strong><button type="button" className={`space-follow-mini ${(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'following' : ''}`} onClick={() => void toggleFollow(chatUser.id, chatUser.name)}>{(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'Following' : 'Follow'}</button></div>{chatError && <p className="login-error" role="alert">{chatError}</p>}{chatLoading ? <p>Loading messages…</p> : <div className="chat-messages">{chatMessages.length ? chatMessages.map((item) => <p className={`chat-message ${item.mine ? 'mine' : 'theirs'}`} key={item.id}>{item.body}</p>) : <p className="chat-empty">Say hello to {chatUser.name}.</p>}</div>}<div ref={chatEndRef} /><form className="chat-composer" onSubmit={(event) => void sendMessage(event)}><input aria-label="Message" value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} placeholder={`Message ${chatUser.name}...`} /><button className="button button-dark" type="submit" disabled={!chatDraft.trim()}>Send</button></form></> : <p className="chat-empty">Choose a person to start a conversation.</p>}</div></div></div>}
+    {tab === 'Chat' && <div className="chat-preview"><div className="chat-disclaimer"><Icon name="message" size={19} /><span><strong>Reader chat</strong><small>Send private messages to other ReadSphere users. Follow a writer to see their new posts and articles in the Following feed.</small></span></div><div className="chat-layout"><div className="conversation-list"><span className="eyebrow">CONVERSATIONS</span>{conversations.length ? conversations.map((conversation) => <button type="button" className={`conversation-row ${chatUser?.id === conversation.id ? 'active' : ''}`} key={conversation.id} onClick={() => void openChat({ id: conversation.id, name: conversation.name })}><span className="avatar chat-avatar">{conversation.name.charAt(0).toUpperCase()}</span><span><strong>{conversation.name}</strong><small>{conversation.lastMessage ? `${conversation.lastMessage.mine ? 'You: ' : ''}${conversation.lastMessage.body}` : 'No messages yet'}</small></span>{conversation.blockedByMe && <span className="chat-restricted-tag">Blocked</span>}{conversation.unreadCount > 0 && <span className="chat-unread">{conversation.unreadCount}</span>}</button>) : <p className="space-rail-empty">No messages yet. Choose a person below to say hello.</p>}<span className="eyebrow chat-people-label">PEOPLE</span>{writers.map((writer) => <button type="button" className={`conversation-row ${chatUser?.id === writer.id ? 'active' : ''}`} key={writer.id} onClick={() => void openChat({ id: writer.id, name: writer.name })}><span className="avatar chat-avatar">{writer.name.charAt(0).toUpperCase()}</span><span><strong>{writer.name}</strong><small>{writer.postCount} {writer.postCount === 1 ? 'post' : 'posts'} · {writer.followerCount} {writer.followerCount === 1 ? 'follower' : 'followers'}</small></span></button>)}</div><div className="chat-thread">{chatUser ? <><div className="chat-thread-head"><strong>{chatUser.name}</strong><button type="button" className={`space-follow-mini ${(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'following' : ''}`} onClick={() => void toggleFollow(chatUser.id, chatUser.name)}>{(writers.find((writer) => writer.id === chatUser.id)?.following ?? conversations.find((item) => item.id === chatUser.id)?.following) ? 'Following' : 'Follow'}</button><button type="button" className="chat-head-action" onClick={() => void toggleChatBlock()}>{chatBlockedByMe ? 'Unblock' : 'Block'}</button><button type="button" className="chat-head-action" onClick={() => { setReportTarget({}); setReportDetail(''); setChatError(''); }}>Report</button></div>{chatError && <p className="login-error" role="alert">{chatError}</p>}{chatLoading ? <p>Loading messages…</p> : <div className="chat-messages">{chatMessages.length ? chatMessages.map((item) => <div className={`chat-message-row ${item.mine ? 'mine' : 'theirs'}`} key={item.id}><p className={`chat-message ${item.mine ? 'mine' : 'theirs'}`}>{item.body}</p>{!item.mine && <button type="button" className="chat-message-report" onClick={() => { setReportTarget({ messageId: item.id }); setReportDetail(''); setChatError(''); }}>Report</button>}</div>) : <p className="chat-empty">Say hello to {chatUser.name}.</p>}</div>}<div ref={chatEndRef} />{reportTarget && <form className="chat-report-form" onSubmit={(event) => void submitReport(event)}><strong>{reportTarget.messageId ? `Report a message from ${chatUser.name}` : `Report ${chatUser.name}`}</strong><label>Reason<select value={reportReason} onChange={(event) => setReportReason(event.target.value as ReportReason)}><option value="spam">Spam</option><option value="harassment">Harassment</option><option value="abuse">Abuse</option><option value="impersonation">Impersonation</option><option value="other">Other</option></select></label><textarea aria-label="Report details" maxLength={1000} rows={2} value={reportDetail} onChange={(event) => setReportDetail(event.target.value)} placeholder="Tell the moderators what happened (optional)" /><div className="chat-report-actions"><button type="button" className="button button-outline" onClick={() => setReportTarget(null)}>Cancel</button><button type="submit" className="button button-dark" disabled={reportBusy}>{reportBusy ? 'Sending…' : 'Send report'}</button></div></form>}{chatBlockedByMe || chatBlockedMe ? <p className="chat-blocked-note">{chatBlockedByMe ? `You blocked ${chatUser.name}. Unblock them to send messages.` : 'You cannot send messages to this reader.'}</p> : <form className="chat-composer" onSubmit={(event) => void sendMessage(event)}><input aria-label="Message" value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} placeholder={`Message ${chatUser.name}...`} /><button className="button button-dark" type="submit" disabled={!chatDraft.trim()}>Send</button></form>}</> : <p className="chat-empty">Choose a person to start a conversation.</p>}</div></div></div>}
 
     {tab === 'My writing' && <div className="space-writing">
       <div className="space-writing-head">

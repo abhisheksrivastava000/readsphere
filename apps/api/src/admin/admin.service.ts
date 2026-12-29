@@ -12,6 +12,7 @@ import { BookStorageService } from '../storage/book-storage.service';
 import { convertCents } from '../payments/pricing';
 import { CreateBookDto } from './dto/create-book.dto';
 import { ReviewStudioProjectDto } from './dto/review-studio.dto';
+import { ResolveReportDto } from './dto/resolve-report.dto';
 import { AuditService } from '../audit/audit.service';
 import { StudioService } from '../studio/studio.service';
 import { Express } from 'express';
@@ -335,5 +336,44 @@ export class AdminService {
 
   listAuditLogs() {
     return this.audit?.list() ?? [];
+  }
+
+  listReports(status?: string) {
+    if (status && !['OPEN', 'RESOLVED', 'DISMISSED'].includes(status)) {
+      throw new BadRequestException('Unknown report status');
+    }
+    return this.prisma.userReport.findMany({
+      where: status ? { status: status as 'OPEN' | 'RESOLVED' | 'DISMISSED' } : {},
+      include: {
+        reporter: { select: { id: true, email: true, profile: { select: { name: true } } } },
+        reportedUser: { select: { id: true, email: true, profile: { select: { name: true } } } },
+        message: { select: { id: true, body: true, createdAt: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async resolveReport(id: string, dto: ResolveReportDto, actor?: AuditActor) {
+    const report = await this.prisma.userReport.findUnique({ where: { id }, select: { id: true } });
+    if (!report) throw new NotFoundException('Report not found');
+    const updated = await this.prisma.userReport.update({
+      where: { id },
+      data: {
+        status: dto.status,
+        resolutionNote: dto.note?.trim() ?? '',
+        resolvedAt: new Date(),
+      },
+    });
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: dto.status === 'RESOLVED' ? 'report.resolve' : 'report.dismiss',
+      targetType: 'UserReport',
+      targetId: id,
+      metadata: { note: updated.resolutionNote },
+      ip: actor?.ip,
+    });
+    return updated;
   }
 }

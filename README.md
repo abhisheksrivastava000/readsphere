@@ -166,7 +166,7 @@ applies migrations, seeds the database, and starts the customer API on port **30
 and web app on **http://localhost:5173**. Press Ctrl+C to stop those processes. Shared
 Docker services stay running so the admin app can use them concurrently.
 
-Set `ELEVENLABS_API_KEY` in `infra/.env` to enable stored article narration. Set `OPENROUTER_API_KEY` in `infra/.env` to enable AI story search, book chat and book companion questions. The optional `OPENROUTER_MODEL` setting defaults to `openai/gpt-4o-mini`. Keep both settings server-side. AI and audio endpoints have per-user usage limits; adjust them with `AI_RATE_LIMIT_PER_MINUTE`, `AI_DAILY_LIMIT`, `AUDIO_RATE_LIMIT_PER_MINUTE` and `AUDIO_DAILY_LIMIT`. Dictionary lookup uses the free Dictionary API by default and can be changed with `DICTIONARY_API_URL`.
+Set `ELEVENLABS_API_KEY` in `infra/.env` to enable stored article narration. Set `OPENROUTER_API_KEY` in `infra/.env` to enable AI story search, book chat and book companion questions. The optional `OPENROUTER_MODEL` setting defaults to `openai/gpt-4o-mini`. Keep both settings server-side. AI and audio endpoints have per-user usage limits; adjust them with `AI_RATE_LIMIT_PER_MINUTE`, `AI_DAILY_LIMIT`, `AUDIO_RATE_LIMIT_PER_MINUTE` and `AUDIO_DAILY_LIMIT`. Dictionary lookup uses the free Dictionary API by default and can be changed with `DICTIONARY_API_URL`. Reading reminders use the existing SMTP settings; the reminder worker checks every `REMINDER_CHECK_INTERVAL_MS` (default 10 minutes).
 
 The preview includes:
 
@@ -175,7 +175,10 @@ The preview includes:
 - **Dictionary:** web definitions when you search a word or select one in the reader, with source links, a "Search on Google" link, web lookup (Google Custom Search or OpenRouter web search when configured), an online dictionary fallback, and a small cache.
 - **Reader:** original sample passages, adjustable type size, typeface, line spacing and theme, bookmarks, word lookup, passage selection, and actions for highlights, notes, quotes, and asking the book companion.
 - **Shelf and overflow:** local sample shelf, read-list, highlights, saved quotes, goals, dictionary, private Markdown notepad, Book Studio drafts, book requests, membership, profile, settings, sign-in, and 2FA setup preview.
-- **Space:** Read, Listen, Chat, and My writing sections; open full articles with local image/audio/video attachments, browser-voice narration, Markdown article composition, and local demo conversations.
+- **Space:** Read, Listen, Chat, and My writing sections; open full articles with image uploads, browser-voice narration, Markdown article composition, and server-backed direct messages with block and report controls.
+- **Podcasts:** audio and video podcast shows with a podcast list, episode uploads up to 25 MB (MP3, M4A, OGG, WAV, WebM, MP4, MOV), and built-in audio and video players.
+- **Stories:** 24-hour stories with text, image, audio or video. The story rail sits on the Space Read tab on the web and at the top of the Home tab in the mobile app. You see your own stories and stories from writers you follow. The viewer has progress bars, next and previous controls, and delete for your own stories.
+- **Reading reminders:** a Settings switch with a local hour choice and a test email button. The API emails one nudge per day when you have not logged any reading.
 - **Responsive navigation:** desktop sidebar and mobile tabs with the requested overflow menu.
 
 Books added through the admin catalog are published to the public `/books` API and
