@@ -22,6 +22,7 @@ import { BookStorageService } from '../storage/book-storage.service';
 import { decryptSecret, encryptSecret } from '../payments/payout-crypto';
 import { LogoutDto } from './dto/logout.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import {
@@ -77,6 +78,45 @@ export class AuthService {
     private readonly audit: AuditService,
     private readonly storage: BookStorageService,
   ) {}
+
+  async changePassword(userId: string, dto: ChangePasswordDto, ip?: string) {
+    this.throttle.consume(`change-password:${userId}`, 5, 15 * 60 * 1000);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, passwordHash: true },
+    });
+    if (!user) throw new NotFoundException('Account not found');
+    if (user.passwordHash) {
+      if (!dto.currentPassword) {
+        throw new BadRequestException('Enter your current password.');
+      }
+      const valid = await argon2.verify(user.passwordHash, dto.currentPassword);
+      if (!valid) throw new BadRequestException('Your current password is not correct.');
+    }
+    const passwordHash = await argon2.hash(dto.newPassword);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash, failedLoginAttempts: 0, lockedUntil: null },
+    });
+    const keepToken = dto.refreshToken?.trim();
+    await this.prisma.refreshToken.updateMany({
+      where: {
+        userId,
+        revoked: false,
+        ...(keepToken ? { token: { not: keepToken } } : {}),
+      },
+      data: { revoked: true },
+    });
+    await this.audit.record({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'account.password_change',
+      targetType: 'User',
+      targetId: user.id,
+      ip,
+    });
+    return { success: true, message: 'Your password was changed. Other devices were signed out.' };
+  }
 
   async deleteAccount(userId: string, dto: DeleteAccountDto, ip?: string) {
     this.throttle.consume(`delete-account:${userId}`, 5, 15 * 60 * 1000);

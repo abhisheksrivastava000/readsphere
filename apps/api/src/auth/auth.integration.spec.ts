@@ -297,6 +297,64 @@ describe('Auth security routes (HTTP)', () => {
     expect(response.headers.location).toBe('readsphere://auth/callback?google_error=access_denied');
   });
 
+  it('changes the password and signs out other sessions', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'reader@example.com',
+      passwordHash: await argon2.hash('old-strong-password'),
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/auth/change-password')
+      .send({ currentPassword: 'old-strong-password', newPassword: 'new-strong-password', refreshToken: 'keep-session' })
+      .expect(201);
+
+    expect(response.body).toEqual({ success: true, message: expect.stringContaining('Other devices were signed out') });
+    const update = prisma.user.update.mock.calls[0][0];
+    expect(await argon2.verify(update.data.passwordHash, 'new-strong-password')).toBe(true);
+    expect(update.data).toMatchObject({ failedLoginAttempts: 0, lockedUntil: null });
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revoked: false, token: { not: 'keep-session' } },
+      data: { revoked: true },
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'account.password_change', targetId: 'user-1' }));
+  });
+
+  it('rejects a wrong current password', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'reader@example.com',
+      passwordHash: await argon2.hash('old-strong-password'),
+    });
+
+    await request(app.getHttpServer())
+      .post('/auth/change-password')
+      .send({ currentPassword: 'wrong-password', newPassword: 'new-strong-password' })
+      .expect(400);
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('lets a Google-only account set a password without a current password', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'reader@example.com',
+      passwordHash: null,
+    });
+
+    await request(app.getHttpServer())
+      .post('/auth/change-password')
+      .send({ newPassword: 'new-strong-password' })
+      .expect(201);
+
+    expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'user-1' } }));
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revoked: false },
+      data: { revoked: true },
+    });
+  });
+
   it('deletes the signed-in account and removes stored files', async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1',

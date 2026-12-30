@@ -2678,6 +2678,9 @@ function AccountSecurityCard() {
   const [code, setCode] = useState('');
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
   const [disableCode, setDisableCode] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   useEffect(() => {
     let active = true;
     apiJson<{ email: string; emailVerified?: boolean; twoFactorEnabled?: boolean; hasPassword?: boolean }>('/me/profile')
@@ -2736,6 +2739,29 @@ function AccountSecurityCard() {
       setError(errorText(cause, 'Could not turn off two-factor authentication.'));
     } finally { setBusy(''); }
   };
+  const changePassword = async (event: FormEvent) => {
+    event.preventDefault();
+    setStatus(''); setError('');
+    if (newPassword !== confirmPassword) {
+      setError('The new passwords do not match.');
+      return;
+    }
+    setBusy('password');
+    try {
+      const result = await apiJson<{ message?: string }>('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(profile?.hasPassword ? { currentPassword } : {}),
+          newPassword,
+          refreshToken: window.sessionStorage.getItem('readsphere-refresh-token') ?? undefined,
+        }),
+      });
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
+      setStatus(result.message || 'Your password was changed. Other devices were signed out.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not change your password.'));
+    } finally { setBusy(''); }
+  };
   return <div className="security-card account-security-card">
     <span className="eyebrow">ACCOUNT SECURITY</span>
     <h3>Email verification and two-factor authentication</h3>
@@ -2754,6 +2780,13 @@ function AccountSecurityCard() {
       <div className="payout-form-actions"><button className="button button-dark" type="submit" disabled={Boolean(busy)}>{busy === 'enable' ? 'Checking…' : 'Turn on two-factor'}</button><button type="button" className="button button-outline" onClick={() => { setSetup(null); setCode(''); }}>Cancel</button></div>
     </form>}
     {backupCodes.length > 0 && <div className="two-factor-backup-codes"><p>Backup codes. Each code works once. Save them now; they are shown only once.</p><ul>{backupCodes.map((backupCode) => <li key={backupCode}><code>{backupCode}</code></li>)}</ul></div>}
+    {profile && <form className="profile-form" onSubmit={(event) => void changePassword(event)}>
+      <p>Change password</p>
+      {profile.hasPassword && <label>Current password<input required type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>}
+      <label>New password<input required type="password" minLength={10} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" placeholder="At least 10 characters" /></label>
+      <label>Confirm new password<input required type="password" minLength={10} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" /></label>
+      <button className="button button-outline" type="submit" disabled={Boolean(busy)}>{busy === 'password' ? 'Saving…' : 'Change password'}</button>
+    </form>}
     {status && <p className="form-success" role="status">{status}</p>}
     {error && <p className="login-error" role="alert">{error}</p>}
   </div>;

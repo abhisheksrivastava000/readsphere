@@ -23,6 +23,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import {
   EnableTwoFactorDto,
   ForgotPasswordDto,
@@ -88,6 +89,12 @@ export class AuthController {
   @Delete('account')
   deleteAccount(@Req() request: AuthedRequest, @Body() dto: DeleteAccountDto) {
     return this.authService.deleteAccount(request.user.id, dto, this.clientIp(request));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('change-password')
+  changePassword(@Req() request: AuthedRequest, @Body() dto: ChangePasswordDto) {
+    return this.authService.changePassword(request.user.id, dto, this.clientIp(request));
   }
 
   @UseGuards(JwtAuthGuard)

@@ -676,6 +676,9 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
   const [confirmEmail, setConfirmEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [deleteCode, setDeleteCode] = useState('');
+  const [changeCurrent, setChangeCurrent] = useState('');
+  const [changeNew, setChangeNew] = useState('');
+  const [changeConfirm, setChangeConfirm] = useState('');
   const [exporting, setExporting] = useState(false);
   const appPushAvailable = nativePushSupported();
   const [appPush, setAppPush] = useState<NativePushStatus>(appPushAvailable ? 'off' : 'unsupported');
@@ -774,6 +777,26 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
     setAppPush('enabled');
     return 'Phone notifications are on.';
   });
+  const changePassword = (event: FormEvent) => {
+    event.preventDefault();
+    if (changeNew !== changeConfirm) {
+      setError('The new passwords do not match.');
+      setNotice('');
+      return;
+    }
+    void run('password', async () => {
+      const result = await apiJson<{ message?: string }>('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(security?.hasPassword ? { currentPassword: changeCurrent } : {}),
+          newPassword: changeNew,
+          refreshToken: window.sessionStorage.getItem('readsphere-refresh-token') ?? undefined,
+        }),
+      });
+      setChangeCurrent(''); setChangeNew(''); setChangeConfirm('');
+      return result.message || 'Your password was changed. Other devices were signed out.';
+    });
+  };
   const exportData = async () => {
     setExporting(true); setError(''); setNotice('');
     try {
@@ -901,6 +924,15 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
                 <p>Backup codes. Each code works once. Save them now; they are shown only once.</p>
                 <div>{backupCodes.map((backupCode) => <code key={backupCode}>{backupCode}</code>)}</div>
               </div>
+            )}
+            {security && (
+              <form className="m-feature-form" onSubmit={(event) => void changePassword(event)}>
+                <p>Change password</p>
+                {security.hasPassword && <label>Current password<input required type="password" value={changeCurrent} onChange={(event) => setChangeCurrent(event.target.value)} autoComplete="current-password" /></label>}
+                <label>New password<input required type="password" minLength={10} value={changeNew} onChange={(event) => setChangeNew(event.target.value)} autoComplete="new-password" placeholder="At least 10 characters" /></label>
+                <label>Confirm new password<input required type="password" minLength={10} value={changeConfirm} onChange={(event) => setChangeConfirm(event.target.value)} autoComplete="new-password" /></label>
+                <button type="submit" className="m-feature-btn m-small" disabled={busy === 'password'}>{busy === 'password' ? 'Saving…' : 'Change password'}</button>
+              </form>
             )}
           </section>
 
