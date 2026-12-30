@@ -1,0 +1,2 @@
+ALTER TABLE "Book" ADD COLUMN "isPublished" BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE "StudioProject" ADD COLUMN "unpublishedAt" TIMESTAMP(3);

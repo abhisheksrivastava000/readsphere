@@ -10,8 +10,14 @@ describe('AdminService', () => {
     comment: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     post: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     articlePurchase: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    paymentOrder: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    libraryItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    paymentOrder: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), update: jest.fn() },
+    libraryItem: {
+      findUnique: jest.fn(),
+      update: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    rental: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    subscription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     session: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     device: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     refreshToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -259,6 +265,125 @@ describe('AdminService', () => {
     });
     await expect(service.markPayoutSent('order-1', {}, {})).rejects.toBeInstanceOf(ConflictException);
     expect(prismaMock.paymentOrder.update).not.toHaveBeenCalled();
+  });
+
+  it('lists paid orders with buyer and refund state', async () => {
+    prismaMock.paymentOrder.findMany.mockResolvedValue([
+      {
+        id: 'order-1',
+        userId: 'user-1',
+        kind: 'EBOOK',
+        subscriptionPlan: null,
+        amountCents: 1000,
+        currency: 'USD',
+        status: 'PAID',
+        provider: 'stripe',
+        providerPaymentId: 'pi_1',
+        createdAt: new Date('2026-12-30T00:00:00Z'),
+        paidAt: new Date('2026-12-30T00:05:00Z'),
+        refundStatus: 'NONE',
+        refundedAt: null,
+        refundedBy: null,
+        refundNote: null,
+        book: { title: 'My Book' },
+        article: null,
+        user: { email: 'buyer@example.com', profile: { name: 'Buyer' } },
+      },
+    ]);
+
+    const rows = await service.listOrders('paid');
+
+    expect(prismaMock.paymentOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { status: 'PAID', refundStatus: { not: 'REFUNDED' } } }),
+    );
+    expect(rows[0]).toMatchObject({
+      buyerName: 'Buyer',
+      buyerEmail: 'buyer@example.com',
+      title: 'My Book',
+      refundStatus: 'NONE',
+    });
+    await expect(service.listOrders('bad')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('records an ebook refund and removes owned access', async () => {
+    prismaMock.paymentOrder.findUnique.mockResolvedValue({
+      id: 'order-1',
+      userId: 'user-1',
+      kind: 'EBOOK',
+      bookId: 'book-1',
+      articleId: null,
+      amountCents: 1000,
+      currency: 'USD',
+      status: 'PAID',
+      refundStatus: 'NONE',
+    });
+    tx.libraryItem.findUnique.mockResolvedValue({ hasEbook: true, hasAudio: false });
+    tx.paymentOrder.update.mockResolvedValue({ id: 'order-1', refundStatus: 'REFUNDED', refundNote: 'Asked by email' });
+
+    const result = await service.refundOrder(
+      'order-1',
+      { note: ' Asked by email ' },
+      { id: 'admin-1', email: 'admin@example.com', ip: '1.2.3.4' },
+    );
+
+    expect(tx.libraryItem.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1', bookId: 'book-1' } });
+    expect(tx.paymentOrder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'order-1' },
+        data: expect.objectContaining({ refundStatus: 'REFUNDED', refundNote: 'Asked by email', refundedBy: 'admin@example.com' }),
+      }),
+    );
+    expect(auditMock.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'order.refund', targetType: 'PaymentOrder', targetId: 'order-1' }),
+    );
+    expect(result).toMatchObject({ refundStatus: 'REFUNDED' });
+  });
+
+  it('keeps audiobook access on an ebook refund and removes rental access', async () => {
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({
+      id: 'order-2', userId: 'user-1', kind: 'EBOOK', bookId: 'book-1', articleId: null, amountCents: 1000, currency: 'USD', status: 'PAID', refundStatus: 'NONE',
+    });
+    tx.libraryItem.findUnique.mockResolvedValueOnce({ hasEbook: true, hasAudio: true });
+    tx.paymentOrder.update.mockResolvedValueOnce({ id: 'order-2', refundStatus: 'REFUNDED' });
+    await service.refundOrder('order-2', {}, {});
+    expect(tx.libraryItem.update).toHaveBeenCalledWith({
+      where: { userId_bookId: { userId: 'user-1', bookId: 'book-1' } },
+      data: { hasEbook: false, hasAudio: true },
+    });
+    expect(tx.libraryItem.deleteMany).not.toHaveBeenCalled();
+
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({
+      id: 'order-3', userId: 'user-1', kind: 'RENT_EBOOK', bookId: 'book-1', articleId: null, amountCents: 500, currency: 'USD', status: 'PAID', refundStatus: 'NONE',
+    });
+    tx.paymentOrder.update.mockResolvedValueOnce({ id: 'order-3', refundStatus: 'REFUNDED' });
+    await service.refundOrder('order-3', {}, {});
+    expect(tx.rental.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', bookId: 'book-1', kind: 'EBOOK' },
+    });
+  });
+
+  it('removes article and membership access and blocks invalid refunds', async () => {
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({
+      id: 'order-4', userId: 'user-1', kind: 'ARTICLE', bookId: null, articleId: 'article-1', amountCents: 100, currency: 'USD', status: 'PAID', refundStatus: 'NONE',
+    });
+    tx.paymentOrder.update.mockResolvedValueOnce({ id: 'order-4', refundStatus: 'REFUNDED' });
+    await service.refundOrder('order-4', {}, {});
+    expect(tx.articlePurchase.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1', articleId: 'article-1' } });
+
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({
+      id: 'order-5', userId: 'user-1', kind: 'SUBSCRIPTION', bookId: null, articleId: null, amountCents: 999, currency: 'USD', status: 'PAID', refundStatus: 'NONE',
+    });
+    tx.paymentOrder.update.mockResolvedValueOnce({ id: 'order-5', refundStatus: 'REFUNDED' });
+    await service.refundOrder('order-5', {}, {});
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      data: { status: 'CANCELLED' },
+    });
+
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({ id: 'order-6', status: 'PENDING', refundStatus: 'NONE' });
+    await expect(service.refundOrder('order-6', {}, {})).rejects.toBeInstanceOf(BadRequestException);
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({ id: 'order-7', status: 'PAID', refundStatus: 'REFUNDED' });
+    await expect(service.refundOrder('order-7', {}, {})).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('saves catalog details and prices as integer cents', async () => {

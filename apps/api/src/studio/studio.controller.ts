@@ -57,4 +57,9 @@ export class StudioController {
   submitProject(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.studio.submitProject(req.user.id, id);
   }
+
+  @Post('projects/:id/unpublish')
+  unpublishProject(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.studio.unpublishProject(req.user.id, id);
+  }
 }

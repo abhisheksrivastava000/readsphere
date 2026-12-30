@@ -105,6 +105,7 @@ export class DiscoveryService {
     const query = queryRaw.trim();
     if (!query) throw new BadRequestException('Enter a story idea to search.');
     const books = await this.prisma.book.findMany({
+      where: { isPublished: true },
       take: 100,
       orderBy: { createdAt: 'desc' },
       select: {
@@ -165,6 +166,7 @@ export class DiscoveryService {
 
   async recommendations(userId: string): Promise<DiscoveryResult> {
     const books = await this.prisma.book.findMany({
+      where: { isPublished: true },
       take: 100,
       orderBy: { createdAt: 'desc' },
       select: {

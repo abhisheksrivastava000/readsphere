@@ -25,6 +25,7 @@ import { CreateBookDto } from './dto/create-book.dto';
 import { RejectStudioProjectDto, ReviewStudioProjectDto } from './dto/review-studio.dto';
 import { ResolveReportDto } from './dto/resolve-report.dto';
 import { MarkPayoutSentDto } from './dto/mark-payout-sent.dto';
+import { RefundOrderDto } from './dto/refund-order.dto';
 
 type AdminRequest = Request & { user: { id: string; email: string; role: Role } };
 
@@ -144,6 +145,20 @@ export class AdminController {
   @Get('audit-logs')
   listAuditLogs() {
     return this.adminService.listAuditLogs();
+  }
+
+  @Get('orders')
+  listOrders(@Query('status') status?: string) {
+    return this.adminService.listOrders(status);
+  }
+
+  @Post('orders/:id/refund')
+  refundOrder(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RefundOrderDto,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.refundOrder(id, dto, actorFrom(request));
   }
 
   @Get('payouts')

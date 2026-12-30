@@ -528,6 +528,7 @@ export class SpaceService {
         where: {
           sellerId: viewerId,
           status: 'PAID',
+          refundStatus: { not: 'REFUNDED' },
           kind: { in: ['EBOOK', 'AUDIOBOOK', 'RENT_EBOOK', 'RENT_AUDIO'] },
         },
         orderBy: { createdAt: 'desc' },

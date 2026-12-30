@@ -148,6 +148,7 @@ model Book {
   audiobookPriceCents   Int?
   audiobookPriceInrCents Int?
   currency              String   @default("USD")
+  isPublished           Boolean  @default(true)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   files                 BookFile[]
@@ -233,6 +234,10 @@ model PaymentOrder {
   payoutMarkedAt      DateTime?
   payoutMarkedBy      String?
   payoutNote          String?
+  refundStatus        String        @default("NONE")
+  refundedAt          DateTime?
+  refundedBy          String?
+  refundNote          String?
   provider            String
   providerOrderId     String?       @unique
   providerPaymentId   String?       @unique
@@ -248,6 +253,7 @@ model PaymentOrder {
 
   @@index([userId, status])
   @@index([articleId])
+  @@index([refundStatus])
 }
 
 model ArticlePurchase {
@@ -517,6 +523,7 @@ model StudioProject {
   currency            String              @default("USD")
   status              StudioProjectStatus @default(DRAFT)
   bookId              String?
+  unpublishedAt       DateTime?
   reviewNote          String              @default("")
   submittedAt         DateTime?
   reviewedAt          DateTime?

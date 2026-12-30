@@ -147,6 +147,7 @@ describe('BooksService', () => {
     await service.findAll(0, 100);
 
     expect(prisma.book.findMany).toHaveBeenCalledWith({
+      where: { isPublished: true },
       skip: 0,
       take: 100,
       orderBy: { createdAt: 'desc' },
@@ -194,6 +195,38 @@ describe('BooksService', () => {
     await expect(service.getPurchasedFile(mockBook.id, 'user-1', { forDownload: true }))
       .rejects.toBeInstanceOf(ForbiddenException);
     expect(storageMock.read).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an unpublished book readable for a reader who bought it', async () => {
+    prismaMock.libraryItem.findUnique.mockResolvedValue({
+      book: {
+        title: 'Unpublished Book',
+        isPublished: false,
+        files: [{ format: 'EPUB', storageKey: 'private/unpublished.epub' }],
+      },
+    });
+
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1'))
+      .resolves.toMatchObject({ title: 'Unpublished Book', format: 'EPUB' });
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1', { forDownload: true }))
+      .resolves.toMatchObject({ title: 'Unpublished Book', format: 'EPUB' });
+  });
+
+  it('does not give membership access to an unpublished book', async () => {
+    prismaMock.libraryItem.findUnique.mockResolvedValue(null);
+    prismaMock.rental.findFirst.mockResolvedValue(null);
+    prismaMock.subscription.findUnique.mockResolvedValue({
+      status: 'ACTIVE',
+      periodEnd: new Date(Date.now() + 60_000),
+    });
+    prismaMock.book.findUnique.mockResolvedValue({
+      ...mockBook,
+      isPublished: false,
+      files: [{ format: 'EPUB', storageKey: 'private/unpublished.epub' }],
+    });
+
+    await expect(service.getPurchasedFile(mockBook.id, 'user-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(storageMock.read).not.toHaveBeenCalled();
   });
 
   it('downloads the EPUB edition when a book has both EPUB and PDF files', async () => {

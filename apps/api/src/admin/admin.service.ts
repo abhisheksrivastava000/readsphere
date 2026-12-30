@@ -8,7 +8,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
 import { convertCents } from '../payments/pricing';
@@ -27,6 +27,14 @@ function payoutTitle(order: { kind: string; book?: { title: string } | null; art
   if (order.kind === 'RENT_EBOOK') return `Ebook rental · ${base}`;
   if (order.kind === 'RENT_AUDIO') return `Audiobook rental · ${base}`;
   return base;
+}
+
+function orderTitle(order: { kind: string; subscriptionPlan?: string | null; book?: { title: string } | null; article?: { title: string } | null }) {
+  if (order.kind === 'SUBSCRIPTION') {
+    return order.subscriptionPlan ? `Membership · ${order.subscriptionPlan}` : 'Membership';
+  }
+  if (!order.book && !order.article) return order.kind === 'ARTICLE' ? 'Article' : 'Sale';
+  return payoutTitle(order);
 }
 
 @Injectable()
@@ -372,6 +380,156 @@ export class AdminService {
     return this.audit?.list() ?? [];
   }
 
+  async listOrders(status?: string) {
+    const normalized = status?.trim().toLowerCase();
+    if (normalized && !['paid', 'refunded', 'all'].includes(normalized)) {
+      throw new BadRequestException('Unknown order status');
+    }
+    const where = normalized === 'refunded'
+      ? { refundStatus: 'REFUNDED' }
+      : normalized === 'all'
+        ? {}
+        : { status: 'PAID', refundStatus: { not: 'REFUNDED' } };
+    const orders = await this.prisma.paymentOrder.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        userId: true,
+        kind: true,
+        subscriptionPlan: true,
+        amountCents: true,
+        currency: true,
+        status: true,
+        provider: true,
+        providerPaymentId: true,
+        createdAt: true,
+        paidAt: true,
+        refundStatus: true,
+        refundedAt: true,
+        refundedBy: true,
+        refundNote: true,
+        book: { select: { title: true } },
+        article: { select: { title: true } },
+        user: { select: { email: true, profile: { select: { name: true } } } },
+      },
+    });
+    return orders.map((order) => ({
+      id: order.id,
+      buyerName: order.user.profile?.name?.trim() || order.user.email,
+      buyerEmail: order.user.email,
+      title: orderTitle(order),
+      kind: order.kind,
+      amountCents: order.amountCents,
+      currency: order.currency,
+      status: order.status,
+      provider: order.provider,
+      providerPaymentId: order.providerPaymentId,
+      createdAt: order.createdAt,
+      paidAt: order.paidAt,
+      refundStatus: order.refundStatus === 'REFUNDED' ? 'REFUNDED' : 'NONE',
+      refundedAt: order.refundedAt,
+      refundedBy: order.refundedBy,
+      refundNote: order.refundNote,
+    }));
+  }
+
+  async refundOrder(id: string, dto: { note?: string }, actor?: AuditActor) {
+    const order = await this.prisma.paymentOrder.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        userId: true,
+        kind: true,
+        bookId: true,
+        articleId: true,
+        amountCents: true,
+        currency: true,
+        status: true,
+        refundStatus: true,
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== 'PAID') throw new BadRequestException('Only paid orders can be refunded');
+    if (order.refundStatus === 'REFUNDED') throw new ConflictException('This order is already refunded');
+    const note = dto.note?.trim() || null;
+    const updated = await this.prisma.$transaction(async (transaction) => {
+      const saved = await transaction.paymentOrder.update({
+        where: { id },
+        data: {
+          refundStatus: 'REFUNDED',
+          refundedAt: new Date(),
+          refundedBy: actor?.email ?? actor?.id ?? 'admin',
+          refundNote: note,
+        },
+        select: {
+          id: true,
+          refundStatus: true,
+          refundedAt: true,
+          refundedBy: true,
+          refundNote: true,
+        },
+      });
+      await this.removeOrderAccess(transaction, order);
+      return saved;
+    });
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'order.refund',
+      targetType: 'PaymentOrder',
+      targetId: id,
+      metadata: {
+        userId: order.userId,
+        kind: order.kind,
+        amountCents: order.amountCents,
+        currency: order.currency,
+        note,
+      },
+      ip: actor?.ip,
+    });
+    return updated;
+  }
+
+  private async removeOrderAccess(
+    transaction: Prisma.TransactionClient,
+    order: { userId: string; kind: string; bookId: string | null; articleId: string | null },
+  ) {
+    if ((order.kind === 'EBOOK' || order.kind === 'AUDIOBOOK') && order.bookId) {
+      const item = await transaction.libraryItem.findUnique({
+        where: { userId_bookId: { userId: order.userId, bookId: order.bookId } },
+        select: { hasEbook: true, hasAudio: true },
+      });
+      if (item) {
+        const hasEbook = order.kind === 'EBOOK' ? false : item.hasEbook;
+        const hasAudio = order.kind === 'AUDIOBOOK' ? false : item.hasAudio;
+        if (!hasEbook && !hasAudio) {
+          await transaction.libraryItem.deleteMany({ where: { userId: order.userId, bookId: order.bookId } });
+        } else {
+          await transaction.libraryItem.update({
+            where: { userId_bookId: { userId: order.userId, bookId: order.bookId } },
+            data: { hasEbook, hasAudio },
+          });
+        }
+      }
+      return;
+    }
+    if ((order.kind === 'RENT_EBOOK' || order.kind === 'RENT_AUDIO') && order.bookId) {
+      await transaction.rental.deleteMany({
+        where: { userId: order.userId, bookId: order.bookId, kind: order.kind === 'RENT_AUDIO' ? 'AUDIO' : 'EBOOK' },
+      });
+      return;
+    }
+    if (order.kind === 'ARTICLE' && order.articleId) {
+      await transaction.articlePurchase.deleteMany({ where: { userId: order.userId, articleId: order.articleId } });
+      return;
+    }
+    if (order.kind === 'SUBSCRIPTION') {
+      await transaction.subscription.updateMany({ where: { userId: order.userId }, data: { status: 'CANCELLED' } });
+    }
+  }
+
   async listPayouts(status?: string) {
     const normalized = status?.trim().toLowerCase();
     if (normalized && !['pending', 'sent', 'all'].includes(normalized)) {
@@ -379,6 +537,7 @@ export class AdminService {
     }
     const where = {
       status: 'PAID',
+      refundStatus: { not: 'REFUNDED' },
       payoutMode: 'PLATFORM',
       sellerId: { not: null },
       authorEarningsCents: { gt: 0 },

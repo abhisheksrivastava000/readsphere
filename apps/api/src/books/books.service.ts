@@ -29,10 +29,11 @@ export class BooksService {
       select: {
         id: true,
         title: true,
+        isPublished: true,
         files: { select: { format: true, storageKey: true } },
       },
     });
-    if (!book) throw new NotFoundException('Book not found');
+    if (!book || book.isPublished === false) throw new NotFoundException('Book not found');
     const file = book.files.find((candidate) => ['PDF', 'EPUB'].includes(candidate.format));
     if (!file) throw new NotFoundException('This book has no preview.');
     const content = await this.bookStorage.read(file.storageKey);
@@ -89,6 +90,7 @@ export class BooksService {
 
   async findAll(skip = 0, take = 50) {
     return this.prisma.book.findMany({
+      where: { isPublished: true },
       skip: Math.max(0, skip),
       take: Math.min(100, Math.max(1, take)),
       orderBy: { createdAt: 'desc' },
@@ -126,7 +128,7 @@ export class BooksService {
       where: { id: bookId },
       include: { files: { select: { format: true, sizeBytes: true } } },
     });
-    if (!book || !book.files.some((file) => ['PDF', 'EPUB'].includes(file.format))) {
+    if (!book || book.isPublished === false || !book.files.some((file) => ['PDF', 'EPUB'].includes(file.format))) {
       throw new NotFoundException('This book is not available to rent.');
     }
     if (!['USD', 'INR'].includes(book.currency)) {
@@ -206,13 +208,14 @@ export class BooksService {
         subscription && subscription.status === 'ACTIVE' && subscription.periodEnd > now,
       );
       if (rental || activeSubscription) {
-        entitled = true;
         if (!book) {
           book = await this.prisma.book.findUnique({
             where: { id: bookId },
             include: { files: true },
           });
         }
+        if (rental) entitled = true;
+        else if (activeSubscription && book?.isPublished !== false) entitled = true;
       }
     }
     if (!entitled && !book) {
@@ -221,7 +224,7 @@ export class BooksService {
         include: { files: true },
       });
     }
-    if (!entitled && book && book.priceCents === 0 && book.files.length > 0) {
+    if (!entitled && book && book.isPublished !== false && book.priceCents === 0 && book.files.length > 0) {
       entitled = true;
     }
     if (!entitled || !book) {

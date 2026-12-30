@@ -702,7 +702,7 @@ export class PaymentsService {
       where: { id: bookId },
       include: { files: { select: { format: true, sizeBytes: true } } },
     });
-    if (!book || !book.files.some((file) => ['PDF', 'EPUB'].includes(file.format))) {
+    if (!book || book.isPublished === false || !book.files.some((file) => ['PDF', 'EPUB'].includes(file.format))) {
       throw new NotFoundException('The uploaded book is not available for purchase.');
     }
     if (!['USD', 'INR'].includes(book.currency)) {

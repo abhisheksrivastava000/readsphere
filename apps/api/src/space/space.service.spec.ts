@@ -72,6 +72,7 @@ describe('SpaceService earnings', () => {
       where: {
         sellerId: 'writer-1',
         status: 'PAID',
+        refundStatus: { not: 'REFUNDED' },
         kind: { in: ['EBOOK', 'AUDIOBOOK', 'RENT_EBOOK', 'RENT_AUDIO'] },
       },
     }));

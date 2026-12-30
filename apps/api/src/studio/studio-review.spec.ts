@@ -22,6 +22,7 @@ const readyProject = {
   currency: 'USD',
   status: 'DRAFT',
   bookId: null,
+  unpublishedAt: null,
   reviewNote: '',
   submittedAt: null,
   reviewedAt: null,
@@ -83,6 +84,27 @@ describe('Studio review and pricing', () => {
     expect(result.status).toBe('IN_REVIEW');
   });
 
+  it('sends a published book through review again', async () => {
+    (prisma.studioProject.findFirst as jest.Mock).mockResolvedValue({
+      ...readyProject,
+      status: 'PUBLISHED',
+      bookId: 'book-1',
+    });
+    (prisma.studioProject.update as jest.Mock).mockResolvedValue({
+      ...readyProject,
+      status: 'IN_REVIEW',
+      bookId: 'book-1',
+    });
+
+    const result = await service.submitProject('user-1', 'project-1');
+
+    expect(prisma.studioProject.update).toHaveBeenCalledWith({
+      where: { id: 'project-1' },
+      data: expect.objectContaining({ status: 'IN_REVIEW', reviewNote: '' }),
+    });
+    expect(result.status).toBe('IN_REVIEW');
+  });
+
   it('blocks a submit when the description is missing', async () => {
     (prisma.studioProject.findFirst as jest.Mock).mockResolvedValue({ ...readyProject, description: '' });
 
@@ -115,6 +137,7 @@ describe('Studio review and pricing', () => {
         author: 'Alice',
         priceCents: 1299,
         priceInrCents: 107900,
+        isPublished: true,
         files: { create: expect.objectContaining({ format: 'EPUB' }) },
       }),
     });
@@ -126,6 +149,7 @@ describe('Studio review and pricing', () => {
         priceCents: 1299,
         priceInrCents: 107900,
         reviewNote: '',
+        unpublishedAt: null,
       }),
     });
     expect(result.status).toBe('PUBLISHED');
@@ -136,6 +160,42 @@ describe('Studio review and pricing', () => {
 
     await expect(service.approveProject('project-1', { priceCents: 1299 })).rejects.toBeInstanceOf(BadRequestException);
     expect(storage.store).not.toHaveBeenCalled();
+  });
+
+  it('unpublishes a published book and keeps its book row and files', async () => {
+    (prisma.studioProject.findFirst as jest.Mock).mockResolvedValue({
+      ...readyProject,
+      status: 'PUBLISHED',
+      bookId: 'book-1',
+    });
+    (prisma.book.update as jest.Mock).mockResolvedValue({ id: 'book-1', isPublished: false });
+    const unpublishedAt = new Date('2026-12-29T00:00:00Z');
+    (prisma.studioProject.update as jest.Mock).mockResolvedValue({
+      ...readyProject,
+      status: 'PUBLISHED',
+      bookId: 'book-1',
+      unpublishedAt,
+    });
+
+    const result = await service.unpublishProject('user-1', 'project-1');
+
+    expect(prisma.book.update).toHaveBeenCalledWith({
+      where: { id: 'book-1' },
+      data: { isPublished: false },
+    });
+    expect(prisma.studioProject.update).toHaveBeenCalledWith({
+      where: { id: 'project-1' },
+      data: { unpublishedAt: expect.any(Date) },
+    });
+    expect(result.unpublishedAt).toEqual(unpublishedAt);
+    expect(result.bookId).toBe('book-1');
+  });
+
+  it('does not unpublish a draft without a book', async () => {
+    (prisma.studioProject.findFirst as jest.Mock).mockResolvedValue(readyProject);
+
+    await expect(service.unpublishProject('user-1', 'project-1')).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.book.update).not.toHaveBeenCalled();
   });
 
   it('rejects a submitted book and returns it to draft with a note', async () => {

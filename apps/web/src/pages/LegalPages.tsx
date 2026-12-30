@@ -63,7 +63,7 @@ export function SupportPage() {
       <li>In Space you can publish posts, save drafts, like, comment, follow writers and send private messages. You can delete your own posts and comments.</li>
       <li>To sell a post, add a paid wall with a free preview, or set the post for subscribers only. Readers unlock the full post with a purchase or an active membership.</li>
       <li>In a whiteboard, the owner can invite editors by email and create a read-only share link. The owner can remove editors and turn the link off.</li>
-      <li>In Book Studio you can write a book, submit it for review and see its status. A ReadSphere editor sets the final USD and INR price and publishes the book to the Store.</li>
+      <li>In Book Studio you can write a book, submit it for review and see its status. A ReadSphere editor sets the final USD and INR price and publishes the book to the Store. You can send a published book through review again or unpublish it from the app. If a reader already bought a book, it stays in their library after it is unpublished.</li>
       <li>Upload limits: post images up to 5 MB; post audio and video and podcast episodes up to 25 MB; story images up to 10 MB and other story files up to 25 MB.</li>
     </ul>
 
@@ -83,7 +83,7 @@ export function PrivacyPage() {
       <li><strong>Reading data:</strong> shelf items, rentals, memberships, reading position, read-list, wishlist, bookmarks, highlights, saved quotes, notes, reading goals and logged sessions, book requests, ratings and comments.</li>
       <li><strong>Space and writing content:</strong> articles, drafts and version history, stories, podcasts and episode files, likes, follows, comments, direct messages, blocks and reports.</li>
       <li><strong>Notepad and whiteboards:</strong> notes, whiteboard content and images, share links and collaborator lists.</li>
-      <li><strong>Payments:</strong> order records, amounts, currency, provider payment IDs and access records. Razorpay and Stripe handle card, UPI and bank details. We do not store full card numbers.</li>
+      <li><strong>Payments:</strong> order records, amounts, currency, provider payment IDs, access records and refund records with notes. Razorpay and Stripe handle card, UPI and bank details. We do not store full card numbers.</li>
       <li><strong>Seller payout details:</strong> Razorpay or Stripe account IDs, onboarding status, key IDs, encrypted API keys and webhook secrets, and author earnings records.</li>
       <li><strong>Reminders:</strong> your reminder switch, hour and time zone offset, browser push keys and mobile push tokens.</li>
       <li><strong>Safety and logs:</strong> request logs with a request ID, method, path, status, duration, user ID and time. Admin action logs with admin email, action, target and IP address. We do not log request bodies or tokens.</li>
@@ -169,7 +169,7 @@ export function TermsPage() {
 
     <h2>Writing, selling and payouts</h2>
     <ul>
-      <li>You can write books in Book Studio and submit them for review. A ReadSphere editor reviews each draft and may reject it or ask for changes. If we publish it, we set the final USD and INR price, build an EPUB file and sell it on the website.</li>
+      <li>You can write books in Book Studio and submit them for review. A ReadSphere editor reviews each draft and may reject it or ask for changes. If we publish it, we set the final USD and INR price, build an EPUB file and sell it on the website. You can send a published book through review again or unpublish it. Readers who already bought a book keep access to it after unpublishing.</li>
       <li>When a reader pays for your book, rental or paid post, the author share is 90% of the sale price. ReadSphere keeps the other 10%. Each sale records your share and appears in your Space earnings page, with its payout status.</li>
       <li>To get payouts, connect a Razorpay or Stripe account in Settings, or add your own provider keys there. If no payout method is connected, ReadSphere collects the payment and records your share. ReadSphere sends pending shares and marks each one as sent in your payout history. Contact support to set up or check payouts.</li>
       <li>You are responsible for your own taxes and for keeping your payout details correct and secure.</li>

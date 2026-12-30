@@ -261,6 +261,24 @@ export class StudioService {
     return this.toView(updated);
   }
 
+  async unpublishProject(userId: string, id: string) {
+    const project = await this.prisma.studioProject.findFirst({ where: { id, userId } });
+    if (!project) throw new NotFoundException('Project not found');
+    if (!project.bookId) {
+      throw new BadRequestException('Only a published book can be unpublished.');
+    }
+    if (project.unpublishedAt) return this.toView(project);
+    await this.prisma.book.update({
+      where: { id: project.bookId },
+      data: { isPublished: false },
+    });
+    const updated = await this.prisma.studioProject.update({
+      where: { id: project.id },
+      data: { unpublishedAt: new Date() },
+    });
+    return this.toView(updated);
+  }
+
   async listForReview() {
     const projects = await this.prisma.studioProject.findMany({
       where: { status: { in: [StudioProjectStatus.IN_REVIEW, StudioProjectStatus.PUBLISHED] } },
@@ -361,6 +379,7 @@ export class StudioService {
       audiobookPriceCents: audioPrices?.usdCents ?? null,
       audiobookPriceInrCents: audioPrices?.inrCents ?? null,
       currency: 'USD',
+      isPublished: true,
     };
     let updated: StudioProject;
     try {
@@ -396,6 +415,7 @@ export class StudioService {
           currency: 'USD',
           reviewedAt: new Date(),
           reviewNote: '',
+          unpublishedAt: null,
         },
       });
     } catch (error) {
@@ -606,6 +626,7 @@ export class StudioService {
       currency: 'USD',
       status: project.status,
       bookId: project.bookId,
+      unpublishedAt: project.unpublishedAt ?? null,
       reviewNote: project.reviewNote,
       submittedAt: project.submittedAt,
       reviewedAt: project.reviewedAt,

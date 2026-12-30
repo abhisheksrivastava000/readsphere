@@ -54,6 +54,7 @@ import { PublicDraftPage, SpacePage } from './pages/SpacePage';
 import { PrivacyPage, SupportPage, TermsPage } from './pages/LegalPages';
 import { AdminPayoutsPage } from './pages/AdminPayoutsPage';
 import { AdminReportsPage } from './pages/AdminReportsPage';
+import { AdminRefundsPage } from './pages/AdminRefundsPage';
 import { PodcastsPage } from './pages/PodcastsPage';
 import { SharedWhiteboardPage, WhiteboardEditorPage, WhiteboardsPage } from './pages/WhiteboardPage';
 import { DictionaryResult, googleDefinitionUrl, type DictionaryEntry } from './components/DictionaryResult';
@@ -108,6 +109,7 @@ type LibraryEntitlement = {
   hasEbook: boolean;
   hasAudio: boolean;
   purchasedAt: string;
+  book?: CatalogBook;
 };
 
 type SubscriptionInfo = {
@@ -208,9 +210,13 @@ function readIds(key: string) {
 
 function AppContent() {
   const [uploadedBooks, setUploadedBooks] = useState<Book[]>([]);
+  const [libraryBooks, setLibraryBooks] = useState<Book[]>([]);
   const [catalogTick, setCatalogTick] = useState(0);
   const [catalogError, setCatalogError] = useState('');
-  const catalogBooks = useMemo(() => uploadedBooks, [uploadedBooks]);
+  const catalogBooks = useMemo(() => {
+    const publishedIds = new Set(uploadedBooks.map((book) => book.id));
+    return [...uploadedBooks, ...libraryBooks.filter((book) => !publishedIds.has(book.id))];
+  }, [uploadedBooks, libraryBooks]);
   const [shelfIds, setShelfIds] = useState<string[]>(() => readIds('readsphere-shelf'));
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => readIds('readsphere-wishlist'));
   const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem('readsphere-theme') === 'dark');
@@ -245,6 +251,7 @@ function AppContent() {
     { label: 'Settings & security', path: '/settings', icon: 'settings' },
     ...(viewer?.role === 'ADMIN' || viewer?.role === 'SUPER_ADMIN' ? [
       { label: 'Admin reports', path: '/admin/reports', icon: 'list' as IconName },
+      { label: 'Admin refunds', path: '/admin/refunds', icon: 'list' as IconName },
       { label: 'Admin payouts', path: '/admin/payouts', icon: 'list' as IconName },
     ] : []),
   ];
@@ -328,6 +335,7 @@ function AppContent() {
         subscription: subscriptionInfo.subscription?.active ? subscriptionInfo.subscription : null,
       });
       setShelfIds((current) => [...new Set([...current, ...library.map((item) => item.bookId)])]);
+      setLibraryBooks(library.flatMap((item, index) => (item.book ? [toCatalogBook(item.book, index)] : [])));
     } catch (error: unknown) {
       setToast(error instanceof Error ? `Could not load your library access: ${error.message}` : 'Could not load your library access.');
     }
@@ -614,7 +622,7 @@ function AppContent() {
         <main className="page-content">
           <Routes>
             <Route path="/" element={<StorePage catalog={catalogBooks} uploadedBooks={uploadedBooks} catalogError={catalogError} onOpenSample={openSample} wishlistIds={wishlistIds} shelfIds={shelfIds} onToggleWishlist={toggleWishlist} />} />
-            <Route path="/search" element={<SearchPage catalog={catalogBooks} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
+            <Route path="/search" element={<SearchPage catalog={uploadedBooks} wishlistIds={wishlistIds} onToggleWishlist={toggleWishlist} />} />
             <Route path="/book/:id" element={<BookDetailPage catalog={catalogBooks} shelfIds={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} isAdmin={isAdmin} onOpenSample={openSample} onToggleWishlist={toggleWishlist} onAddSample={addSampleToShelf} onNotify={notify} onCheckout={setCheckoutRequest} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
             <Route path="/reader/:id" element={<ReaderPage catalog={catalogBooks} onSave={notify} />} />
             <Route path="/shelf" element={<ShelfPage catalog={catalogBooks} ids={shelfIds} wishlistIds={wishlistIds} entitlements={entitlements} onToggleWishlist={toggleWishlist} onOpenSample={openSample} onRemoveFromShelf={removeFromShelf} onDownload={(id) => void downloadBook(id).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Download failed.'))} />} />
@@ -638,6 +646,7 @@ function AppContent() {
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
             <Route path="/admin/payouts" element={<AdminPayoutsPage isAdmin={isAdmin} />} />
             <Route path="/admin/reports" element={<AdminReportsPage isAdmin={isAdmin} />} />
+            <Route path="/admin/refunds" element={<AdminRefundsPage isAdmin={isAdmin} />} />
             <Route path="/support" element={<SupportPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/terms" element={<TermsPage />} />
