@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
@@ -6,6 +6,18 @@ import { BookStorageService } from '../storage/book-storage.service';
 import { StudioService } from '../studio/studio.service';
 
 describe('AdminService', () => {
+  const tx = {
+    comment: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    post: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    articlePurchase: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    paymentOrder: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    libraryItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    session: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    device: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    refreshToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    userProfile: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    user: { delete: jest.fn().mockResolvedValue({}) },
+  };
   const prismaMock = {
     user: {
       findUnique: jest.fn(),
@@ -14,10 +26,20 @@ describe('AdminService', () => {
     book: {
       create: jest.fn(),
     },
+    studioProject: { count: jest.fn().mockResolvedValue(0) },
+    articleMedia: { findMany: jest.fn().mockResolvedValue([]) },
+    story: { findMany: jest.fn().mockResolvedValue([]) },
+    podcastEpisode: { findMany: jest.fn().mockResolvedValue([]) },
+    audioJob: { findMany: jest.fn().mockResolvedValue([]) },
+    $transaction: jest.fn(async (operations: unknown) => {
+      if (typeof operations === 'function') return (operations as (client: typeof tx) => unknown)(tx);
+      return undefined;
+    }),
   };
+  const auditMock = { record: jest.fn().mockResolvedValue(undefined) };
   const storageMock = {
     store: jest.fn(),
-    remove: jest.fn(),
+    remove: jest.fn().mockResolvedValue(undefined),
   };
   const studioMock = {
     listForReview: jest.fn(),
@@ -28,6 +50,7 @@ describe('AdminService', () => {
     prismaMock as unknown as PrismaService,
     storageMock as unknown as BookStorageService,
     studioMock as unknown as StudioService,
+    auditMock as never,
   );
 
   beforeEach(() => {
@@ -67,6 +90,36 @@ describe('AdminService', () => {
       data: { isBlocked: true },
       select: { id: true, email: true, role: true, isBlocked: true },
     });
+  });
+
+  it('deletes a reader, removes stored files and writes an audit entry', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'reader-id', role: Role.CUSTOMER, email: 'reader@example.com' });
+    prismaMock.studioProject.count.mockResolvedValue(0);
+    prismaMock.articleMedia.findMany.mockResolvedValue([{ storageKey: 'space/a.png' }]);
+    prismaMock.story.findMany.mockResolvedValue([{ storageKey: 'stories/s.jpg' }]);
+    prismaMock.podcastEpisode.findMany.mockResolvedValue([{ storageKey: 'podcasts/e.mp3' }]);
+    prismaMock.audioJob.findMany.mockResolvedValue([{ storageKey: 'audio/articles/j.mp3' }]);
+
+    await expect(service.deleteUser('reader-id', 'admin-id', Role.ADMIN, { id: 'admin-id', email: 'admin@example.com' }))
+      .resolves.toEqual({ success: true, deletedUserId: 'reader-id' });
+
+    expect(tx.user.delete).toHaveBeenCalledWith({ where: { id: 'reader-id' } });
+    expect(storageMock.remove).toHaveBeenCalledWith('space/a.png');
+    expect(storageMock.remove).toHaveBeenCalledWith('podcasts/e.mp3');
+    expect(auditMock.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'user.delete', targetId: 'reader-id' }));
+  });
+
+  it('blocks deleting a writer with published Store books', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'writer-id', role: Role.CUSTOMER, email: 'writer@example.com' });
+    prismaMock.studioProject.count.mockResolvedValue(1);
+    prismaMock.articleMedia.findMany.mockResolvedValue([]);
+    prismaMock.story.findMany.mockResolvedValue([]);
+    prismaMock.podcastEpisode.findMany.mockResolvedValue([]);
+    prismaMock.audioJob.findMany.mockResolvedValue([]);
+
+    await expect(service.deleteUser('writer-id', 'admin-id', Role.ADMIN))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(tx.user.delete).not.toHaveBeenCalled();
   });
 
   it('passes admin price overrides to the studio review flow', async () => {

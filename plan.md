@@ -221,6 +221,8 @@ Notes:
 - Tests: `auth.integration.spec.ts`, `totp.spec.ts`, `payments.integration.spec.ts`, `payments.webhook.spec.ts`, `space-ownership.spec.ts`.
 - Self-serve account deletion: `DELETE /auth/account` needs the typed account email, the current password when the account has one, and a 2FA or backup code when 2FA is on. Admins and writers with books published in the Store cannot self-delete. The route removes account rows and stored article media, story, podcast episode and article-audio files. `GET /me/profile` now returns `hasPassword`. Settings has a Delete account card in web and mobile.
 - Writer earnings (`GET /space/me/earnings`) now includes paid post sales and paid book, audiobook and rental sales for the seller, with the latest five shown in the Space earnings card.
+- Admin profile deletion (`DELETE /admin/users/:id`) now refuses accounts with books published in the Store and removes the same stored media, story, podcast episode and article-audio files as self deletion. Tests: `auth.integration.spec.ts` covers self deletion; `admin.service.spec.ts` covers admin deletion; `space.service.spec.ts` covers writer earnings.
+- Self-serve data export: `GET /me/export` returns the signed-in user's profile, reading data, writing, messages, purchases and devices as JSON without passwords, two-factor secrets, payout keys or push tokens. Settings has an Export data card on web (`Download my data`). Tests: `library.service.spec.ts` covers export content and secret removal.
 
 ---
 

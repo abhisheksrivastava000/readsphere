@@ -160,7 +160,7 @@ Support:
 
 - Publish a support address (for example `support@your-domain`). Reply within one business day.
 - For sign-in help: use the password reset link first. For 2FA loss, verify the account owner, then use a backup code or the admin disable process. Never ask for a password or a full card number.
-- For account deletion: readers and writers without published books use Settings > Delete account in the web or mobile app. That needs the typed account email, plus the current password when the account has one and a 2FA code when 2FA is on. It removes the account rows and stored media, story, podcast and article-audio files. Admin accounts and writers with books in the Store cannot self-delete. For those requests, confirm ownership in writing, check active rentals and subscriptions, then remove the account with the admin tooling and handle published books first.
+- For account deletion: readers and writers without published books use Settings > Delete account in the web or mobile app. That needs the typed account email, plus the current password when the account has one and a 2FA code when 2FA is on. It removes the account rows and stored media, story, podcast and article-audio files. Admin accounts and writers with books in the Store cannot self-delete. A later admin delete follows the same file cleanup and also refuses while Store books exist. For those requests, confirm ownership in writing, check active rentals and subscriptions, then remove the account with the admin tooling and handle published books first.
 - For blocked accounts: review the reason and the audit log before you unblock.
 
 Refunds:
@@ -172,8 +172,8 @@ Refunds:
 5. If the purchase used a seller's own gateway credentials, coordinate with the seller. The seller receives the full sale.
 
 Moderation:
-
 - Review reports of abuse and remove posts, comments, or profiles with the admin panel. Each admin action is written to the audit log.
+- Deleting a profile in the admin panel also removes its stored media, story, podcast episode and article-audio files. If the writer has books published in the Store, the panel refuses the delete: delete or unpublish those books first, then delete the profile.
 - Use the lightest action that fixes the problem: comment removal, post removal, account block, then profile deletion. Keep a note for every action.
 - Escalate threats, illegal content, or payment fraud to the site owner at once.
 - Check `GET /admin/audit-logs` or the admin audit view for recent actions during an incident.

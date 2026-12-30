@@ -2575,7 +2575,7 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
       {reminder?.enabled && <div className="reminder-options"><label>Send reminder at<select value={reminder.hour} disabled={reminderBusy} onChange={(event) => void saveReminder({ hour: Number(event.target.value) })}>{[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label><small>Uses your device time zone. The server emails you and sends a browser notification when the hour arrives and you have not read yet.</small>{pushSupported && <button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void togglePush()}>{pushSubscribed ? 'Turn off browser push' : 'Enable browser push'}</button>}<button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void sendTestReminder()}>Send test reminder</button></div>}
       {reminderNotice && <p className="form-success" role="status">{reminderNotice}</p>}
       {reminderError && <p className="login-error" role="alert">{reminderError}</p>}
-      <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /><DeleteAccountCard /></div>
+      <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /><ExportDataCard /><DeleteAccountCard /></div>
     <p className="legal-links"><Link to="/support">Support</Link> · <Link to="/privacy">Privacy policy</Link> · <Link to="/terms">Terms of service</Link></p>
   </div>;
 }
@@ -2754,6 +2754,40 @@ function AccountSecurityCard() {
       <div className="payout-form-actions"><button className="button button-dark" type="submit" disabled={Boolean(busy)}>{busy === 'enable' ? 'Checking…' : 'Turn on two-factor'}</button><button type="button" className="button button-outline" onClick={() => { setSetup(null); setCode(''); }}>Cancel</button></div>
     </form>}
     {backupCodes.length > 0 && <div className="two-factor-backup-codes"><p>Backup codes. Each code works once. Save them now; they are shown only once.</p><ul>{backupCodes.map((backupCode) => <li key={backupCode}><code>{backupCode}</code></li>)}</ul></div>}
+    {status && <p className="form-success" role="status">{status}</p>}
+    {error && <p className="login-error" role="alert">{error}</p>}
+  </div>;
+}
+
+function ExportDataCard() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const download = async () => {
+    setBusy(true); setError(''); setStatus('');
+    try {
+      const data = await apiJson<Record<string, unknown>>('/me/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `readsphere-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus('Your data file was downloaded.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not export your data.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="security-card account-security-card">
+    <span className="eyebrow">EXPORT DATA</span>
+    <h3>Download a copy of your data</h3>
+    <p>Get one JSON file with your profile, reading data, posts, notes, boards, messages, purchases and writing. Passwords, two-factor secrets and payout keys are never included.</p>
+    <button className="button button-outline" type="button" disabled={busy} onClick={() => void download()}>{busy ? 'Preparing…' : 'Download my data'}</button>
     {status && <p className="form-success" role="status">{status}</p>}
     {error && <p className="login-error" role="alert">{error}</p>}
   </div>;

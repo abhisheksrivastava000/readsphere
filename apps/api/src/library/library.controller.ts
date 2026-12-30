@@ -41,6 +41,11 @@ export class LibraryController {
     return this.library.updateProfile(req.user.id, dto);
   }
 
+  @Get('export')
+  exportAccount(@Req() req: AuthedRequest) {
+    return this.library.exportAccount(req.user.id);
+  }
+
   @Get('passages')
   listPassages(@Req() req: AuthedRequest, @Query('kind') kind?: string) {
     return this.library.listPassages(req.user.id, kind);

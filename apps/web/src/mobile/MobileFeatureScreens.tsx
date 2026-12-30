@@ -676,6 +676,7 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
   const [confirmEmail, setConfirmEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [deleteCode, setDeleteCode] = useState('');
+  const [exporting, setExporting] = useState(false);
   const appPushAvailable = nativePushSupported();
   const [appPush, setAppPush] = useState<NativePushStatus>(appPushAvailable ? 'off' : 'unsupported');
 
@@ -773,6 +774,26 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
     setAppPush('enabled');
     return 'Phone notifications are on.';
   });
+  const exportData = async () => {
+    setExporting(true); setError(''); setNotice('');
+    try {
+      const data = await apiJson<Record<string, unknown>>('/me/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `readsphere-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice('Your data file was downloaded.');
+    } catch (cause) {
+      setError(errorText(cause, 'Could not export your data.'));
+    } finally {
+      setExporting(false);
+    }
+  };
   const deleteAccount = (event: FormEvent) => {
     event.preventDefault();
     setBusy('delete-account'); setError(''); setNotice('');
@@ -902,6 +923,13 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
               );
             })}
             <p className="m-feature-hint">Connect a payout account to sell books. Setup opens in your browser.</p>
+          </section>
+
+          <section className="m-feature-setting-card">
+            <span className="m-feature-eyebrow">EXPORT DATA</span>
+            <p><strong>Download a copy of your data</strong></p>
+            <p>Get one JSON file with your profile, reading data, posts, notes, boards, messages, purchases and writing. Passwords, two-factor secrets and payout keys are never included.</p>
+            <button type="button" className="m-feature-btn m-small" disabled={exporting} onClick={() => void exportData()}>{exporting ? 'Preparing…' : 'Download my data'}</button>
           </section>
 
           <section className="m-feature-setting-card">

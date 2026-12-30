@@ -1,7 +1,9 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -21,6 +23,8 @@ type AuditActor = { id?: string; email?: string; ip?: string };
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookStorage: BookStorageService,
@@ -198,6 +202,19 @@ export class AdminService {
     if (user.role === Role.SUPER_ADMIN && actorRole !== Role.SUPER_ADMIN) {
       throw new ForbiddenException('Only a super admin can delete a super admin');
     }
+    const [publishedBooks, media, stories, episodes, audioJobs] = await Promise.all([
+      this.prisma.studioProject.count({ where: { userId: id, status: 'PUBLISHED' } }),
+      this.prisma.articleMedia.findMany({ where: { ownerId: id }, select: { storageKey: true } }),
+      this.prisma.story.findMany({ where: { userId: id, storageKey: { not: null } }, select: { storageKey: true } }),
+      this.prisma.podcastEpisode.findMany({ where: { podcast: { ownerId: id } }, select: { storageKey: true } }),
+      this.prisma.audioJob.findMany({
+        where: { article: { is: { authorId: id } }, storageKey: { not: null } },
+        select: { storageKey: true },
+      }),
+    ]);
+    if (publishedBooks > 0) {
+      throw new ConflictException('This writer has books published in the Store. Delete or unpublish the books first, then delete the profile.');
+    }
     await this.prisma.$transaction(async (transaction) => {
       await transaction.comment.deleteMany({ where: { userId: id } });
       await transaction.post.deleteMany({ where: { userId: id } });
@@ -219,6 +236,15 @@ export class AdminService {
       metadata: { email: user.email, role: user.role },
       ip: actor?.ip,
     });
+    const keys = [...new Set([
+      ...media.map((item) => item.storageKey),
+      ...stories.map((item) => item.storageKey),
+      ...episodes.map((item) => item.storageKey),
+      ...audioJobs.map((item) => item.storageKey),
+    ].filter((key): key is string => Boolean(key)))];
+    await Promise.all(keys.map((key) => this.bookStorage.remove(key).catch((error: unknown) => {
+      this.logger.warn(`Could not remove account file ${key}: ${error instanceof Error ? error.message : 'unknown'}`);
+    })));
     return { success: true, deletedUserId: id };
   }
 

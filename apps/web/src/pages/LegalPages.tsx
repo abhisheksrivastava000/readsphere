@@ -118,7 +118,7 @@ export function PrivacyPage() {
 
     <h2>Your choices and rights</h2>
     <ul>
-      <li>Ask for a copy of your personal data.</li>
+      <li>Download a copy of your personal data in Settings, or ask us for one.</li>
       <li>Correct profile data in the app, or ask us to correct other data.</li>
       <li>Delete your account and data, or ask us to delete some content.</li>
       <li>Turn reading reminders and browser or app notifications off at any time.</li>

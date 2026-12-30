@@ -58,6 +58,110 @@ export class LibraryService {
     };
   }
 
+  async exportAccount(userId: string) {
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        emailVerifiedAt: true,
+        totpEnabledAt: true,
+        profile: {
+          select: {
+            name: true,
+            bio: true,
+            avatarUrl: true,
+            reminderEnabled: true,
+            reminderHour: true,
+            reminderUtcOffset: true,
+            razorpayAccountId: true,
+            stripeAccountId: true,
+            stripeOnboardingComplete: true,
+            razorpayKeyId: true,
+            stripePublishableKey: true,
+          },
+        },
+      },
+    });
+    if (!account) throw new NotFoundException('User not found');
+    const [
+      libraryItems, rentals, subscription, progress, passages, notes, goal, sessions,
+      bookRequests, bookRatings, bookComments, articles, likes, comments, following, followers,
+      purchases, orders, sentMessages, receivedMessages, blocks, reports, whiteboards,
+      podcasts, stories, studioProjects, chatMessages, pushDevices,
+    ] = await Promise.all([
+      this.prisma.libraryItem.findMany({ where: { userId } }),
+      this.prisma.rental.findMany({ where: { userId } }),
+      this.prisma.subscription.findUnique({ where: { userId } }),
+      this.prisma.readingProgress.findMany({ where: { userId } }),
+      this.prisma.passage.findMany({ where: { userId } }),
+      this.prisma.note.findMany({ where: { userId } }),
+      this.prisma.readingGoal.findUnique({ where: { userId } }),
+      this.prisma.readingSession.findMany({ where: { userId } }),
+      this.prisma.bookRequest.findMany({ where: { userId } }),
+      this.prisma.bookRating.findMany({ where: { userId } }),
+      this.prisma.bookComment.findMany({ where: { userId } }),
+      this.prisma.article.findMany({ where: { authorId: userId } }),
+      this.prisma.articleLike.findMany({ where: { userId } }),
+      this.prisma.articleComment.findMany({ where: { userId } }),
+      this.prisma.authorFollow.findMany({ where: { followerId: userId } }),
+      this.prisma.authorFollow.findMany({ where: { authorId: userId } }),
+      this.prisma.articlePurchase.findMany({ where: { userId } }),
+      this.prisma.paymentOrder.findMany({ where: { userId } }),
+      this.prisma.directMessage.findMany({ where: { senderId: userId } }),
+      this.prisma.directMessage.findMany({ where: { recipientId: userId } }),
+      this.prisma.userBlock.findMany({ where: { blockerId: userId } }),
+      this.prisma.userReport.findMany({ where: { reporterId: userId } }),
+      this.prisma.whiteboard.findMany({ where: { userId } }),
+      this.prisma.podcast.findMany({
+        where: { ownerId: userId },
+        include: {
+          episodes: { select: { id: true, title: true, description: true, kind: true, mimeType: true, sizeBytes: true, createdAt: true } },
+        },
+      }),
+      this.prisma.story.findMany({
+        where: { userId },
+        select: { id: true, kind: true, text: true, mimeType: true, sizeBytes: true, createdAt: true, expiresAt: true },
+      }),
+      this.prisma.studioProject.findMany({ where: { userId } }),
+      this.prisma.bookChatMessage.findMany({ where: { userId } }),
+      this.prisma.pushDevice.findMany({ where: { userId }, select: { platform: true, createdAt: true, updatedAt: true } }),
+    ]);
+    const { profile, ...accountData } = account;
+    return {
+      exportedAt: new Date().toISOString(),
+      account: {
+        ...accountData,
+        emailVerified: Boolean(account.emailVerifiedAt),
+        twoFactorEnabled: Boolean(account.totpEnabledAt),
+      },
+      profile,
+      libraryItems,
+      rentals,
+      subscription,
+      reading: { progress, passages, goal, sessions, bookRequests, bookRatings, bookComments },
+      writing: {
+        articles,
+        likes,
+        comments,
+        following,
+        followers,
+        purchases,
+        orders,
+        whiteboards,
+        podcasts,
+        stories,
+        studioProjects,
+        chatMessages,
+      },
+      messages: { sent: sentMessages, received: receivedMessages },
+      safety: { blocks, reports },
+      devices: { pushDevices },
+    };
+  }
+
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     const data = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),

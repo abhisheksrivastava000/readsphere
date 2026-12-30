@@ -1,4 +1,4 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -35,6 +35,19 @@ describe('Auth security routes (HTTP)', () => {
   let throttle: AuthThrottleService;
   const mail = { send: jest.fn().mockResolvedValue(true) };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  const storage = { remove: jest.fn().mockResolvedValue(undefined) };
+  const tx = {
+    comment: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    post: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    articlePurchase: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    paymentOrder: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    libraryItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    session: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    device: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    refreshToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    userProfile: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    user: { delete: jest.fn().mockResolvedValue({}) },
+  };
   const prisma = {
     user: {
       findUnique: jest.fn(),
@@ -52,7 +65,13 @@ describe('Auth security routes (HTTP)', () => {
       create: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    studioProject: { count: jest.fn().mockResolvedValue(0) },
+    articleMedia: { findMany: jest.fn().mockResolvedValue([]) },
+    story: { findMany: jest.fn().mockResolvedValue([]) },
+    podcastEpisode: { findMany: jest.fn().mockResolvedValue([]) },
+    audioJob: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (operations: unknown) => {
+      if (typeof operations === 'function') return (operations as (client: typeof tx) => unknown)(tx);
       if (Array.isArray(operations)) return Promise.all(operations);
       return undefined;
     }),
@@ -69,10 +88,12 @@ describe('Auth security routes (HTTP)', () => {
         { provide: ConfigService, useValue: config },
         { provide: MailService, useValue: mail },
         { provide: AuditService, useValue: audit },
-        { provide: BookStorageService, useValue: { remove: jest.fn().mockResolvedValue(undefined) } },
-        { provide: JwtAuthGuard, useValue: { canActivate: () => true } },
+        { provide: BookStorageService, useValue: storage },
       ],
-    }).compile();
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: (context: ExecutionContext) => { context.switchToHttp().getRequest().user = { id: 'user-1', email: 'reader@example.com' }; return true; } })
+      .compile();
     throttle = moduleRef.get(AuthThrottleService);
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
@@ -274,6 +295,83 @@ describe('Auth security routes (HTTP)', () => {
       .get(`/auth/google/callback?error=access_denied&state=${encodeURIComponent(state)}`)
       .expect(302);
     expect(response.headers.location).toBe('readsphere://auth/callback?google_error=access_denied');
+  });
+
+  it('deletes the signed-in account and removes stored files', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'reader@example.com',
+      passwordHash: await argon2.hash('a-strong-password'),
+      role: 'CUSTOMER',
+      totpSecretEnc: null,
+      totpEnabledAt: null,
+      totpBackupCodes: [],
+    });
+    prisma.studioProject.count.mockResolvedValue(0);
+    prisma.articleMedia.findMany.mockResolvedValue([{ storageKey: 'space/media-1.png' }]);
+    prisma.story.findMany.mockResolvedValue([{ storageKey: 'stories/story-1.jpg' }]);
+    prisma.podcastEpisode.findMany.mockResolvedValue([{ storageKey: 'podcasts/episode-1.mp3' }]);
+    prisma.audioJob.findMany.mockResolvedValue([{ storageKey: 'audio/articles/job-1.mp3' }]);
+
+    const response = await request(app.getHttpServer())
+      .delete('/auth/account')
+      .send({ confirmEmail: 'Reader@Example.com', password: 'a-strong-password' })
+      .expect(200);
+
+    expect(response.body).toEqual({ success: true });
+    expect(tx.user.delete).toHaveBeenCalledWith({ where: { id: 'user-1' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'account.delete',
+      targetId: 'user-1',
+    }));
+    expect(storage.remove).toHaveBeenCalledWith('space/media-1.png');
+    expect(storage.remove).toHaveBeenCalledWith('stories/story-1.jpg');
+    expect(storage.remove).toHaveBeenCalledWith('podcasts/episode-1.mp3');
+    expect(storage.remove).toHaveBeenCalledWith('audio/articles/job-1.mp3');
+  });
+
+  it('rejects a wrong password and keeps the account', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'reader@example.com',
+      passwordHash: await argon2.hash('a-strong-password'),
+      role: 'CUSTOMER',
+      totpSecretEnc: null,
+      totpEnabledAt: null,
+      totpBackupCodes: [],
+    });
+
+    await request(app.getHttpServer())
+      .delete('/auth/account')
+      .send({ confirmEmail: 'reader@example.com', password: 'wrong-password' })
+      .expect(400);
+
+    expect(tx.user.delete).not.toHaveBeenCalled();
+  });
+
+  it('blocks self deletion when the writer has published books', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'reader@example.com',
+      passwordHash: null,
+      role: 'CUSTOMER',
+      totpSecretEnc: null,
+      totpEnabledAt: null,
+      totpBackupCodes: [],
+    });
+    prisma.studioProject.count.mockResolvedValue(1);
+    prisma.articleMedia.findMany.mockResolvedValue([]);
+    prisma.story.findMany.mockResolvedValue([]);
+    prisma.podcastEpisode.findMany.mockResolvedValue([]);
+    prisma.audioJob.findMany.mockResolvedValue([]);
+
+    const response = await request(app.getHttpServer())
+      .delete('/auth/account')
+      .send({ confirmEmail: 'reader@example.com' })
+      .expect(409);
+
+    expect(response.body.message).toContain('published in the Store');
+    expect(tx.user.delete).not.toHaveBeenCalled();
   });
 
   it('rate limits repeat registration attempts', async () => {
