@@ -160,7 +160,7 @@ Support:
 
 - Publish a support address (for example `support@your-domain`). Reply within one business day.
 - For sign-in help: use the password reset link first. For 2FA loss, verify the account owner, then use a backup code or the admin disable process. Never ask for a password or a full card number.
-- For account deletion: confirm ownership in writing, then remove the account and its data with the admin tooling or a documented database procedure. Check active rentals and subscriptions first.
+- For account deletion: readers and writers without published books use Settings > Delete account in the web or mobile app. That needs the typed account email, plus the current password when the account has one and a 2FA code when 2FA is on. It removes the account rows and stored media, story, podcast and article-audio files. Admin accounts and writers with books in the Store cannot self-delete. For those requests, confirm ownership in writing, check active rentals and subscriptions, then remove the account with the admin tooling and handle published books first.
 - For blocked accounts: review the reason and the audit log before you unblock.
 
 Refunds:

@@ -13,7 +13,7 @@ approve the store text and the legal pages before launch.
 - **Privacy policy URL:** `https://<web-host>/privacy`
 - **Terms of service URL:** `https://<web-host>/terms`
 - **Support email:** the value of `VITE_SUPPORT_EMAIL` (default `support@readsphere.app`)
-- **Account deletion:** `https://<web-host>/support` explains how to ask for account deletion by email. Apple and Google require an account deletion path for apps with account creation.
+- **Account deletion:** users can delete their account in the app under Settings > Delete account (web and mobile). Writers with books published in the Store ask support by email, as explained at `https://<web-host>/support`.
 
 ## Short text
 
@@ -58,7 +58,7 @@ Use `https://<web-host>/privacy` as the source for both stores. Draft answers:
 - **Data collected and linked to the user:** email address, name, user ID, reading activity (library, progress, highlights, notes, goals), user content (articles, posts, messages, uploads), purchase history (handled by Razorpay and Stripe).
 - **Data used for tracking:** none. The app does not use advertising or analytics trackers.
 - **Data encrypted in transit:** yes (HTTPS in production).
-- **Users can request deletion:** yes, by email through the support page.
+- **Users can request deletion:** yes, in the app under Settings > Delete account, or by email through the support page for sellers with published books.
 - **Push notifications:** optional, only when the reader turns on app notifications.
 
 ## Still open before submission

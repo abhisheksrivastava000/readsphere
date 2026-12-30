@@ -45,6 +45,13 @@ function deriveTitle(body: string) {
   return line.length > 70 ? `${line.slice(0, 67).trimEnd()}…` : line;
 }
 
+function saleTitle(kind: string, title: string) {
+  if (kind === 'AUDIOBOOK') return `${title} audiobook`;
+  if (kind === 'RENT_EBOOK') return `Rental · ${title}`;
+  if (kind === 'RENT_AUDIO') return `Audiobook rental · ${title}`;
+  return title;
+}
+
 function sanitizeTags(tags: string[] | undefined) {
   if (!tags) return [];
   const seen = new Set<string>();
@@ -492,42 +499,77 @@ export class SpaceService {
   }
 
   async getMyEarnings(viewerId: string) {
-    const purchases = await this.prisma.articlePurchase.findMany({
-      where: { article: { authorId: viewerId } },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-      select: {
-        id: true,
-        amountCents: true,
-        authorEarningsCents: true,
-        currency: true,
-        createdAt: true,
-        article: { select: { id: true, title: true } },
-      },
-    });
-    const sumBy = (
-      rows: typeof purchases,
-      key: 'amountCents' | 'authorEarningsCents',
-    ) => rows.reduce((sum, purchase) => sum + purchase[key], 0);
-    const usd = purchases.filter((purchase) => normalizeCurrency(purchase.currency) === 'USD');
-    const inr = purchases.filter((purchase) => normalizeCurrency(purchase.currency) === 'INR');
-    return {
-      usd: { totalCents: sumBy(usd, 'authorEarningsCents'), grossCents: sumBy(usd, 'amountCents'), sales: usd.length },
-      inr: { totalCents: sumBy(inr, 'authorEarningsCents'), grossCents: sumBy(inr, 'amountCents'), sales: inr.length },
-      totalCents: sumBy(usd, 'authorEarningsCents'),
-      grossCents: sumBy(usd, 'amountCents'),
-      sales: purchases.length,
-      currency: 'USD',
-      sharePercent: AUTHOR_SHARE_PERCENT,
-      recent: purchases.slice(0, 5).map((purchase) => ({
+    const [purchases, orders] = await Promise.all([
+      this.prisma.articlePurchase.findMany({
+        where: { article: { authorId: viewerId } },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: {
+          id: true,
+          amountCents: true,
+          authorEarningsCents: true,
+          currency: true,
+          createdAt: true,
+          article: { select: { id: true, title: true } },
+        },
+      }),
+      this.prisma.paymentOrder.findMany({
+        where: {
+          sellerId: viewerId,
+          status: 'PAID',
+          kind: { in: ['EBOOK', 'AUDIOBOOK', 'RENT_EBOOK', 'RENT_AUDIO'] },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: {
+          id: true,
+          kind: true,
+          amountCents: true,
+          authorEarningsCents: true,
+          currency: true,
+          createdAt: true,
+          paidAt: true,
+          book: { select: { title: true } },
+        },
+      }),
+    ]);
+    const sales = [
+      ...purchases.map((purchase) => ({
         id: purchase.id,
-        articleId: purchase.article.id,
+        kind: 'ARTICLE',
+        articleId: purchase.article.id as string | null,
         title: purchase.article.title || 'Untitled article',
         amountCents: purchase.amountCents,
         authorEarningsCents: purchase.authorEarningsCents,
         currency: normalizeCurrency(purchase.currency),
         createdAt: purchase.createdAt,
       })),
+      ...orders.map((order) => ({
+        id: order.id,
+        kind: order.kind,
+        articleId: null as string | null,
+        title: saleTitle(order.kind, order.book?.title || 'Book'),
+        amountCents: order.amountCents,
+        authorEarningsCents: order.authorEarningsCents,
+        currency: normalizeCurrency(order.currency),
+        createdAt: order.paidAt ?? order.createdAt,
+      })),
+    ].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+    const sumBy = (
+      rows: typeof sales,
+      key: 'amountCents' | 'authorEarningsCents',
+    ) => rows.reduce((sum, sale) => sum + sale[key], 0);
+    const usd = sales.filter((sale) => sale.currency === 'USD');
+    const inr = sales.filter((sale) => sale.currency === 'INR');
+    return {
+      usd: { totalCents: sumBy(usd, 'authorEarningsCents'), grossCents: sumBy(usd, 'amountCents'), sales: usd.length },
+      inr: { totalCents: sumBy(inr, 'authorEarningsCents'), grossCents: sumBy(inr, 'amountCents'), sales: inr.length },
+      totalCents: sumBy(usd, 'authorEarningsCents'),
+      grossCents: sumBy(usd, 'amountCents'),
+      sales: sales.length,
+      currency: 'USD',
+      sharePercent: AUTHOR_SHARE_PERCENT,
+      recent: sales.slice(0, 5),
     };
   }
 

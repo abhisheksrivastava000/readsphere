@@ -584,6 +584,7 @@ type ProfileApi = {
   role: string;
   emailVerified?: boolean;
   twoFactorEnabled?: boolean;
+  hasPassword?: boolean;
   profile: { name: string | null; bio: string | null; avatarUrl: string | null } | null;
 };
 
@@ -661,7 +662,7 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
   darkMode: boolean;
   onDarkModeChange: (enabled: boolean) => void;
 }) {
-  const [security, setSecurity] = useState<{ email: string; emailVerified: boolean; twoFactorEnabled: boolean } | null>(null);
+  const [security, setSecurity] = useState<{ email: string; emailVerified: boolean; twoFactorEnabled: boolean; hasPassword: boolean } | null>(null);
   const [reminder, setReminder] = useState<ReminderSettings | null>(null);
   const [payouts, setPayouts] = useState<PayoutSettings | null>(null);
   const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null);
@@ -672,6 +673,9 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [deleteCode, setDeleteCode] = useState('');
   const appPushAvailable = nativePushSupported();
   const [appPush, setAppPush] = useState<NativePushStatus>(appPushAvailable ? 'off' : 'unsupported');
 
@@ -689,7 +693,7 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
         apiJson<ReminderSettings>('/me/reminder').catch(() => null),
         apiJson<PayoutSettings>('/payments/payout/settings').catch(() => null),
       ]);
-      setSecurity({ email: profile.email, emailVerified: Boolean(profile.emailVerified), twoFactorEnabled: Boolean(profile.twoFactorEnabled) });
+      setSecurity({ email: profile.email, emailVerified: Boolean(profile.emailVerified), twoFactorEnabled: Boolean(profile.twoFactorEnabled), hasPassword: Boolean(profile.hasPassword) });
       setReminder(reminderData);
       setPayouts(payoutData);
       setError('');
@@ -769,6 +773,28 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
     setAppPush('enabled');
     return 'Phone notifications are on.';
   });
+  const deleteAccount = (event: FormEvent) => {
+    event.preventDefault();
+    setBusy('delete-account'); setError(''); setNotice('');
+    void (async () => {
+      try {
+        await apiJson<{ success: boolean }>('/auth/account', {
+          method: 'DELETE',
+          body: JSON.stringify({
+            confirmEmail,
+            ...(security?.hasPassword ? { password: currentPassword } : {}),
+            ...(security?.twoFactorEnabled ? { code: deleteCode } : {}),
+          }),
+        });
+        window.sessionStorage.removeItem('readsphere-access-token');
+        window.sessionStorage.removeItem('readsphere-refresh-token');
+        window.location.reload();
+      } catch (cause) {
+        setError(errorText(cause, 'Could not delete your account.'));
+        setBusy('');
+      }
+    })();
+  };
   const connectPayout = (provider: 'razorpay' | 'stripe') => run(`connect-${provider}`, async () => {
     const result = await apiJson<{ url: string }>(`/payments/payout/connect/${provider}/start`, { method: 'POST' });
     if (!result.url) throw new Error('The payment provider did not return a connection link.');
@@ -876,6 +902,17 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
               );
             })}
             <p className="m-feature-hint">Connect a payout account to sell books. Setup opens in your browser.</p>
+          </section>
+
+          <section className="m-feature-setting-card">
+            <span className="m-feature-eyebrow">DELETE ACCOUNT</span>
+            <p>This removes your profile, library, rentals, posts, drafts, notes, boards, messages, push tokens and uploaded media records. Copies can stay in backups for a limited time. If you have published books in the Store, email support to delete your account so we can handle your books.</p>
+            <form className="m-feature-form" onSubmit={(event) => void deleteAccount(event)}>
+              <label>Type your email to confirm<input required type="email" value={confirmEmail} onChange={(event) => setConfirmEmail(event.target.value)} autoComplete="off" placeholder={security?.email ?? 'Your account email'} /></label>
+              {security?.hasPassword && <label>Current password<input required type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>}
+              {security?.twoFactorEnabled && <label>Authenticator or backup code<input required value={deleteCode} onChange={(event) => setDeleteCode(event.target.value)} placeholder="123456 or backup code" autoComplete="one-time-code" /></label>}
+              <button type="submit" className="m-feature-link danger" disabled={busy === 'delete-account'}>{busy === 'delete-account' ? 'Deleting…' : 'Delete my account'}</button>
+            </form>
           </section>
         </div>
       )}

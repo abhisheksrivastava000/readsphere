@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Post,
@@ -21,6 +22,7 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { DeleteAccountDto } from './dto/delete-account.dto';
 import {
   EnableTwoFactorDto,
   ForgotPasswordDto,
@@ -80,6 +82,12 @@ export class AuthController {
   @Post('2fa/verify')
   verifyTwoFactor(@Body() dto: VerifyTwoFactorDto, @Req() request: Request) {
     return this.authService.verifyTwoFactor(dto, this.clientIp(request));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('account')
+  deleteAccount(@Req() request: AuthedRequest, @Body() dto: DeleteAccountDto) {
+    return this.authService.deleteAccount(request.user.id, dto, this.clientIp(request));
   }
 
   @UseGuards(JwtAuthGuard)

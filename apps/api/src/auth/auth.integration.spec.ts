@@ -6,6 +6,7 @@ import * as argon2 from 'argon2';
 import request from 'supertest';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { BookStorageService } from '../storage/book-storage.service';
 import { encryptSecret } from '../payments/payout-crypto';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -68,6 +69,7 @@ describe('Auth security routes (HTTP)', () => {
         { provide: ConfigService, useValue: config },
         { provide: MailService, useValue: mail },
         { provide: AuditService, useValue: audit },
+        { provide: BookStorageService, useValue: { remove: jest.fn().mockResolvedValue(undefined) } },
         { provide: JwtAuthGuard, useValue: { canActivate: () => true } },
       ],
     }).compile();

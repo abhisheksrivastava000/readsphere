@@ -219,6 +219,8 @@ Notes:
 - Admin actions write to `AuditLog`; view them with `GET /admin/audit-logs`.
 - HTTP logs are JSON lines with `requestId`, path, status and duration. No bodies or tokens are logged.
 - Tests: `auth.integration.spec.ts`, `totp.spec.ts`, `payments.integration.spec.ts`, `payments.webhook.spec.ts`, `space-ownership.spec.ts`.
+- Self-serve account deletion: `DELETE /auth/account` needs the typed account email, the current password when the account has one, and a 2FA or backup code when 2FA is on. Admins and writers with books published in the Store cannot self-delete. The route removes account rows and stored article media, story, podcast episode and article-audio files. `GET /me/profile` now returns `hasPassword`. Settings has a Delete account card in web and mobile.
+- Writer earnings (`GET /space/me/earnings`) now includes paid post sales and paid book, audiobook and rental sales for the seller, with the latest five shown in the Space earnings card.
 
 ---
 

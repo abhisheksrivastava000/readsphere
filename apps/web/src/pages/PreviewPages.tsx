@@ -2575,7 +2575,7 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
       {reminder?.enabled && <div className="reminder-options"><label>Send reminder at<select value={reminder.hour} disabled={reminderBusy} onChange={(event) => void saveReminder({ hour: Number(event.target.value) })}>{[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label><small>Uses your device time zone. The server emails you and sends a browser notification when the hour arrives and you have not read yet.</small>{pushSupported && <button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void togglePush()}>{pushSubscribed ? 'Turn off browser push' : 'Enable browser push'}</button>}<button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void sendTestReminder()}>Send test reminder</button></div>}
       {reminderNotice && <p className="form-success" role="status">{reminderNotice}</p>}
       {reminderError && <p className="login-error" role="alert">{reminderError}</p>}
-      <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /></div>
+      <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /><DeleteAccountCard /></div>
     <p className="legal-links"><Link to="/support">Support</Link> · <Link to="/privacy">Privacy policy</Link> · <Link to="/terms">Terms of service</Link></p>
   </div>;
 }
@@ -2670,7 +2670,7 @@ export function ResetPasswordPage() {
 }
 
 function AccountSecurityCard() {
-  const [profile, setProfile] = useState<{ email: string; emailVerified: boolean; twoFactorEnabled: boolean } | null>(null);
+  const [profile, setProfile] = useState<{ email: string; emailVerified: boolean; twoFactorEnabled: boolean; hasPassword: boolean } | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -2680,13 +2680,14 @@ function AccountSecurityCard() {
   const [disableCode, setDisableCode] = useState('');
   useEffect(() => {
     let active = true;
-    apiJson<{ email: string; emailVerified?: boolean; twoFactorEnabled?: boolean }>('/me/profile')
+    apiJson<{ email: string; emailVerified?: boolean; twoFactorEnabled?: boolean; hasPassword?: boolean }>('/me/profile')
       .then((result) => {
         if (!active) return;
         setProfile({
           email: result.email,
           emailVerified: Boolean(result.emailVerified),
           twoFactorEnabled: Boolean(result.twoFactorEnabled),
+          hasPassword: Boolean(result.hasPassword),
         });
       })
       .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load account security.')); });
@@ -2755,6 +2756,63 @@ function AccountSecurityCard() {
     {backupCodes.length > 0 && <div className="two-factor-backup-codes"><p>Backup codes. Each code works once. Save them now; they are shown only once.</p><ul>{backupCodes.map((backupCode) => <li key={backupCode}><code>{backupCode}</code></li>)}</ul></div>}
     {status && <p className="form-success" role="status">{status}</p>}
     {error && <p className="login-error" role="alert">{error}</p>}
+  </div>;
+}
+
+function DeleteAccountCard() {
+  const navigate = useNavigate();
+  const [profile, setProfile] = useState<{ email: string; twoFactorEnabled: boolean; hasPassword: boolean } | null>(null);
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<{ email: string; twoFactorEnabled?: boolean; hasPassword?: boolean }>('/me/profile')
+      .then((result) => {
+        if (!active) return;
+        setProfile({
+          email: result.email,
+          twoFactorEnabled: Boolean(result.twoFactorEnabled),
+          hasPassword: Boolean(result.hasPassword),
+        });
+      })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load your account.')); });
+    return () => { active = false; };
+  }, []);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setError('');
+    try {
+      await apiJson<{ success: boolean }>('/auth/account', {
+        method: 'DELETE',
+        body: JSON.stringify({
+          confirmEmail,
+          ...(profile?.hasPassword ? { password } : {}),
+          ...(profile?.twoFactorEnabled ? { code } : {}),
+        }),
+      });
+      window.sessionStorage.removeItem('readsphere-access-token');
+      window.sessionStorage.removeItem('readsphere-refresh-token');
+      navigate('/');
+      window.location.reload();
+    } catch (cause) {
+      setError(errorText(cause, 'Could not delete your account.'));
+      setBusy(false);
+    }
+  };
+  return <div className="security-card account-security-card">
+    <span className="eyebrow">DELETE ACCOUNT</span>
+    <h3>Delete your account and data</h3>
+    <p>This removes your profile, library, rentals, posts, drafts, notes, boards, messages, push tokens and uploaded media records. Copies can stay in backups for a limited time. If you have published books in the Store, email support to delete your account so we can handle your books.</p>
+    <form className="profile-form" onSubmit={(event) => void submit(event)}>
+      <label>Type your email to confirm<input required type="email" value={confirmEmail} onChange={(event) => setConfirmEmail(event.target.value)} autoComplete="off" placeholder={profile?.email ?? 'Your account email'} /></label>
+      {profile?.hasPassword && <label>Current password<input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>}
+      {profile?.twoFactorEnabled && <label>Authenticator or backup code<input required value={code} onChange={(event) => setCode(event.target.value)} placeholder="123456 or backup code" autoComplete="one-time-code" /></label>}
+      {error && <p className="login-error" role="alert">{error}</p>}
+      <button className="button button-outline" type="submit" disabled={busy || !profile}>{busy ? 'Deleting…' : 'Delete my account'}</button>
+    </form>
   </div>;
 }
 

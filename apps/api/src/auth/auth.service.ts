@@ -5,6 +5,8 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -16,8 +18,10 @@ import { DateTime } from 'luxon';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { BookStorageService } from '../storage/book-storage.service';
 import { decryptSecret, encryptSecret } from '../payments/payout-crypto';
 import { LogoutDto } from './dto/logout.dto';
+import { DeleteAccountDto } from './dto/delete-account.dto';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import {
@@ -62,6 +66,8 @@ export type LoginResult = SessionResult | {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -69,7 +75,89 @@ export class AuthService {
     private readonly mail: MailService,
     private readonly throttle: AuthThrottleService,
     private readonly audit: AuditService,
+    private readonly storage: BookStorageService,
   ) {}
+
+  async deleteAccount(userId: string, dto: DeleteAccountDto, ip?: string) {
+    this.throttle.consume(`delete-account:${userId}`, 5, 15 * 60 * 1000);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        passwordHash: true,
+        role: true,
+        totpSecretEnc: true,
+        totpEnabledAt: true,
+        totpBackupCodes: true,
+      },
+    });
+    if (!user) throw new NotFoundException('Account not found');
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
+      throw new ForbiddenException('Admin accounts must be deleted by another admin.');
+    }
+    if (dto.confirmEmail.trim().toLowerCase() !== user.email.toLowerCase()) {
+      throw new BadRequestException('Type your account email to confirm.');
+    }
+    if (user.passwordHash) {
+      const valid = Boolean(dto.password) && await argon2.verify(user.passwordHash, dto.password ?? '');
+      if (!valid) throw new BadRequestException('Your password is not correct.');
+    }
+    if (user.totpEnabledAt) {
+      if (!dto.code?.trim()) {
+        throw new BadRequestException('Enter your authenticator or backup code.');
+      }
+      const second = await this.verifySecondFactor(user, dto.code);
+      if (!second.valid) throw new BadRequestException('The code is not correct.');
+    }
+
+    const [publishedBooks, media, stories, episodes, audioJobs] = await Promise.all([
+      this.prisma.studioProject.count({ where: { userId, status: 'PUBLISHED' } }),
+      this.prisma.articleMedia.findMany({ where: { ownerId: userId }, select: { storageKey: true } }),
+      this.prisma.story.findMany({ where: { userId, storageKey: { not: null } }, select: { storageKey: true } }),
+      this.prisma.podcastEpisode.findMany({ where: { podcast: { ownerId: userId } }, select: { storageKey: true } }),
+      this.prisma.audioJob.findMany({
+        where: { article: { is: { authorId: userId } }, storageKey: { not: null } },
+        select: { storageKey: true },
+      }),
+    ]);
+    if (publishedBooks > 0) {
+      throw new ConflictException('You have books published in the Store. Contact support to delete this account so we can handle your books.');
+    }
+
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.comment.deleteMany({ where: { userId } });
+      await transaction.post.deleteMany({ where: { userId } });
+      await transaction.articlePurchase.deleteMany({ where: { userId } });
+      await transaction.paymentOrder.deleteMany({ where: { userId } });
+      await transaction.libraryItem.deleteMany({ where: { userId } });
+      await transaction.session.deleteMany({ where: { userId } });
+      await transaction.device.deleteMany({ where: { userId } });
+      await transaction.refreshToken.deleteMany({ where: { userId } });
+      await transaction.userProfile.deleteMany({ where: { userId } });
+      await transaction.user.delete({ where: { id: userId } });
+    });
+    await this.audit.record({
+      actorId: null,
+      actorEmail: user.email,
+      action: 'account.delete',
+      targetType: 'User',
+      targetId: userId,
+      metadata: { via: 'self' },
+      ip,
+    });
+
+    const keys = [...new Set([
+      ...media.map((item) => item.storageKey),
+      ...stories.map((item) => item.storageKey),
+      ...episodes.map((item) => item.storageKey),
+      ...audioJobs.map((item) => item.storageKey),
+    ].filter((key): key is string => Boolean(key)))];
+    await Promise.all(keys.map((key) => this.storage.remove(key).catch((error: unknown) => {
+      this.logger.warn(`Could not remove account file ${key}: ${error instanceof Error ? error.message : 'unknown'}`);
+    })));
+    return { success: true };
+  }
 
   async register(dto: RegisterDto, ip?: string) {
     const email = dto.email.trim().toLowerCase();

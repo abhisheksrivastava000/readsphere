@@ -37,7 +37,7 @@ export function SupportPage() {
       <li>Forgot your password? Use <strong>Forgot password?</strong> on the sign-in screen. We send a reset link to your email.</li>
       <li>Did not get a verification email? Open <strong>Settings &amp; security</strong> and choose <strong>Resend verification email</strong>. You must verify your email before you buy, rent or subscribe.</li>
       <li>Lost your authenticator app? Use one of your backup codes. If you lost the codes too, contact support. We check that you own the account before we turn off two-factor sign-in. Never send us your password.</li>
-      <li>To delete your account and its data, email us from your account address. We confirm that you own the account, check active rentals and memberships, then remove the account. If you have published books in the Store, tell us what you want done with them.</li>
+      <li>To delete your account and its data, open <strong>Settings</strong> and use <strong>Delete account</strong>. If you have published books in the Store, email us from your account address and tell us what you want done with them. We confirm that you own the account, check active rentals and memberships, then remove the account.</li>
     </ul>
 
     <h2>Payments, rentals and refunds</h2>
@@ -170,7 +170,7 @@ export function TermsPage() {
     <h2>Writing, selling and payouts</h2>
     <ul>
       <li>You can write books in Book Studio and submit them for review. A ReadSphere editor reviews each draft and may reject it or ask for changes. If we publish it, we set the final USD and INR price, build an EPUB file and sell it on the website.</li>
-      <li>When a reader pays for your book, rental or paid post, the author share is 90% of the sale price. ReadSphere keeps the other 10%. Each sale records your share. Your Space earnings page shows paid post sales. Contact support to check book sales.</li>
+      <li>When a reader pays for your book, rental or paid post, the author share is 90% of the sale price. ReadSphere keeps the other 10%. Each sale records your share and appears in your Space earnings page.</li>
       <li>To get payouts, connect a Razorpay or Stripe account in Settings, or add your own provider keys there. If no payout method is connected, ReadSphere collects the payment and records your share. Contact support to set up or check payouts.</li>
       <li>You are responsible for your own taxes and for keeping your payout details correct and secure.</li>
       <li>You give ReadSphere the rights needed to host, build, preview, sell, deliver and generate audio for the books and posts you choose to publish. We may remove or unpublish content that breaks these terms or that we are asked to remove by law.</li>
@@ -208,7 +208,7 @@ export function TermsPage() {
     <p>We work to keep ReadSphere running and accurate, but the service is provided "as is". Features can change, pause or stop. To the extent the law allows, we are not liable for indirect or consequential loss, or for loss caused by third-party providers or content that readers and writers post. You agree to cover claims caused by content you post or by your breach of these terms, to the extent the law allows.</p>
 
     <h2>Ending use</h2>
-    <p>You can stop using ReadSphere at any time and ask us to delete your account through support. We may suspend or close an account for a serious or repeated breach of these terms, or where the law requires it.</p>
+    <p>You can stop using ReadSphere at any time and delete your account in Settings (or ask us through support if you sell published books). We may suspend or close an account for a serious or repeated breach of these terms, or where the law requires it.</p>
 
     <h2>Changes and law</h2>
     <p>We may update these terms and show the new date at the top. If you keep using ReadSphere after a change, the new terms apply. These terms are governed by the laws of the country where the ReadSphere operator is established. Contact support for the operator's legal name, address and governing-law country.</p>

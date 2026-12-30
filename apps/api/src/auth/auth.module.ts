@@ -6,6 +6,7 @@ import { PassportModule } from '@nestjs/passport';
 import { ConfigService, ConfigModule } from '@nestjs/config';
 import { JwtStrategy } from './jwt.strategy';
 import { PrismaModule } from '../prisma/prisma.module';
+import { StorageModule } from '../storage/storage.module';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
 import { VerifiedEmailGuard } from './verified-email.guard';
@@ -24,6 +25,7 @@ import { MailService } from './mail.service';
       }),
     }),
     PrismaModule,
+    StorageModule,
   ],
   providers: [
     AuthService,

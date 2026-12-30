@@ -15,7 +15,7 @@ type AuthorEarnings = {
   usd: { totalCents: number; grossCents: number; sales: number };
   inr: { totalCents: number; grossCents: number; sales: number };
   totalCents: number; grossCents: number; sales: number; currency: string; sharePercent: number;
-  recent: { id: string; articleId: string; title: string; amountCents: number; authorEarningsCents: number; currency: string; createdAt: string }[];
+  recent: { id: string; kind: string; articleId: string | null; title: string; amountCents: number; authorEarningsCents: number; currency: string; createdAt: string }[];
 };
 type SpaceComment = { id: string; body: string; createdAt: string; author: string; authorId: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
@@ -1026,11 +1026,11 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
         <div><span className="eyebrow">YOUR WRITING</span><h2>Drafts and published posts</h2><p>Half-written articles save here automatically. Open a draft to keep writing.</p></div>
         <button type="button" className="button button-dark" onClick={startNewArticle}><Icon name="pen" size={15} /> New article</button>
       </div>
-      {earnings && <section className="space-earnings-card" aria-label="Your article earnings">
+      {earnings && <section className="space-earnings-card" aria-label="Your earnings">
         <div className="space-earnings-total"><span className="eyebrow">YOUR EARNINGS</span><strong>{formatMoney(earnings.usd.totalCents, 'USD')} · {formatMoney(earnings.inr.totalCents, 'INR')}</strong><small>{earnings.sales} paid {earnings.sales === 1 ? 'sale' : 'sales'} · {earnings.sharePercent}% writer share</small></div>
         <div className="space-earnings-recent">
-          <p>Add USD and INR prices to paid articles or add a firewall while writing. You earn {earnings.sharePercent}% of each sale.</p>
-          {earnings.recent.length > 0 ? <ul>{earnings.recent.map((sale) => <li key={sale.id}><span>{sale.title}</span><strong>+{formatMoney(sale.authorEarningsCents, sale.currency)}</strong></li>)}</ul> : <small>No paid article sales yet.</small>}
+          <p>Add USD and INR prices to paid articles or add a firewall while writing. Book, audiobook and rental sales from Book Studio also show here. You earn {earnings.sharePercent}% of each sale.</p>
+          {earnings.recent.length > 0 ? <ul>{earnings.recent.map((sale) => <li key={sale.id}><span>{sale.title}</span><strong>+{formatMoney(sale.authorEarningsCents, sale.currency)}</strong></li>)}</ul> : <small>No paid sales yet. Sell a paid post, or publish a paid book in Book Studio.</small>}
         </div>
       </section>}
       {myDrafts.length > 0 && <section className="space-writing-section">
