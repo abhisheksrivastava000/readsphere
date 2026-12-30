@@ -45,6 +45,14 @@ function deriveTitle(body: string) {
   return line.length > 70 ? `${line.slice(0, 67).trimEnd()}…` : line;
 }
 
+type WriterPayoutStatus = 'PENDING' | 'SENT' | 'DIRECT' | 'SELLER_KEYS';
+
+function writerPayoutStatus(order?: { payoutMode?: string | null; payoutStatus?: string | null } | null): WriterPayoutStatus {
+  if (order?.payoutMode === 'DIRECT') return 'DIRECT';
+  if (order?.payoutMode === 'SELLER_KEYS') return 'SELLER_KEYS';
+  return order?.payoutStatus === 'SENT' ? 'SENT' : 'PENDING';
+}
+
 function saleTitle(kind: string, title: string) {
   if (kind === 'AUDIOBOOK') return `${title} audiobook`;
   if (kind === 'RENT_EBOOK') return `Rental · ${title}`;
@@ -511,6 +519,9 @@ export class SpaceService {
           currency: true,
           createdAt: true,
           article: { select: { id: true, title: true } },
+          paymentOrder: {
+            select: { payoutMode: true, payoutStatus: true, payoutMarkedAt: true, payoutNote: true },
+          },
         },
       }),
       this.prisma.paymentOrder.findMany({
@@ -529,6 +540,10 @@ export class SpaceService {
           currency: true,
           createdAt: true,
           paidAt: true,
+          payoutMode: true,
+          payoutStatus: true,
+          payoutMarkedAt: true,
+          payoutNote: true,
           book: { select: { title: true } },
         },
       }),
@@ -543,6 +558,9 @@ export class SpaceService {
         authorEarningsCents: purchase.authorEarningsCents,
         currency: normalizeCurrency(purchase.currency),
         createdAt: purchase.createdAt,
+        payoutStatus: writerPayoutStatus(purchase.paymentOrder),
+        payoutMarkedAt: purchase.paymentOrder?.payoutMarkedAt ?? null,
+        payoutNote: purchase.paymentOrder?.payoutNote ?? null,
       })),
       ...orders.map((order) => ({
         id: order.id,
@@ -553,6 +571,9 @@ export class SpaceService {
         authorEarningsCents: order.authorEarningsCents,
         currency: normalizeCurrency(order.currency),
         createdAt: order.paidAt ?? order.createdAt,
+        payoutStatus: writerPayoutStatus(order),
+        payoutMarkedAt: order.payoutMarkedAt ?? null,
+        payoutNote: order.payoutNote ?? null,
       })),
     ].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
     const sumBy = (
@@ -561,6 +582,10 @@ export class SpaceService {
     ) => rows.reduce((sum, sale) => sum + sale[key], 0);
     const usd = sales.filter((sale) => sale.currency === 'USD');
     const inr = sales.filter((sale) => sale.currency === 'INR');
+    const sumByStatus = (currency: string, status: 'PENDING' | 'SENT') =>
+      sales
+        .filter((sale) => sale.currency === currency && sale.payoutStatus === status)
+        .reduce((sum, sale) => sum + sale.authorEarningsCents, 0);
     return {
       usd: { totalCents: sumBy(usd, 'authorEarningsCents'), grossCents: sumBy(usd, 'amountCents'), sales: usd.length },
       inr: { totalCents: sumBy(inr, 'authorEarningsCents'), grossCents: sumBy(inr, 'amountCents'), sales: inr.length },
@@ -570,6 +595,23 @@ export class SpaceService {
       currency: 'USD',
       sharePercent: AUTHOR_SHARE_PERCENT,
       recent: sales.slice(0, 5),
+      payouts: {
+        pendingUsdCents: sumByStatus('USD', 'PENDING'),
+        pendingInrCents: sumByStatus('INR', 'PENDING'),
+        sentUsdCents: sumByStatus('USD', 'SENT'),
+        sentInrCents: sumByStatus('INR', 'SENT'),
+        history: sales.slice(0, 50).map((sale) => ({
+          id: sale.id,
+          kind: sale.kind,
+          title: sale.title,
+          authorEarningsCents: sale.authorEarningsCents,
+          currency: sale.currency,
+          status: sale.payoutStatus,
+          payoutMarkedAt: sale.payoutMarkedAt,
+          payoutNote: sale.payoutNote,
+          createdAt: sale.createdAt,
+        })),
+      },
     };
   }
 

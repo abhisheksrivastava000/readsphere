@@ -268,6 +268,7 @@ describe('WhiteboardService', () => {
     const shared = await service.getShared('token-1');
     expect(prisma.whiteboard.findUnique).toHaveBeenCalledWith({ where: { shareToken: 'token-1' } });
     expect(shared).toEqual({
+      id: 'board-1',
       title: 'Story map',
       elements: [rect],
       appState: { background: '#ffffff', grid: false },

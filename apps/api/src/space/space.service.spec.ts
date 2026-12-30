@@ -27,6 +27,12 @@ describe('SpaceService earnings', () => {
         currency: 'USD',
         createdAt: new Date('2026-12-01T00:00:00Z'),
         article: { id: 'article-1', title: 'Paid post' },
+        paymentOrder: {
+          payoutMode: 'PLATFORM',
+          payoutStatus: 'SENT',
+          payoutMarkedAt: new Date('2026-12-05T00:00:00Z'),
+          payoutNote: 'Paid by bank transfer',
+        },
       },
     ]);
     prisma.paymentOrder.findMany.mockResolvedValue([
@@ -38,6 +44,10 @@ describe('SpaceService earnings', () => {
         currency: 'USD',
         createdAt: new Date('2026-12-03T00:00:00Z'),
         paidAt: new Date('2026-12-03T01:00:00Z'),
+        payoutMode: 'DIRECT',
+        payoutStatus: null,
+        payoutMarkedAt: null,
+        payoutNote: null,
         book: { title: 'My Book' },
       },
       {
@@ -48,6 +58,10 @@ describe('SpaceService earnings', () => {
         currency: 'INR',
         createdAt: new Date('2026-12-02T00:00:00Z'),
         paidAt: new Date('2026-12-02T01:00:00Z'),
+        payoutMode: 'PLATFORM',
+        payoutStatus: null,
+        payoutMarkedAt: null,
+        payoutNote: null,
         book: { title: 'Other Book' },
       },
     ]);
@@ -70,5 +84,20 @@ describe('SpaceService earnings', () => {
       { title: 'Audiobook rental · Other Book', currency: 'INR' },
       { title: 'Paid post', currency: 'USD' },
     ]);
+    expect(result.payouts).toMatchObject({
+      pendingUsdCents: 0,
+      pendingInrCents: 17910,
+      sentUsdCents: 450,
+      sentInrCents: 0,
+    });
+    expect(result.payouts.history.map((row) => ({ title: row.title, status: row.status }))).toEqual([
+      { title: 'My Book', status: 'DIRECT' },
+      { title: 'Audiobook rental · Other Book', status: 'PENDING' },
+      { title: 'Paid post', status: 'SENT' },
+    ]);
+    expect(result.payouts.history[2]).toMatchObject({
+      payoutNote: 'Paid by bank transfer',
+      payoutMarkedAt: new Date('2026-12-05T00:00:00Z'),
+    });
   });
 });

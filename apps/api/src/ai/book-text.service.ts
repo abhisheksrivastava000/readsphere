@@ -29,14 +29,14 @@ export class BookTextService {
   async extract(
     format: string,
     content: Buffer,
-    options: { maxPages?: number } = {},
+    options: { maxPages?: number; maxSections?: number } = {},
   ): Promise<BookSection[]> {
-    if (format === 'EPUB') return this.extractEpub(content);
-    if (format === 'PDF') return this.extractPdf(content, options.maxPages);
+    if (format === 'EPUB') return this.extractEpub(content, options.maxSections);
+    if (format === 'PDF') return this.extractPdf(content, options.maxPages, options.maxSections);
     return [];
   }
 
-  private async extractEpub(content: Buffer): Promise<BookSection[]> {
+  private async extractEpub(content: Buffer, maxSections?: number): Promise<BookSection[]> {
     const zip = await JSZip.loadAsync(content);
     const container = await zip.file('META-INF/container.xml')?.async('string');
     const opfPath = container?.match(/full-path="([^"]+)"/i)?.[1];
@@ -59,6 +59,7 @@ export class BookTextService {
     const sections: BookSection[] = [];
 
     for (const id of spine) {
+      if (maxSections && sections.length >= maxSections) break;
       const href = manifest.get(id);
       if (!href) continue;
       const cleanHref = decodeURIComponent(href.split('#')[0]);
@@ -74,7 +75,7 @@ export class BookTextService {
     return sections;
   }
 
-  private async extractPdf(content: Buffer, maxPages?: number): Promise<BookSection[]> {
+  private async extractPdf(content: Buffer, maxPages?: number, maxSections?: number): Promise<BookSection[]> {
     const dynamicImport = new Function('specifier', 'return import(specifier)') as (
       specifier: string,
     ) => Promise<PdfModule>;
@@ -94,6 +95,7 @@ export class BookTextService {
       );
       const sections: BookSection[] = [];
       for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+        if (maxSections && sections.length >= maxSections) break;
         const page = await document.getPage(pageNumber);
         const textContent = await page.getTextContent();
         const lines: string[] = [];

@@ -270,6 +270,16 @@
 .m-save.saved { background: #f1ece2; color: #4c5a4f; box-shadow: none; }
 .m-checkout-policy { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: #f7f1e6; color: #6b6252; font-size: 12.5px; line-height: 1.45; }
 .m-web-buy { width: 100%; min-height: 46px; margin-top: 8px; border: 1px solid #e5dccd; border-radius: 23px; background: #fff; color: #41604a; font-size: 14.5px; font-weight: 650; }
+.m-book-preview-button { margin-top: 0; margin-bottom: 10px; }
+.m-book-preview { margin: 0 0 14px; padding: 14px; border: 1px solid #efe4d4; border-radius: 16px; background: #faf6ee; }
+.m-book-preview .m-book-genre { display: block; margin-bottom: 8px; }
+.m-book-preview-text { max-height: 280px; overflow-y: auto; color: #3d4a3e; font-family: var(--serif, Georgia, serif); font-size: 15px; line-height: 1.6; }
+.m-book-preview-text p { margin: 0 0 .85em; }
+.m-book-preview .m-muted { margin: 10px 0 0; font-size: 12px; }
+.m-report-row { display: flex; justify-content: flex-end; margin: 8px 0 4px; }
+.m-report-link { padding: 6px 4px; border: 0; background: transparent; color: #a05252; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.m-report-label { display: grid; gap: 5px; margin-bottom: 10px; color: #4d5a4f; font-size: 12.5px; font-weight: 600; }
+.m-report-label .m-input, .m-report-label .m-textarea { margin-top: 0; font-weight: 400; }
 
 .m-toast { position: fixed; z-index: 100; left: 50%; bottom: calc(112px + env(safe-area-inset-bottom)); max-width: min(86vw, 420px); padding: 11px 17px; border-radius: 22px; background: #263a2d; color: #fdf9f1; font-size: 13.5px; font-weight: 500; text-align: center; box-shadow: 0 10px 26px rgba(31, 45, 36, .28); transform: translateX(-50%); animation: m-fade .15s ease-out; }
 

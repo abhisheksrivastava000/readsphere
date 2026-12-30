@@ -18,6 +18,7 @@ import { DiscoveryModule } from './discovery/discovery.module';
 import { WhiteboardModule } from './whiteboard/whiteboard.module';
 import { RemindersModule } from './reminders/reminders.module';
 import { PodcastModule } from './podcast/podcast.module';
+import { ReportsModule } from './reports/reports.module';
 import { StoryModule } from './stories/story.module';
 import { UsageModule } from './usage/usage.module';
 import { AuditModule } from './audit/audit.module';
@@ -48,6 +49,7 @@ import { LoggingInterceptor } from './common/logging.interceptor';
     RemindersModule,
     PodcastModule,
     StoryModule,
+    ReportsModule,
   ],
   controllers: [],
   providers: [{ provide: APP_INTERCEPTOR, useClass: LoggingInterceptor }],

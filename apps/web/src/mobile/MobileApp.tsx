@@ -6,6 +6,7 @@ import BookCover from '../components/BookCover';
 import { Icon, type IconName } from '../components/Icon';
 import type { Book } from '../data/books';
 import { MarkdownBody } from '../pages/PreviewPages';
+import { REPORT_REASONS } from '../utils/reportReasons';
 import { WhiteboardPreview } from '../whiteboard/WhiteboardPreview';
 import { StoriesRail } from '../components/StoriesRail';
 import MobileReader, { type MobileReaderBook } from './MobileReader';
@@ -538,6 +539,12 @@ export function MobileApp() {
   const [sending, setSending] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBook, setSelectedBook] = useState<MBook | null>(null);
+  const [bookPreview, setBookPreview] = useState<{ bookId: string; loading?: boolean; error?: string; label?: string; text?: string } | null>(null);
+  const [reportTarget, setReportTarget] = useState<{ targetType: 'ARTICLE' | 'COMMENT' | 'BOOK'; targetId: string; name: string } | null>(null);
+  const [reportReason, setReportReason] = useState('spam');
+  const [reportDetail, setReportDetail] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState('');
   const [readerBook, setReaderBook] = useState<MobileReaderBook | null>(null);
   const [podcasts, setPodcasts] = useState<MPodcast[]>([]);
   const [podcastsLoading, setPodcastsLoading] = useState(false);
@@ -1275,6 +1282,42 @@ export function MobileApp() {
     }
   };
 
+  const submitMobileReport = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!reportTarget) return;
+    setReportBusy(true);
+    setReportError('');
+    try {
+      await apiJson('/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetType: reportTarget.targetType,
+          targetId: reportTarget.targetId,
+          reason: reportReason,
+          detail: reportDetail.trim(),
+        }),
+      });
+      setReportTarget(null);
+      setReportDetail('');
+      setReportReason('spam');
+      showToast('Report sent to the moderators.');
+    } catch (cause) {
+      setReportError(errorText(cause, 'Could not send the report.'));
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
+  const loadBookPreview = async (book: MBook) => {
+    setBookPreview({ bookId: book.id, loading: true });
+    try {
+      const result = await apiJson<{ label?: string; text: string }>(`/books/${encodeURIComponent(book.id)}/preview`);
+      setBookPreview({ bookId: book.id, label: result.label ?? '', text: result.text });
+    } catch (cause) {
+      setBookPreview({ bookId: book.id, error: errorText(cause, 'Could not load the preview.') });
+    }
+  };
+
   const toggleSavedBook = (id: string) => {
     setSavedBookIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
     showToast(savedBookIds.includes(id) ? 'Removed from your read-list.' : 'Added to your read-list.');
@@ -1407,6 +1450,11 @@ export function MobileApp() {
                 <Icon name="share" size={21} />
               </button>
             </div>
+            {!selectedArticle.mine && (
+              <div className="m-report-row">
+                <button type="button" className="m-report-link" onClick={() => { setReportError(''); setReportTarget({ targetType: 'ARTICLE', targetId: selectedArticle.id, name: 'post' }); }}>Report post</button>
+              </div>
+            )}
             <section className="m-comments">
               <h3>{comments.length} {comments.length === 1 ? 'comment' : 'comments'}</h3>
               {commentsLoading ? <p className="m-muted">Loading comments…</p> : comments.length === 0 ? <p className="m-muted">No comments yet. Start the conversation.</p> : comments.map((comment) => (
@@ -1416,6 +1464,7 @@ export function MobileApp() {
                     <strong>{comment.author.name}</strong><span className="m-comment-time">{postDate(comment.createdAt)}</span>
                     <p>{comment.body}</p>
                     {(comment.mine || isAdmin) && <button type="button" className="m-comment-delete" onClick={() => void deleteComment(comment)}>Delete comment</button>}
+                    {!comment.mine && <button type="button" className="m-comment-delete" onClick={() => { setReportError(''); setReportTarget({ targetType: 'COMMENT', targetId: comment.id, name: 'comment' }); }}>Report</button>}
                   </div>
                 </div>
               ))}
@@ -1921,6 +1970,22 @@ export function MobileApp() {
                 </div>
               </div>
               <p className="m-book-desc">{selectedBook.description || selectedBook.tagline || 'More details coming soon.'}</p>
+              {readable && (
+                <button type="button" className="m-web-buy m-book-preview-button" onClick={() => void loadBookPreview(selectedBook)} disabled={bookPreview?.bookId === selectedBook.id && bookPreview.loading}>
+                  {bookPreview?.bookId === selectedBook.id && bookPreview.loading ? 'Loading preview…' : 'Read free preview'}
+                </button>
+              )}
+              {bookPreview?.bookId === selectedBook.id && !bookPreview.loading && (
+                <div className="m-book-preview">
+                  {bookPreview.error ? <p className="m-error" role="alert">{bookPreview.error}</p> : (
+                    <>
+                      <span className="m-book-genre">FREE PREVIEW{bookPreview.label ? ` · ${bookPreview.label}` : ''}</span>
+                      <div className="m-book-preview-text">{bookPreview.text?.split('\n').filter((line) => line.trim()).map((line, index) => <p key={index}>{line}</p>)}</div>
+                      <p className="m-muted">First pages of the book. Buy or rent to read the full book.</p>
+                    </>
+                  )}
+                </div>
+              )}
               <p className="m-checkout-policy">{readable ? 'Owned, rented and free books open in the reader. Buying and renting are web-only.' : 'This book has no readable file yet. Buying and renting are web-only.'}</p>
               {readable && (
                 <button type="button" className="m-primary m-read-book" onClick={() => { setReaderBook(selectedBook); setSelectedBook(null); }}>
@@ -1930,11 +1995,38 @@ export function MobileApp() {
               <button type="button" className={`m-primary m-save ${saved ? 'saved' : ''}`} onClick={() => toggleSavedBook(selectedBook.id)}>
                 {saved ? 'Saved to read-list' : 'Add to read-list'}
               </button>
+              <button type="button" className="m-web-buy" onClick={() => { setReportError(''); setReportTarget({ targetType: 'BOOK', targetId: selectedBook.id, name: 'book' }); }}>Report this book</button>
               <button type="button" className="m-web-buy" onClick={() => openWebBook(selectedBook.id)}>Buy or rent on the web</button>
             </div>
           </div>
         );
       })()}
+
+      {reportTarget && (
+        <div className="m-sheet-backdrop" onClick={() => { if (!reportBusy) setReportTarget(null); }}>
+          <form className="m-sheet" onClick={(event) => event.stopPropagation()} onSubmit={(event) => void submitMobileReport(event)}>
+            <div className="m-sheet-head">
+              <strong>Report this {reportTarget.name}</strong>
+              <button type="button" className="m-icon-button" onClick={() => setReportTarget(null)} aria-label="Close" disabled={reportBusy}><Icon name="close" size={20} /></button>
+            </div>
+            <label className="m-report-label">
+              Reason
+              <select className="m-input" value={reportReason} onChange={(event) => setReportReason(event.target.value)}>
+                {REPORT_REASONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </label>
+            <label className="m-report-label">
+              Details (optional)
+              <textarea className="m-textarea" value={reportDetail} onChange={(event) => setReportDetail(event.target.value)} maxLength={1000} rows={3} placeholder="Add context for the moderators" />
+            </label>
+            {reportError && <p className="m-error" role="alert">{reportError}</p>}
+            <div className="m-sheet-foot">
+              <button type="button" className="m-comment-delete" onClick={() => setReportTarget(null)} disabled={reportBusy}>Cancel</button>
+              <button type="submit" className="m-primary m-small" disabled={reportBusy}>{reportBusy ? 'Sending…' : 'Send report'}</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {profileOpen && (
         <div className="m-sheet-backdrop" onClick={() => setProfileOpen(false)}>

@@ -68,7 +68,7 @@ export function SupportPage() {
     </ul>
 
     <h2>Report abuse or a problem</h2>
-    <p>Use <strong>Report</strong> in a Space chat thread or on a reader profile to send a report to our moderators. You can also email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> with the account name, a link or screenshot, and what happened.</p>
+    <p>Use <strong>Report</strong> in a Space chat thread, on a post, comment, book or shared whiteboard to send a report to our moderators. You can also email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> with the account name, a link or screenshot, and what happened.</p>
   </LegalLayout>;
 }
 
@@ -159,7 +159,7 @@ export function TermsPage() {
       <li>Buying an ebook, audiobook or paid post unlocks it for your account.</li>
       <li>A rental gives access to the ebook or audiobook you chose for the period shown at checkout. Access ends when the period ends.</li>
       <li>A membership unlocks uploaded ebooks and audiobooks and subscriber-only posts while it is active. You can extend a membership from <strong>Rent &amp; membership</strong>.</li>
-      <li>Sample preview books are free demos. They are not sold or rented.</li>
+      <li>Sample preview books are free demos. They are not sold or rented. Uploaded books can show a free preview of the first pages before you buy or rent.</li>
       <li>Refunds follow the process on the <Link to="/support">support page</Link>.</li>
       <li>We may change prices or plans for future purchases. A change does not affect an active rental or the period you already paid for.</li>
     </ul>
@@ -170,8 +170,8 @@ export function TermsPage() {
     <h2>Writing, selling and payouts</h2>
     <ul>
       <li>You can write books in Book Studio and submit them for review. A ReadSphere editor reviews each draft and may reject it or ask for changes. If we publish it, we set the final USD and INR price, build an EPUB file and sell it on the website.</li>
-      <li>When a reader pays for your book, rental or paid post, the author share is 90% of the sale price. ReadSphere keeps the other 10%. Each sale records your share and appears in your Space earnings page.</li>
-      <li>To get payouts, connect a Razorpay or Stripe account in Settings, or add your own provider keys there. If no payout method is connected, ReadSphere collects the payment and records your share. Contact support to set up or check payouts.</li>
+      <li>When a reader pays for your book, rental or paid post, the author share is 90% of the sale price. ReadSphere keeps the other 10%. Each sale records your share and appears in your Space earnings page, with its payout status.</li>
+      <li>To get payouts, connect a Razorpay or Stripe account in Settings, or add your own provider keys there. If no payout method is connected, ReadSphere collects the payment and records your share. ReadSphere sends pending shares and marks each one as sent in your payout history. Contact support to set up or check payouts.</li>
       <li>You are responsible for your own taxes and for keeping your payout details correct and secure.</li>
       <li>You give ReadSphere the rights needed to host, build, preview, sell, deliver and generate audio for the books and posts you choose to publish. We may remove or unpublish content that breaks these terms or that we are asked to remove by law.</li>
     </ul>

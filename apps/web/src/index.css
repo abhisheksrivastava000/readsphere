@@ -1546,6 +1546,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .catalog-status, .catalog-preview-note { padding: 10px 12px; border: 1px solid #e7e9df; border-radius: 6px; background: #f2f4ed; color: #717968; font-size: 10px; line-height: 1.5; }
 .catalog-status { margin: 0 0 16px; }
 .catalog-preview-note { margin: 11px 0 0; }
+.book-preview-panel { max-width: 680px; margin: 14px 0 0; padding: 16px 18px; border: 1px solid #e4e8df; border-radius: 8px; background: #f7f6f0; }
+.book-preview-panel .eyebrow { display: block; margin-bottom: 8px; color: #72816b; font-size: 8px; letter-spacing: .12em; }
+.book-preview-text { max-height: 320px; overflow-y: auto; color: #3c473d; font-family: var(--serif); font-size: 15px; line-height: 1.65; }
+.book-preview-text p { margin: 0 0 .9em; }
+.book-preview-note { margin: 10px 0 0; color: #8a8f82; font-size: 10px; line-height: 1.5; }
+.app-frame.theme-dark .book-preview-panel { border-color: #344136; background: #222c24; }
+.app-frame.theme-dark .book-preview-text, .app-frame.theme-dark .book-preview-note { color: #c8d1c3; }
 
 /* Mood tiles */
 .genre-tile .genre-count { display: block; margin-top: 2px; color: rgba(62, 70, 56, .6); font-family: var(--sans, sans-serif); font-size: 9px; letter-spacing: .2px; }

@@ -304,6 +304,14 @@
 .space-earnings-recent li { display: flex; justify-content: space-between; gap: 12px; color: #3b473d; font-size: 12px; }
 .space-earnings-recent li strong { color: #3f6a4d; white-space: nowrap; }
 .space-earnings-recent small { color: #8a8f82; font-size: 11.5px; }
+.space-payout-block { flex: 1 0 100%; padding-top: 14px; border-top: 1px solid #e6dcc9; }
+.space-payout-block p { margin: 4px 0 8px; color: #596455; font-size: 12.5px; line-height: 1.55; }
+.space-payout-block details summary { cursor: pointer; color: #2f5d40; font-size: 12px; font-weight: 700; }
+.space-payout-block ul { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; margin: 10px 0 0; padding: 0; list-style: none; }
+.space-payout-block li { display: flex; justify-content: space-between; gap: 12px; color: #3b473d; font-size: 12px; }
+.space-payout-block li span { display: grid; gap: 2px; }
+.space-payout-block li small { color: #8a8173; font-size: 11px; }
+.space-payout-block li strong { color: #3f6a4d; white-space: nowrap; }
 
 .post-settings-price { margin-top: 12px; padding: 14px; border: 1px solid #e6dcc9; border-radius: 12px; background: #fffaf2; }
 .post-settings-price > label { display: block; margin-bottom: 7px; color: #4f5a4c; font-size: 12px; font-weight: 700; }
@@ -333,6 +341,12 @@
 .app-frame.theme-dark .space-earnings-recent li { color: #c8d1c3; }
 .app-frame.theme-dark .space-earnings-total small,
 .app-frame.theme-dark .space-earnings-recent small { color: #9aa595; }
+.app-frame.theme-dark .space-payout-block { border-color: #344136; }
+.app-frame.theme-dark .space-payout-block p,
+.app-frame.theme-dark .space-payout-block li { color: #c8d1c3; }
+.app-frame.theme-dark .space-payout-block details summary,
+.app-frame.theme-dark .space-payout-block li strong { color: #9ed3ad; }
+.app-frame.theme-dark .space-payout-block li small { color: #9aa595; }
 .app-frame.theme-dark .post-settings-price { border-color: #3a4639; background: #1a221c; }
 .app-frame.theme-dark .post-settings-price > label { color: #c8d1c3; }
 .app-frame.theme-dark .post-settings-price-row { border-color: #3c483b; background: #232d26; }

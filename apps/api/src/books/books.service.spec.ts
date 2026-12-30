@@ -1,7 +1,8 @@
 import { BooksService } from './books.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { BookStorageService } from '../storage/book-storage.service';
+import { BookTextService } from '../ai/book-text.service';
 
 describe('BooksService', () => {
   let service: BooksService;
@@ -50,6 +51,9 @@ describe('BooksService', () => {
   const storageMock = {
     read: jest.fn().mockResolvedValue(Buffer.from('book file')),
   };
+  const bookTextMock = {
+    extract: jest.fn().mockResolvedValue([{ label: 'Chapter 1', text: 'Once upon a time there was a reader.' }]),
+  };
 
   const prisma = prismaMock as unknown as PrismaService;
 
@@ -66,7 +70,62 @@ describe('BooksService', () => {
     prismaMock.subscription.findUnique.mockReset();
     prismaMock.subscription.findUnique.mockResolvedValue(null);
     storageMock.read.mockClear();
-    service = new BooksService(prisma, storageMock as unknown as BookStorageService);
+    bookTextMock.extract.mockReset();
+    bookTextMock.extract.mockResolvedValue([{ label: 'Chapter 1', text: 'Once upon a time there was a reader.' }]);
+    service = new BooksService(prisma, storageMock as unknown as BookStorageService, bookTextMock as unknown as BookTextService);
+  });
+
+  it('returns a free preview without a library entitlement', async () => {
+    prismaMock.book.findUnique.mockResolvedValueOnce({
+      id: mockBook.id,
+      title: 'Test Book',
+      files: [{ format: 'EPUB', storageKey: 'private/book.epub' }],
+    });
+
+    const preview = await service.getPreview(mockBook.id);
+
+    expect(preview).toMatchObject({
+      bookId: mockBook.id,
+      title: 'Test Book',
+      format: 'EPUB',
+      label: 'Chapter 1',
+      text: 'Once upon a time there was a reader.',
+      clipped: false,
+    });
+    expect(storageMock.read).toHaveBeenCalledWith('private/book.epub');
+    expect(bookTextMock.extract).toHaveBeenCalledWith('EPUB', expect.any(Buffer), { maxPages: 2, maxSections: 1 });
+    expect(prismaMock.libraryItem.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('clips a long preview at the character limit', async () => {
+    prismaMock.book.findUnique.mockResolvedValueOnce({
+      id: mockBook.id,
+      title: 'Long Book',
+      files: [{ format: 'PDF', storageKey: 'private/book.pdf' }],
+    });
+    bookTextMock.extract.mockResolvedValueOnce([{ label: 'Page 1', text: 'word '.repeat(2000) }]);
+
+    const preview = await service.getPreview(mockBook.id);
+
+    expect(preview.clipped).toBe(true);
+    expect(preview.text.endsWith('…')).toBe(true);
+    expect(preview.text.length).toBeLessThanOrEqual(4001);
+  });
+
+  it('rejects a book with no readable file for preview', async () => {
+    prismaMock.book.findUnique.mockResolvedValueOnce({ id: mockBook.id, title: 'No File', files: [] });
+    await expect(service.getPreview(mockBook.id)).rejects.toBeInstanceOf(NotFoundException);
+    expect(storageMock.read).not.toHaveBeenCalled();
+  });
+
+  it('returns a clear error when preview text cannot be extracted', async () => {
+    prismaMock.book.findUnique.mockResolvedValueOnce({
+      id: mockBook.id,
+      title: 'Broken Book',
+      files: [{ format: 'PDF', storageKey: 'private/book.pdf' }],
+    });
+    bookTextMock.extract.mockRejectedValueOnce(new Error('bad pdf'));
+    await expect(service.getPreview(mockBook.id)).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('should return a book when it exists', async () => {

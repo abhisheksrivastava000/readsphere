@@ -228,6 +228,10 @@ model PaymentOrder {
   payoutProvider      String?
   payoutAccountId     String?
   payoutMode          String        @default("PLATFORM")
+  payoutStatus        String?
+  payoutMarkedAt      DateTime?
+  payoutMarkedBy      String?
+  payoutNote          String?
   provider            String
   providerOrderId     String?       @unique
   providerPaymentId   String?       @unique
@@ -612,8 +616,11 @@ enum ReportStatus {
 model UserReport {
   id             String       @id @default(uuid())
   reporterId     String
-  reportedUserId String
+  reportedUserId String?
   messageId      String?
+  targetType     String       @default("USER")
+  targetId       String?
+  targetTitle    String       @default("")
   reason         String
   detail         String       @default("")
   status         ReportStatus @default(OPEN)
@@ -621,11 +628,12 @@ model UserReport {
   createdAt      DateTime     @default(now())
   resolvedAt     DateTime?
   reporter       User         @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
-  reportedUser   User         @relation("ReportReported", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  reportedUser   User?        @relation("ReportReported", fields: [reportedUserId], references: [id], onDelete: Cascade)
   message        DirectMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([reportedUserId])
+  @@index([targetType, targetId])
 }
 
 model Podcast {

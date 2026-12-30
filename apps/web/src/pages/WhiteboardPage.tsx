@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { ReportButton } from '../components/ReportButton';
 import { apiJson, apiUpload } from '../utils/apiClient';
 import { useAutoSave } from '../utils/useAutoSave';
 import { useWhiteboardCollab } from '../utils/whiteboardCollab';
@@ -76,6 +77,7 @@ type BoardDetail = BoardSummary & {
 };
 
 type SharedBoard = {
+  id: string;
   title: string;
   elements: BoardElement[];
   appState: BoardAppState;
@@ -539,6 +541,9 @@ export function SharedWhiteboardPage() {
             <button type="button" className="board-button" disabled={exporting} onClick={() => void handleExport()}>
               <BoardIcon name="download" size={15} /><span>{exporting ? 'Exporting…' : 'Export'}</span>
             </button>
+          )}
+          {board && !loading && authenticated && (
+            <ReportButton targetType="WHITEBOARD" targetId={board.id} label="Report" className="board-button" />
           )}
           <Link className="board-button board-button-primary" to={authenticated ? '/whiteboards' : '/login'}>
             {authenticated ? 'My boards' : 'Sign in'}

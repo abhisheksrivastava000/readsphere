@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icon';
+import { ReportButton } from '../components/ReportButton';
 import { NarrationPlayer } from '../components/NarrationPlayer';
 import { StoriesRail } from '../components/StoriesRail';
 import { apiJson, apiUpload, authenticatedFetch, responseError } from '../utils/apiClient';
@@ -11,11 +12,22 @@ import '../space.css';
 
 type SpaceArticle = { id: string; title: string; subtitle: string; category: string; body: string; status: 'DRAFT' | 'PUBLISHED'; visibility: string; commentPermission: string; commentOrder: string; tags: string[]; draftToken: string; socialTitle: string; socialDescription: string; seoTitle: string; seoDescription: string; author: string; authorId: string; authorFollowing: boolean; liked: boolean; likeCount: number; commentCount: number; mine: boolean; locked: boolean; lockReason: 'subscription' | 'purchase' | null; hasFirewall: boolean; priceCents: number; priceInrCents: number; currency: string; createdAt: string; updatedAt: string };
 type ArticleCheckoutRequest = { kind: 'ARTICLE'; articleId: string; title: string; prices: { USD: number; INR: number } };
+type PayoutStatus = 'PENDING' | 'SENT' | 'DIRECT' | 'SELLER_KEYS';
+function payoutStatusLabel(status: PayoutStatus) {
+  if (status === 'SENT') return 'Payout sent';
+  if (status === 'DIRECT') return 'Paid to your payout account';
+  if (status === 'SELLER_KEYS') return 'Paid through your payment keys';
+  return 'Waiting for payout';
+}
 type AuthorEarnings = {
   usd: { totalCents: number; grossCents: number; sales: number };
   inr: { totalCents: number; grossCents: number; sales: number };
   totalCents: number; grossCents: number; sales: number; currency: string; sharePercent: number;
   recent: { id: string; kind: string; articleId: string | null; title: string; amountCents: number; authorEarningsCents: number; currency: string; createdAt: string }[];
+  payouts: {
+    pendingUsdCents: number; pendingInrCents: number; sentUsdCents: number; sentInrCents: number;
+    history: { id: string; kind: string; title: string; authorEarningsCents: number; currency: string; status: PayoutStatus; payoutMarkedAt: string | null; payoutNote: string | null; createdAt: string }[];
+  };
 };
 type SpaceComment = { id: string; body: string; createdAt: string; author: string; authorId: string; mine: boolean };
 type SpaceAuthor = { id: string; name: string; postCount: number; followerCount: number; following: boolean };
@@ -855,6 +867,7 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
     <button type="button" className={article.liked ? 'article-liked' : ''} aria-pressed={article.liked} onClick={() => void toggleArticleLike(article)}>{article.liked ? '♥' : '♡'} {article.likeCount}</button>
     <button type="button" onClick={() => openArticle(article)}><Icon name="message" size={14} /> {article.commentCount}</button>
     <button type="button" onClick={() => void toggleNarration(article)}>{narrationLoadingFor === article.id ? 'Preparing…' : playing === article.id ? '■ Stop' : '▶ Listen'}</button>
+    {!article.mine && <ReportButton targetType="ARTICLE" targetId={article.id} label="Report" />}
     {(article.mine || isAdmin) && <button type="button" className="space-post-delete" onClick={() => void deleteArticle(article)}>{article.mine ? 'Delete' : 'Delete post'}</button>}
   </div>;
 
@@ -922,11 +935,12 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
           <div className="article-reading-actions">
             <button type="button" className={`button button-outline ${selectedArticle.liked ? 'article-liked' : ''}`} aria-pressed={selectedArticle.liked} onClick={() => void toggleArticleLike(selectedArticle)}>{selectedArticle.liked ? '♥ Liked' : '♡ Like'} · {selectedArticle.likeCount}</button>
             <button type="button" className="button button-outline" disabled={selectedArticle.locked} onClick={() => { if (selectedArticle.locked) { onNotify('Unlock this article before listening.'); return; } void toggleNarration(selectedArticle); }}>{selectedArticle.locked ? 'Listen locked' : narrationLoadingFor === selectedArticle.id ? 'Preparing audio…' : playing === selectedArticle.id ? 'Stop narration' : 'Listen'}</button>
+            {!selectedArticle.mine && <ReportButton targetType="ARTICLE" targetId={selectedArticle.id} label="Report post" className="button button-outline" />}
             {(selectedArticle.mine || isAdmin) && <button type="button" className="button button-outline" onClick={() => void deleteArticle(selectedArticle)}>Delete post</button>}
           </div>
           <section className="article-comments">
             <h3>Conversation <span>{selectedComments.length}</span></h3>
-            {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><div className="article-comment-foot"><time>{new Date(comment.createdAt).toLocaleDateString()}</time>{(comment.mine || isAdmin) && <button type="button" className="article-comment-delete" onClick={() => void deleteArticleComment(comment)}>Delete comment</button>}</div></div></article>)}
+            {selectedComments.map((comment) => <article className="article-comment" key={comment.id}><div className="profile-subscriber-avatar">{comment.author.charAt(0).toUpperCase()}</div><div><strong>{comment.author}</strong><p>{comment.body}</p><div className="article-comment-foot"><time>{new Date(comment.createdAt).toLocaleDateString()}</time>{!comment.mine && <ReportButton targetType="COMMENT" targetId={comment.id} label="Report" className="article-comment-report" />}{(comment.mine || isAdmin) && <button type="button" className="article-comment-delete" onClick={() => void deleteArticleComment(comment)}>Delete comment</button>}</div></div></article>)}
             <form className="article-comment-form" onSubmit={(event) => void submitArticleComment(event)}><label htmlFor="article-comment-input">Add to the conversation</label><textarea id="article-comment-input" value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Write a thoughtful comment..." /><button className="button button-dark" type="submit" disabled={!commentDraft.trim()}>Post comment</button></form>
           </section>
           <p className="article-narration-note">Listen plays stored audio when it is ready. Otherwise it uses your browser’s voice.</p>
@@ -1031,6 +1045,11 @@ export function SpacePage({ onNotify, onCheckout, refreshTick, isAdmin = false, 
         <div className="space-earnings-recent">
           <p>Add USD and INR prices to paid articles or add a firewall while writing. Book, audiobook and rental sales from Book Studio also show here. You earn {earnings.sharePercent}% of each sale.</p>
           {earnings.recent.length > 0 ? <ul>{earnings.recent.map((sale) => <li key={sale.id}><span>{sale.title}</span><strong>+{formatMoney(sale.authorEarningsCents, sale.currency)}</strong></li>)}</ul> : <small>No paid sales yet. Sell a paid post, or publish a paid book in Book Studio.</small>}
+        </div>
+        <div className="space-payout-block">
+          <span className="eyebrow">PAYOUT STATUS</span>
+          <p>Waiting to be sent: {formatMoney(earnings.payouts.pendingUsdCents, 'USD')} · {formatMoney(earnings.payouts.pendingInrCents, 'INR')}. Sent to you: {formatMoney(earnings.payouts.sentUsdCents, 'USD')} · {formatMoney(earnings.payouts.sentInrCents, 'INR')}.</p>
+          {earnings.payouts.history.length > 0 ? <details><summary>Payout history ({earnings.payouts.history.length})</summary><ul>{earnings.payouts.history.map((row) => <li key={row.id}><span>{row.title}<small>{payoutStatusLabel(row.status)}{row.payoutMarkedAt ? ` · ${new Date(row.payoutMarkedAt).toLocaleDateString()}` : ''}{row.payoutNote ? ` · ${row.payoutNote}` : ''}</small></span><strong>+{formatMoney(row.authorEarningsCents, row.currency)}</strong></li>)}</ul></details> : <small>No payout records yet.</small>}
         </div>
       </section>}
       {myDrafts.length > 0 && <section className="space-writing-section">

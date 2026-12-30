@@ -150,6 +150,7 @@ export class WhiteboardService {
     const board = await this.prisma.whiteboard.findUnique({ where: { shareToken: trimmed } });
     if (!board) throw new NotFoundException('This board is not shared, or the link is no longer active.');
     return {
+      id: board.id,
       title: board.title,
       elements: Array.isArray(board.elements) ? board.elements : [],
       appState: this.currentAppState(board.appState),

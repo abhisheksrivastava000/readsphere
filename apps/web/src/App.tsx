@@ -18,6 +18,7 @@ import {
 import { Capacitor } from '@capacitor/core';
 import BookCover from './components/BookCover';
 import { Icon, type IconName } from './components/Icon';
+import { ReportButton } from './components/ReportButton';
 import { MobileApp } from './mobile/MobileApp';
 import { apiJson, authenticatedFetch, responseError, type AuthTokens } from './utils/apiClient';
 import { useBookNarrationPlayer } from './utils/bookNarration';
@@ -51,6 +52,8 @@ import {
 } from './pages/PreviewPages';
 import { PublicDraftPage, SpacePage } from './pages/SpacePage';
 import { PrivacyPage, SupportPage, TermsPage } from './pages/LegalPages';
+import { AdminPayoutsPage } from './pages/AdminPayoutsPage';
+import { AdminReportsPage } from './pages/AdminReportsPage';
 import { PodcastsPage } from './pages/PodcastsPage';
 import { SharedWhiteboardPage, WhiteboardEditorPage, WhiteboardsPage } from './pages/WhiteboardPage';
 import { DictionaryResult, googleDefinitionUrl, type DictionaryEntry } from './components/DictionaryResult';
@@ -240,6 +243,10 @@ function AppContent() {
     { label: 'Book requests', path: '/requests', icon: 'list' },
     { label: 'Rentals & membership', path: '/membership', icon: 'headphones' },
     { label: 'Settings & security', path: '/settings', icon: 'settings' },
+    ...(viewer?.role === 'ADMIN' || viewer?.role === 'SUPER_ADMIN' ? [
+      { label: 'Admin reports', path: '/admin/reports', icon: 'list' as IconName },
+      { label: 'Admin payouts', path: '/admin/payouts', icon: 'list' as IconName },
+    ] : []),
   ];
 
   useEffect(() => {
@@ -594,6 +601,8 @@ function AppContent() {
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
+            <Route path="/admin/payouts" element={<AdminPayoutsPage isAdmin={isAdmin} />} />
+            <Route path="/admin/reports" element={<AdminReportsPage isAdmin={isAdmin} />} />
             <Route path="/support" element={<SupportPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/terms" element={<TermsPage />} />
@@ -889,6 +898,28 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
       onNotify(cause instanceof Error ? cause.message : 'Could not save your rating.');
     }
   };
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [preview, setPreview] = useState<{ title: string; label: string; text: string; format: string } | null>(null);
+  const togglePreview = async () => {
+    if (previewOpen) {
+      setPreviewOpen(false);
+      return;
+    }
+    setPreviewOpen(true);
+    if (preview) return;
+    setPreviewLoading(true);
+    setPreviewError('');
+    try {
+      const result = await apiJson<{ title: string; label: string; text: string; format: string }>(`/books/${encodeURIComponent(book.id)}/preview`);
+      setPreview(result);
+    } catch (cause) {
+      setPreviewError(cause instanceof Error ? cause.message : 'Could not load the preview.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
   const [rentalType, setRentalType] = useState<'ebook' | 'audio'>('ebook');
   const [rentalDays, setRentalDays] = useState(7);
   const [rentalOpen, setRentalOpen] = useState(false);
@@ -956,11 +987,19 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
           <div className="detail-facts"><span><Icon name="clock" size={16} /> {book.readTime}</span>{book.wordCount > 0 && <span><Icon name="book" size={16} /> ~{book.wordCount.toLocaleString()} words</span>}{book.formats?.length ? <span><Icon name="book" size={16} /> {book.formats.join(' · ')}</span> : <span><Icon name="headphones" size={16} /> Audio planned</span>}</div>
           <div className="detail-actions">
             {book.uploaded
-              ? canRead && <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{audioRental && !ownsEbook ? 'Read audiobook' : 'Read ebook'} <span>↗</span></button>
+              ? canRead
+                ? <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{audioRental && !ownsEbook ? 'Read audiobook' : 'Read ebook'} <span>↗</span></button>
+                : <button className="button button-outline" onClick={() => void togglePreview()}>{previewOpen ? 'Hide free preview' : 'Read free preview'}</button>
               : <button className="button button-dark" onClick={() => onOpenSample(book.id)}>{isOnShelf ? 'Continue sample' : 'Read free sample'} <span>↗</span></button>}
             <button className={`button button-outline ${wishlistIds.includes(book.id) ? 'wishlisted' : ''}`} onClick={() => onToggleWishlist(book.id)}><Icon name="heart" size={17} /> {wishlistIds.includes(book.id) ? 'Saved' : 'Add to read-list'}</button>
           </div>
-          {book.uploaded && !canRead && <p className="catalog-preview-note">Buy or rent this ebook to read it in your library.</p>}
+          {!isAdmin && <div className="book-report-row"><ReportButton targetType="BOOK" targetId={book.id} label="Report this book" className="quiet-text-button" /></div>}
+          {book.uploaded && !canRead && <p className="catalog-preview-note">Read the free preview first. Buy or rent this ebook to open it in your library.</p>}
+          {book.uploaded && !canRead && previewOpen && <section className="book-preview-panel" aria-label="Free preview">
+            <span className="eyebrow">FREE PREVIEW{preview?.label ? ` · ${preview.label.toUpperCase()}` : ''}</span>
+            {previewLoading ? <p>Loading preview…</p> : previewError ? <p role="alert">{previewError}</p> : preview ? <div className="book-preview-text">{preview.text.split('\n').filter((line) => line.trim()).map((line, index) => <p key={index}>{line}</p>)}</div> : null}
+            <p className="book-preview-note">First pages of the book. Buy or rent to read the full book.</p>
+          </section>}
           {book.uploaded && canRead && !ownedItem && (subscribed || ebookRental || audioRental) && <p className="catalog-preview-note">{subscribed ? 'Included with your active membership.' : `Access ends ${new Date((ebookRental ?? audioRental)!.expiresAt).toLocaleDateString()}.`}</p>}
           {freeBook && !ownedItem && <p className="catalog-preview-note">Free edition published from Book Studio.</p>}
           <div className="purchase-options">
@@ -997,7 +1036,7 @@ function BookDetailContent({ book, isOnShelf, related, wishlistIds, entitlements
       <section className="book-community">
         {communityError && <p className="catalog-preview-note" role="alert">{communityError}</p>}
         <div className="rating-panel"><span className="eyebrow">YOUR READING EXPERIENCE</span><h2>Rate this book</h2><p>{ratingSummary.count > 0 ? `${ratingSummary.average.toFixed(1)} average from ${ratingSummary.count} reader rating${ratingSummary.count === 1 ? '' : 's'}. ` : 'Be the first to rate this book. '}Your rating is shared with other readers.</p><div className="star-picker" role="radiogroup" aria-label="Rate this book">{[1,2,3,4,5].map((star) => <button key={star} role="radio" aria-checked={rating === star} aria-label={`${star} star${star > 1 ? 's' : ''}`} className={rating >= star ? 'chosen' : ''} onClick={() => void rateBook(star)}>{rating >= star ? '★' : '☆'}</button>)}</div></div>
-        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={(event) => void submitComment(event)}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item) => <article className="reader-comment" key={item.id}><span className="avatar">{item.author.name.charAt(0).toUpperCase()}</span><div><strong>{item.author.name} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p>{(item.mine || isAdmin) && <button className="reader-comment-delete" onClick={() => void deleteComment(item.id)}>Delete comment</button>}</div></article>)}</div>
+        <div className="comments-panel"><span className="eyebrow">A TEXT-ONLY CONVERSATION</span><h2>Reader comments</h2><form className="comment-form" onSubmit={(event) => void submitComment(event)}><textarea maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did this story make you think about?" aria-label="Write a comment" /><div><span>{comment.length}/2,000 · Text only</span><button className="button button-dark" type="submit">Post comment</button></div></form>{comments.map((item) => <article className="reader-comment" key={item.id}><span className="avatar">{item.author.name.charAt(0).toUpperCase()}</span><div><strong>{item.author.name} · {new Date(item.createdAt).toLocaleDateString()}</strong><p>{item.body}</p>{(item.mine || isAdmin) && <button className="reader-comment-delete" onClick={() => void deleteComment(item.id)}>Delete comment</button>}{!item.mine && <ReportButton targetType="COMMENT" targetId={item.id} label="Report comment" className="reader-comment-report" />}</div></article>)}</div>
       </section>
       <section className="book-ai-preview"><div><span className="eyebrow"><Icon name="sparkle" size={14} /> READING COMPANION</span><h2>Curious about the story?</h2><p>Ask about characters, themes, or a passage. Spoiler-safe mode stops at your saved reading position, and answers show the sources they use.</p></div><BookChatPanel book={book} /></section>
       <section className="detail-extra"><div className="detail-extra-copy"><span className="eyebrow">A NOTE FROM THE EDITORS</span><h2>For the days when<br />you want to get lost.</h2><p>We think the best stories meet you where you are, then leave you somewhere new. This one does both.</p></div><div className="quote-card"><span className="quote-mark">“</span><p>{book.tagline}</p><span>— from the ReadSphere editors</span></div></section>

@@ -285,3 +285,20 @@ Phase 0 + Phase 1 items marked done above:
 - Shared `apiClient.ts`.
 
 After that: finish Phase 1 reader writes and reading progress, then start Phase 3 articles.
+
+---
+
+## Phase 10 — Follow-up ideas (ranked by value)
+
+Each item is a candidate feature. Pick one at a time and write its own done check before starting.
+
+1. [x] **Free preview for uploaded books.** Show the first chapter or a short sample with `BookTextService` before purchase or rental. Raises trust and paid sales. (`GET /books/:id/preview` returns up to 4,000 characters from the first chapter or first two PDF pages; the web book page and mobile book sheet show a Read free preview panel.)
+2. [x] **Payout status and payout history.** Add a payout ledger for platform-collected sales and an admin action to mark a payout as sent, so writers can see payout state. (`GET /space/me/earnings` now returns payout totals and history with status PENDING, SENT, DIRECT or SELLER_KEYS. Space earnings shows payout status and history. Admin endpoints: `GET /admin/payouts?status=pending|sent|all` lists platform-collected writer sales, and `POST /admin/payouts/:id/sent` with optional `{ note }` marks one as sent and writes an audit event. New PaymentOrder columns: payoutStatus, payoutMarkedAt, payoutMarkedBy, payoutNote. Admin web page at `/admin/payouts` shows Pending, Sent and All tabs, an optional payment note field and a Mark as sent button; admins also get an Admin payouts link in the More and account menus.)
+3. [x] **Report button for more content.** Add report controls to posts, comments, books and whiteboards, and show them in the admin report queue. Covers store moderation rules. (`POST /reports` accepts targetType ARTICLE, COMMENT, BOOK or WHITEBOARD with reason and optional detail; it stores target title and owner on UserReport, blocks self-reports and duplicate open reports. Admin `GET /admin/reports` returns the new target fields. Web Report buttons open a reason/detail dialog on Space posts, Space comments, book comments, book detail pages and shared whiteboard pages. Admin web page at `/admin/reports` shows the report queue with Open, Resolved, Dismissed and All tabs, target details, optional note and Resolve/Dismiss buttons; admins get an Admin reports link in the More and account menus. UserReport now has targetType, targetId, targetTitle and nullable reportedUserId. Tests: reports.service.spec.ts.)
+4. [ ] **Membership and rental expiry reminders.** Send an email before expiry with an extend link. Keeps readers and brings repeat sales.
+5. [ ] **Sync read-list, wishlist and bookmarks.** Move these from local storage to API rows so the library matches across web and mobile. Update the privacy and support text after.
+6. [ ] **Refund tooling in the admin panel.** Record refunds, remove related access and show order refund state. Cuts support errors and keeps payment records clear.
+7. [ ] **Book Studio updates and unpublish requests.** Let authors send a published book through review again, and request removal without email. Today only support can change a published book.
+8. [ ] **In-app notification centre.** Show comments, follows, report results, refunds and payouts in a simple in-app list. Raises return visits without more email.
+9. [ ] **Full-text search for notes, highlights and library.** Search saved passages and notes inside the reader, next to the existing store and story search.
+10. [ ] **Launch blockers outside code.** Legal details, real support inbox, store accounts, assets, real phone tests and a staging test purchase. Track these in `docs/LAUNCH.md` and close them before release.

@@ -1,6 +1,7 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
+import { BookTextService } from '../ai/book-text.service';
 import {
   RENTAL_DAYS,
   amountForCurrency,
@@ -10,12 +11,53 @@ import {
   rentalQuoteCents,
 } from '../payments/pricing';
 
+const PREVIEW_CHAR_LIMIT = 4000;
+
 @Injectable()
 export class BooksService {
+  private readonly logger = new Logger(BooksService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookStorage: BookStorageService,
+    private readonly bookText: BookTextService,
   ) {}
+
+  async getPreview(bookId: string) {
+    const book = await this.prisma.book.findUnique({
+      where: { id: bookId },
+      select: {
+        id: true,
+        title: true,
+        files: { select: { format: true, storageKey: true } },
+      },
+    });
+    if (!book) throw new NotFoundException('Book not found');
+    const file = book.files.find((candidate) => ['PDF', 'EPUB'].includes(candidate.format));
+    if (!file) throw new NotFoundException('This book has no preview.');
+    const content = await this.bookStorage.read(file.storageKey);
+    let sections: { label: string; text: string }[];
+    try {
+      sections = await this.bookText.extract(file.format, content, { maxPages: 2, maxSections: 1 });
+    } catch (error) {
+      this.logger.warn(`Could not extract preview for book ${bookId}: ${error instanceof Error ? error.message : 'unknown'}`);
+      throw new BadRequestException('This book preview is not available right now.');
+    }
+    const full = sections.map((section) => section.text).join('\n\n').trim();
+    if (!full) throw new NotFoundException('This book has no preview text.');
+    const clipped = full.length > PREVIEW_CHAR_LIMIT;
+    const text = clipped
+      ? `${full.slice(0, PREVIEW_CHAR_LIMIT).replace(/\s+\S*$/, '').trimEnd()}…`
+      : full;
+    return {
+      bookId: book.id,
+      title: book.title,
+      format: file.format,
+      label: sections[0]?.label ?? '',
+      text,
+      clipped,
+    };
+  }
 
   async findOne(id: string) {
     const book = await this.prisma.book.findUnique({

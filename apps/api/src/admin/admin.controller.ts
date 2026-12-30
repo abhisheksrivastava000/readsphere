@@ -24,6 +24,7 @@ import { AdminService } from './admin.service';
 import { CreateBookDto } from './dto/create-book.dto';
 import { RejectStudioProjectDto, ReviewStudioProjectDto } from './dto/review-studio.dto';
 import { ResolveReportDto } from './dto/resolve-report.dto';
+import { MarkPayoutSentDto } from './dto/mark-payout-sent.dto';
 
 type AdminRequest = Request & { user: { id: string; email: string; role: Role } };
 
@@ -143,6 +144,20 @@ export class AdminController {
   @Get('audit-logs')
   listAuditLogs() {
     return this.adminService.listAuditLogs();
+  }
+
+  @Get('payouts')
+  listPayouts(@Query('status') status?: string) {
+    return this.adminService.listPayouts(status);
+  }
+
+  @Post('payouts/:id/sent')
+  markPayoutSent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MarkPayoutSentDto,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.markPayoutSent(id, dto, actorFrom(request));
   }
 
   @Get('reports')

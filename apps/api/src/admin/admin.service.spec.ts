@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
@@ -20,6 +20,12 @@ describe('AdminService', () => {
   };
   const prismaMock = {
     user: {
+      findUnique: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
+    },
+    paymentOrder: {
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
       update: jest.fn(),
     },
@@ -133,6 +139,126 @@ describe('AdminService', () => {
 
     expect(studioMock.approveProject).toHaveBeenCalledWith('project-1', { priceCents: 1299, priceInrCents: 107900 });
     expect(result).toMatchObject({ bookId: 'book-1', priceCents: 1299 });
+  });
+
+  it('lists platform payouts with seller details and pending status', async () => {
+    prismaMock.paymentOrder.findMany.mockResolvedValue([
+      {
+        id: 'order-1',
+        sellerId: 'seller-1',
+        kind: 'EBOOK',
+        bookId: 'book-1',
+        articleId: null,
+        amountCents: 1000,
+        authorEarningsCents: 900,
+        platformFeeCents: 100,
+        currency: 'USD',
+        createdAt: new Date('2026-12-03T00:00:00Z'),
+        paidAt: new Date('2026-12-03T00:05:00Z'),
+        payoutMode: 'PLATFORM',
+        payoutStatus: null,
+        payoutMarkedAt: null,
+        payoutMarkedBy: null,
+        payoutNote: null,
+        book: { title: 'My Book' },
+        article: null,
+      },
+    ]);
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: 'seller-1', email: 'writer@example.com', profile: { name: 'Writer' } },
+    ]);
+
+    const rows = await service.listPayouts('pending');
+
+    expect(prismaMock.paymentOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'PAID',
+          payoutMode: 'PLATFORM',
+          payoutStatus: null,
+        }),
+      }),
+    );
+    expect(rows[0]).toMatchObject({
+      sellerName: 'Writer',
+      sellerEmail: 'writer@example.com',
+      title: 'My Book',
+      payoutStatus: 'PENDING',
+      authorEarningsCents: 900,
+    });
+  });
+
+  it('rejects an unknown payout status filter', async () => {
+    await expect(service.listPayouts('nope')).rejects.toBeInstanceOf(BadRequestException);
+    expect(prismaMock.paymentOrder.findMany).not.toHaveBeenCalled();
+  });
+
+  it('marks a platform payout as sent and records an audit event', async () => {
+    prismaMock.paymentOrder.findUnique.mockResolvedValue({
+      id: 'order-1',
+      status: 'PAID',
+      payoutMode: 'PLATFORM',
+      payoutStatus: null,
+      sellerId: 'seller-1',
+      authorEarningsCents: 900,
+      currency: 'USD',
+    });
+    prismaMock.paymentOrder.update.mockResolvedValue({
+      id: 'order-1',
+      payoutStatus: 'SENT',
+      payoutNote: 'UTR 123',
+    });
+
+    const result = await service.markPayoutSent(
+      'order-1',
+      { note: ' UTR 123 ' },
+      { id: 'admin-1', email: 'admin@example.com', ip: '1.2.3.4' },
+    );
+
+    expect(prismaMock.paymentOrder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'order-1' },
+        data: expect.objectContaining({
+          payoutStatus: 'SENT',
+          payoutNote: 'UTR 123',
+          payoutMarkedBy: 'admin@example.com',
+        }),
+      }),
+    );
+    expect(auditMock.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'payout.sent',
+        targetType: 'PaymentOrder',
+        targetId: 'order-1',
+        metadata: expect.objectContaining({ sellerId: 'seller-1', note: 'UTR 123' }),
+      }),
+    );
+    expect(result).toMatchObject({ payoutStatus: 'SENT' });
+  });
+
+  it('blocks direct payouts and already sent payouts', async () => {
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({
+      id: 'order-2',
+      status: 'PAID',
+      payoutMode: 'DIRECT',
+      payoutStatus: null,
+      sellerId: 'seller-1',
+      authorEarningsCents: 900,
+      currency: 'USD',
+    });
+    await expect(service.markPayoutSent('order-2', {}, {})).rejects.toBeInstanceOf(BadRequestException);
+
+    prismaMock.paymentOrder.findUnique.mockResolvedValueOnce({
+      id: 'order-1',
+      status: 'PAID',
+      payoutMode: 'PLATFORM',
+      payoutStatus: 'SENT',
+      sellerId: 'seller-1',
+      authorEarningsCents: 900,
+      currency: 'USD',
+    });
+    await expect(service.markPayoutSent('order-1', {}, {})).rejects.toBeInstanceOf(ConflictException);
+    expect(prismaMock.paymentOrder.update).not.toHaveBeenCalled();
   });
 
   it('saves catalog details and prices as integer cents', async () => {

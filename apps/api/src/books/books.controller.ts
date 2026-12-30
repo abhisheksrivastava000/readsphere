@@ -43,6 +43,12 @@ export class BooksController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get(':id/preview')
+  async preview(@Param('id') id: string) {
+    return this.booksService.getPreview(id);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get(':id/rental-quote')
   async getRentalQuote(
     @Param('id') id: string,

@@ -21,6 +21,14 @@ import { Express } from 'express';
 
 type AuditActor = { id?: string; email?: string; ip?: string };
 
+function payoutTitle(order: { kind: string; book?: { title: string } | null; article?: { title: string } | null }) {
+  const base = order.book?.title || order.article?.title || 'Sale';
+  if (order.kind === 'AUDIOBOOK') return `Audiobook · ${base}`;
+  if (order.kind === 'RENT_EBOOK') return `Ebook rental · ${base}`;
+  if (order.kind === 'RENT_AUDIO') return `Audiobook rental · ${base}`;
+  return base;
+}
+
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
@@ -362,6 +370,127 @@ export class AdminService {
 
   listAuditLogs() {
     return this.audit?.list() ?? [];
+  }
+
+  async listPayouts(status?: string) {
+    const normalized = status?.trim().toLowerCase();
+    if (normalized && !['pending', 'sent', 'all'].includes(normalized)) {
+      throw new BadRequestException('Unknown payout status');
+    }
+    const where = {
+      status: 'PAID',
+      payoutMode: 'PLATFORM',
+      sellerId: { not: null },
+      authorEarningsCents: { gt: 0 },
+      ...(normalized === 'pending' ? { payoutStatus: null } : normalized === 'sent' ? { payoutStatus: 'SENT' } : {}),
+    };
+    const orders = await this.prisma.paymentOrder.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        sellerId: true,
+        kind: true,
+        amountCents: true,
+        authorEarningsCents: true,
+        currency: true,
+        createdAt: true,
+        paidAt: true,
+        payoutStatus: true,
+        payoutMarkedAt: true,
+        payoutMarkedBy: true,
+        payoutNote: true,
+        book: { select: { title: true } },
+        article: { select: { title: true } },
+      },
+    });
+    const sellerIds = [...new Set(orders.map((order) => order.sellerId).filter((id): id is string => Boolean(id)))];
+    const sellers = sellerIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: sellerIds } },
+          select: { id: true, email: true, profile: { select: { name: true } } },
+        })
+      : [];
+    const sellerById = new Map(sellers.map((seller) => [seller.id, seller]));
+    return orders.map((order) => {
+      const seller = order.sellerId ? sellerById.get(order.sellerId) : undefined;
+      return {
+        id: order.id,
+        sellerName: seller?.profile?.name || seller?.email || order.sellerId,
+        sellerEmail: seller?.email ?? null,
+        title: payoutTitle(order),
+        kind: order.kind,
+        amountCents: order.amountCents,
+        authorEarningsCents: order.authorEarningsCents,
+        currency: order.currency,
+        createdAt: order.createdAt,
+        paidAt: order.paidAt,
+        payoutStatus: order.payoutStatus === 'SENT' ? 'SENT' : 'PENDING',
+        payoutMarkedAt: order.payoutMarkedAt,
+        payoutMarkedBy: order.payoutMarkedBy,
+        payoutNote: order.payoutNote,
+      };
+    });
+  }
+
+  async markPayoutSent(id: string, dto: { note?: string }, actor?: AuditActor) {
+    const order = await this.prisma.paymentOrder.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        payoutMode: true,
+        payoutStatus: true,
+        sellerId: true,
+        authorEarningsCents: true,
+        currency: true,
+      },
+    });
+    if (!order) throw new NotFoundException('Payout order not found');
+    if (order.status !== 'PAID' || !order.sellerId || order.authorEarningsCents <= 0) {
+      throw new BadRequestException('Only paid creator sales can be marked as sent');
+    }
+    if (order.payoutMode !== 'PLATFORM') {
+      throw new BadRequestException('This sale was paid directly to the writer and needs no platform payout');
+    }
+    if (order.payoutStatus === 'SENT') {
+      throw new ConflictException('This payout is already marked as sent');
+    }
+    const updated = await this.prisma.paymentOrder.update({
+      where: { id },
+      data: {
+        payoutStatus: 'SENT',
+        payoutMarkedAt: new Date(),
+        payoutMarkedBy: actor?.email ?? actor?.id ?? 'admin',
+        payoutNote: dto.note?.trim() || null,
+      },
+      select: {
+        id: true,
+        sellerId: true,
+        authorEarningsCents: true,
+        currency: true,
+        payoutStatus: true,
+        payoutMarkedAt: true,
+        payoutMarkedBy: true,
+        payoutNote: true,
+      },
+    });
+    await this.audit?.record({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'payout.sent',
+      targetType: 'PaymentOrder',
+      targetId: id,
+      metadata: {
+        sellerId: order.sellerId,
+        authorEarningsCents: order.authorEarningsCents,
+        currency: order.currency,
+        note: updated.payoutNote,
+      },
+      ip: actor?.ip,
+    });
+    return updated;
   }
 
   listReports(status?: string) {
