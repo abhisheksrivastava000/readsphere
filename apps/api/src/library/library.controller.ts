@@ -18,6 +18,7 @@ import {
   CreateBookRequestDto,
   CreatePassageDto,
   LogSessionDto,
+  SaveBookListDto,
   SaveNoteDto,
   SaveProgressDto,
   UpdateGoalDto,
@@ -44,6 +45,21 @@ export class LibraryController {
   @Get('export')
   exportAccount(@Req() req: AuthedRequest) {
     return this.library.exportAccount(req.user.id);
+  }
+
+  @Get('book-lists')
+  getBookLists(@Req() req: AuthedRequest) {
+    return this.library.getBookLists(req.user.id);
+  }
+
+  @Post('book-lists')
+  saveBookList(@Req() req: AuthedRequest, @Body() dto: SaveBookListDto) {
+    return this.library.addBookListEntry(req.user.id, dto.kind, dto.bookId);
+  }
+
+  @Delete('book-lists/:kind/:bookId')
+  removeBookList(@Req() req: AuthedRequest, @Param('kind') kind: string, @Param('bookId') bookId: string) {
+    return this.library.removeBookListEntry(req.user.id, kind, bookId);
   }
 
   @Get('passages')

@@ -50,6 +50,18 @@ export class CreatePassageDto {
   text: string;
 }
 
+export const BOOK_LIST_KINDS = ['SHELF', 'WISHLIST', 'BOOKMARK'] as const;
+
+export class SaveBookListDto {
+  @IsIn(BOOK_LIST_KINDS)
+  kind: (typeof BOOK_LIST_KINDS)[number];
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  bookId: string;
+}
+
 export class SaveNoteDto {
   @IsOptional()
   @IsString()

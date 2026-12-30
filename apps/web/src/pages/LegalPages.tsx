@@ -53,7 +53,7 @@ export function SupportPage() {
     <h2>Reading, notes and narration</h2>
     <ul>
       <li>If a book does not open, check your connection and try again.</li>
-      <li>Reading position, highlights, quotes and notes sync to your account, so they show on your other devices. Your read-list and bookmarks stay on this device.</li>
+      <li>Reading position, highlights, quotes, notes, shelf, read-list and bookmarks sync to your account, so they show on your other devices.</li>
       <li>Stored narration plays when the audio is ready and your account has access to that book or post. If stored audio is not ready, the reader uses your device voice when it is available.</li>
       <li>Reading reminders come by email, and by browser or phone notification when you turn them on in Settings. You can change the hour or turn them off at any time.</li>
     </ul>
@@ -80,7 +80,7 @@ export function PrivacyPage() {
     <ul>
       <li><strong>Account details:</strong> email address, display name, bio, avatar URL and password hash. If you turn on two-factor sign-in, we store an encrypted secret and hashed backup codes. We also keep your email verification status, failed sign-in count and any lockout time. Google sign-in shares your Google email and basic profile with us.</li>
       <li><strong>Sign-in sessions:</strong> session records and refresh tokens.</li>
-      <li><strong>Reading data:</strong> shelf items, rentals, memberships, reading position, highlights, saved quotes, notes, reading goals and logged sessions, book requests, ratings and comments.</li>
+      <li><strong>Reading data:</strong> shelf items, rentals, memberships, reading position, read-list, wishlist, bookmarks, highlights, saved quotes, notes, reading goals and logged sessions, book requests, ratings and comments.</li>
       <li><strong>Space and writing content:</strong> articles, drafts and version history, stories, podcasts and episode files, likes, follows, comments, direct messages, blocks and reports.</li>
       <li><strong>Notepad and whiteboards:</strong> notes, whiteboard content and images, share links and collaborator lists.</li>
       <li><strong>Payments:</strong> order records, amounts, currency, provider payment IDs and access records. Razorpay and Stripe handle card, UPI and bank details. We do not store full card numbers.</li>
@@ -91,7 +91,7 @@ export function PrivacyPage() {
     </ul>
 
     <h2>Data on your device</h2>
-    <p>We keep sign-in tokens in browser session storage. Theme, display settings, Settings switches, narration speed and position, your read-list and bookmarks stay in your browser or device storage. Clearing site or app data removes these. The <strong>Share anonymous usage data</strong> switch only saves your choice on your device. We do not send usage data to third parties or use advertising cookies or analytics trackers. The mobile app gets a push token from the phone and sends it to us when you turn on app notifications.</p>
+    <p>We keep sign-in tokens in browser session storage. Theme, display settings, Settings switches, narration speed and position stay in your browser or device storage. Your shelf, read-list and bookmarks are stored in your account. Clearing site or app data removes the local preferences. The <strong>Share anonymous usage data</strong> switch only saves your choice on your device. We do not send usage data to third parties or use advertising cookies or analytics trackers. The mobile app gets a push token from the phone and sends it to us when you turn on app notifications.</p>
 
     <h2>How we use data</h2>
     <ul>

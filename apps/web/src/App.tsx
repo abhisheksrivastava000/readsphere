@@ -288,16 +288,31 @@ function AppContent() {
   }, [moreOpen]);
 
   useEffect(() => {
-    window.localStorage.setItem('readsphere-shelf', shelfIds.join(','));
-  }, [shelfIds]);
-
-  useEffect(() => {
-    window.localStorage.setItem('readsphere-wishlist', wishlistIds.join(','));
-  }, [wishlistIds]);
-
-  useEffect(() => {
     window.localStorage.setItem('readsphere-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    apiJson<{ shelf: string[]; wishlist: string[]; bookmark: string[] }>('/me/book-lists').then(async (remote) => {
+      if (!active) return;
+      const localShelf = readIds('readsphere-shelf');
+      const localWishlist = readIds('readsphere-wishlist');
+      const posts = [
+        ...localShelf.filter((id) => !remote.shelf.includes(id)).map((bookId) => ({ kind: 'SHELF', bookId })),
+        ...localWishlist.filter((id) => !remote.wishlist.includes(id)).map((bookId) => ({ kind: 'WISHLIST', bookId })),
+      ];
+      const results = await Promise.all(posts.map((entry) => apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify(entry) }).then(() => true).catch(() => false)));
+      if (!active) return;
+      setShelfIds((current) => [...new Set([...remote.shelf, ...localShelf, ...current])]);
+      setWishlistIds((current) => [...new Set([...remote.wishlist, ...localWishlist, ...current])]);
+      if (results.every(Boolean)) {
+        window.localStorage.removeItem('readsphere-shelf');
+        window.localStorage.removeItem('readsphere-wishlist');
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [authenticated]);
 
   const loadEntitlements = useCallback(async () => {
     if (!window.sessionStorage.getItem('readsphere-access-token')) return;
@@ -412,18 +427,38 @@ function AppContent() {
     setAccountMenuOpen(true);
     setMoreOpen(false);
   };
-  const toggleWishlist = (id: string) => {
+  const toggleWishlist = async (id: string) => {
     const saved = wishlistIds.includes(id);
     setWishlistIds((current) => saved ? current.filter((item) => item !== id) : [...current, id]);
-    notify(saved ? 'Removed from your read-list' : 'Added to your read-list');
+    try {
+      if (saved) await apiJson(`/me/book-lists/WISHLIST/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      else await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'WISHLIST', bookId: id }) });
+      notify(saved ? 'Removed from your read-list' : 'Added to your read-list');
+    } catch (cause) {
+      setWishlistIds((current) => saved ? [...new Set([...current, id])] : current.filter((item) => item !== id));
+      notify(cause instanceof Error ? cause.message : 'Could not update your read-list.');
+    }
   };
-  const addSampleToShelf = (id: string) => {
+  const addSampleToShelf = async (id: string) => {
+    if (shelfIds.includes(id)) return;
     setShelfIds((current) => current.includes(id) ? current : [...current, id]);
-    notify('Sample added to your demo shelf');
+    try {
+      await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'SHELF', bookId: id }) });
+      notify('Sample added to your demo shelf');
+    } catch (cause) {
+      setShelfIds((current) => current.filter((item) => item !== id));
+      notify(cause instanceof Error ? cause.message : 'Could not add the sample to your shelf.');
+    }
   };
-  const removeFromShelf = (id: string) => {
+  const removeFromShelf = async (id: string) => {
     setShelfIds((current) => current.filter((item) => item !== id));
-    notify('Book removed from your shelf');
+    try {
+      await apiJson(`/me/book-lists/SHELF/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      notify('Book removed from your shelf');
+    } catch (cause) {
+      setShelfIds((current) => current.includes(id) ? current : [...current, id]);
+      notify(cause instanceof Error ? cause.message : 'Could not remove the book from your shelf.');
+    }
   };
   const completeCheckout = (bookId: string | null, kind = 'EBOOK', articleId: string | null = null) => {
     if (bookId) setShelfIds((current) => current.includes(bookId) ? current : [...current, bookId]);
@@ -2188,8 +2223,40 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
   const [page, setPage] = useState(1);
   const [progressReadyId, setProgressReadyId] = useState('');
   useEffect(() => {
-    setBookmarked(window.localStorage.getItem(`readsphere-bookmark-${id}`) === 'saved');
+    if (!id) return;
+    let active = true;
+    const legacy = window.localStorage.getItem(`readsphere-bookmark-${id}`) === 'saved';
+    apiJson<{ shelf: string[]; wishlist: string[]; bookmark: string[] }>('/me/book-lists').then(async (lists) => {
+      if (!active) return;
+      let saved = lists.bookmark.includes(id);
+      if (saved) window.localStorage.removeItem(`readsphere-bookmark-${id}`);
+      if (legacy && !saved) {
+        try {
+          await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'BOOKMARK', bookId: id }) });
+          saved = true;
+          window.localStorage.removeItem(`readsphere-bookmark-${id}`);
+        } catch {
+          saved = true;
+        }
+      }
+      if (active) setBookmarked(saved);
+    }).catch(() => { if (active) setBookmarked(legacy); });
+    return () => { active = false; };
   }, [id]);
+  const toggleBookmark = async () => {
+    if (!book) return;
+    const next = !bookmarked;
+    setBookmarked(next);
+    try {
+      if (next) await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'BOOKMARK', bookId: book.id }) });
+      else await apiJson(`/me/book-lists/BOOKMARK/${encodeURIComponent(book.id)}`, { method: 'DELETE' });
+      window.localStorage.removeItem(`readsphere-bookmark-${book.id}`);
+      onSave(next ? 'Bookmark saved' : 'Bookmark removed');
+    } catch (cause) {
+      setBookmarked(!next);
+      onSave(cause instanceof Error ? cause.message : 'Could not update the bookmark.');
+    }
+  };
   useEffect(() => {
     if (!book || book.uploaded) return;
     let active = true;
@@ -2291,7 +2358,7 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
         <Link to={`/book/${book.id}`} className="reader-back"><Icon name="arrow" size={18} /><span>Book details</span></Link>
         <div className="reader-toolbar-actions">
           <span className="reader-sample-label">FREE SAMPLE</span>
-          <button className={`reader-icon-button ${bookmarked ? 'active' : ''}`} aria-label={bookmarked ? 'Remove bookmark' : 'Add bookmark'} aria-pressed={bookmarked} onClick={() => { const next = !bookmarked; setBookmarked(next); if (next) window.localStorage.setItem(`readsphere-bookmark-${book.id}`, 'saved'); else window.localStorage.removeItem(`readsphere-bookmark-${book.id}`); onSave(next ? 'Bookmark saved on this device' : 'Bookmark removed'); }}><Icon name="bookmark" size={18} /></button>
+          <button className={`reader-icon-button ${bookmarked ? 'active' : ''}`} aria-label={bookmarked ? 'Remove bookmark' : 'Add bookmark'} aria-pressed={bookmarked} onClick={() => void toggleBookmark()}><Icon name="bookmark" size={18} /></button>
           <button className="reader-icon-button" aria-label="Decrease text size" onClick={() => setFontSize((size) => Math.max(16, size - 1))}><Icon name="minus" size={18} /></button>
           <span className="font-size-label">Aa</span>
           <button className="reader-icon-button" aria-label="Increase text size" onClick={() => setFontSize((size) => Math.min(26, size + 1))}><Icon name="plus" size={18} /></button>

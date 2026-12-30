@@ -13,6 +13,11 @@ describe('LibraryService account export', () => {
     subscription: list(),
     readingProgress: list(),
     passage: list(),
+    bookListEntry: {
+      findMany: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
     note: list(),
     readingGoal: list(),
     readingSession: list(),
@@ -76,11 +81,48 @@ describe('LibraryService account export', () => {
     expect(result.profile).toMatchObject({ name: 'Reader', reminderEnabled: true });
     expect(result.writing.articles).toHaveLength(1);
     expect(result.reading.passages).toEqual([]);
+    expect(result.reading.bookLists).toEqual([]);
     const text = JSON.stringify(result);
     expect(text).not.toContain('passwordHash');
     expect(text).not.toContain('totpSecretEnc');
     expect(text).not.toContain('stripeRestrictedKeyEnc');
     expect(text).not.toContain('razorpayKeySecretEnc');
+  });
+
+  it('lists saved books by kind and adds or removes entries', async () => {
+    prisma.bookListEntry.findMany.mockResolvedValue([
+      { kind: 'SHELF', bookId: 'sample-1' },
+      { kind: 'WISHLIST', bookId: 'book-1' },
+      { kind: 'BOOKMARK', bookId: 'book-1' },
+    ]);
+
+    expect(await service.getBookLists('user-1')).toEqual({
+      shelf: ['sample-1'],
+      wishlist: ['book-1'],
+      bookmark: ['book-1'],
+    });
+
+    expect(await service.addBookListEntry('user-1', 'WISHLIST', 'book-2')).toEqual({
+      kind: 'WISHLIST',
+      bookId: 'book-2',
+      saved: true,
+    });
+    expect(prisma.bookListEntry.upsert).toHaveBeenCalledWith({
+      where: { userId_kind_bookId: { userId: 'user-1', kind: 'WISHLIST', bookId: 'book-2' } },
+      create: { userId: 'user-1', kind: 'WISHLIST', bookId: 'book-2' },
+      update: {},
+    });
+
+    expect(await service.removeBookListEntry('user-1', 'WISHLIST', 'book-2')).toEqual({
+      kind: 'WISHLIST',
+      bookId: 'book-2',
+      saved: false,
+    });
+    expect(prisma.bookListEntry.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', kind: 'WISHLIST', bookId: 'book-2' },
+    });
+
+    await expect(service.addBookListEntry('user-1', 'NOPE', 'book-3')).rejects.toThrow('Unknown book list');
   });
 
   it('throws when the user is missing', async () => {

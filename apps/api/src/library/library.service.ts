@@ -11,6 +11,7 @@ import { SUBSCRIPTION_PLAN_LIST } from '../payments/pricing';
 import {
   CreateBookCommentDto,
   CreateBookRequestDto,
+  BOOK_LIST_KINDS,
   CreatePassageDto,
   LogSessionDto,
   SaveNoteDto,
@@ -87,7 +88,7 @@ export class LibraryService {
     });
     if (!account) throw new NotFoundException('User not found');
     const [
-      libraryItems, rentals, subscription, progress, passages, notes, goal, sessions,
+      libraryItems, rentals, subscription, progress, passages, notes, bookLists, goal, sessions,
       bookRequests, bookRatings, bookComments, articles, likes, comments, following, followers,
       purchases, orders, sentMessages, receivedMessages, blocks, reports, whiteboards,
       podcasts, stories, studioProjects, chatMessages, pushDevices,
@@ -98,6 +99,7 @@ export class LibraryService {
       this.prisma.readingProgress.findMany({ where: { userId } }),
       this.prisma.passage.findMany({ where: { userId } }),
       this.prisma.note.findMany({ where: { userId } }),
+      this.prisma.bookListEntry.findMany({ where: { userId } }),
       this.prisma.readingGoal.findUnique({ where: { userId } }),
       this.prisma.readingSession.findMany({ where: { userId } }),
       this.prisma.bookRequest.findMany({ where: { userId } }),
@@ -141,7 +143,7 @@ export class LibraryService {
       libraryItems,
       rentals,
       subscription,
-      reading: { progress, passages, goal, sessions, bookRequests, bookRatings, bookComments },
+      reading: { progress, passages, bookLists, goal, sessions, bookRequests, bookRatings, bookComments },
       writing: {
         articles,
         likes,
@@ -185,6 +187,36 @@ export class LibraryService {
       throw new BadRequestException(`${label} account ID must start with ${prefix}.`);
     }
     return trimmed;
+  }
+
+  async getBookLists(userId: string) {
+    const rows = await this.prisma.bookListEntry.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'asc' },
+      select: { kind: true, bookId: true },
+    });
+    const byKind = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.bookId);
+    return { shelf: byKind('SHELF'), wishlist: byKind('WISHLIST'), bookmark: byKind('BOOKMARK') };
+  }
+
+  async addBookListEntry(userId: string, kind: string, bookId: string) {
+    if (!BOOK_LIST_KINDS.includes(kind as (typeof BOOK_LIST_KINDS)[number])) {
+      throw new BadRequestException('Unknown book list');
+    }
+    await this.prisma.bookListEntry.upsert({
+      where: { userId_kind_bookId: { userId, kind, bookId } },
+      create: { userId, kind, bookId },
+      update: {},
+    });
+    return { kind, bookId, saved: true };
+  }
+
+  async removeBookListEntry(userId: string, kind: string, bookId: string) {
+    if (!BOOK_LIST_KINDS.includes(kind as (typeof BOOK_LIST_KINDS)[number])) {
+      throw new BadRequestException('Unknown book list');
+    }
+    await this.prisma.bookListEntry.deleteMany({ where: { userId, kind, bookId } });
+    return { kind, bookId, saved: false };
   }
 
   async listPassages(userId: string, kind?: string) {

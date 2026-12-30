@@ -83,6 +83,7 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [noAccess, setNoAccess] = useState(false);
+  const [bookmarked, setBookmarked] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfCount, setPdfCount] = useState(0);
@@ -664,6 +665,41 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
     ? (pdfCount ? `Page ${pdfPage} of ${pdfCount}` : '')
     : (epubTotal ? `Page ${epubLocation + 1} of ${epubTotal}` : 'Reading');
 
+  useEffect(() => {
+    let active = true;
+    const legacy = window.localStorage.getItem(`readsphere-bookmark-${book.id}`) === 'saved';
+    apiJson<{ shelf: string[]; wishlist: string[]; bookmark: string[] }>('/me/book-lists').then(async (lists) => {
+      if (!active) return;
+      let saved = lists.bookmark.includes(book.id);
+      if (saved) window.localStorage.removeItem(`readsphere-bookmark-${book.id}`);
+      if (legacy && !saved) {
+        try {
+          await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'BOOKMARK', bookId: book.id }) });
+          saved = true;
+          window.localStorage.removeItem(`readsphere-bookmark-${book.id}`);
+        } catch {
+          saved = true;
+        }
+      }
+      if (active) setBookmarked(saved);
+    }).catch(() => { if (active) setBookmarked(legacy); });
+    return () => { active = false; };
+  }, [book.id]);
+
+  const toggleBookmark = async () => {
+    const next = !bookmarked;
+    setBookmarked(next);
+    try {
+      if (next) await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'BOOKMARK', bookId: book.id }) });
+      else await apiJson(`/me/book-lists/BOOKMARK/${encodeURIComponent(book.id)}`, { method: 'DELETE' });
+      window.localStorage.removeItem(`readsphere-bookmark-${book.id}`);
+      setNotice(next ? 'Bookmark saved.' : 'Bookmark removed.');
+    } catch (cause) {
+      setBookmarked(!next);
+      setNotice(cause instanceof Error ? cause.message : 'Could not update the bookmark.');
+    }
+  };
+
   return (
     <div className={`m-reader m-reader-${theme}`} ref={readerRootRef}>
       <header className="m-reader-header">
@@ -675,6 +711,9 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
           <span>{book.author}</span>
         </div>
         <div className="m-reader-head-actions">
+          <button type="button" className={`m-reader-tool ${bookmarked ? 'active' : ''}`} onClick={() => void toggleBookmark()} aria-label={bookmarked ? 'Remove bookmark' : 'Add bookmark'} aria-pressed={bookmarked}>
+            <Icon name="bookmark" size={20} />
+          </button>
           {phase === 'ready' && (
             <button type="button" className={`m-reader-tool m-reader-fullscreen ${isFullscreen ? 'active' : ''}`} onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}>
               {isFullscreen ? '⤢' : '⛶'}

@@ -607,8 +607,20 @@ export function MobileApp() {
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem('readsphere-wishlist', savedBookIds.join(','));
-  }, [savedBookIds]);
+    if (!authed) return;
+    let active = true;
+    apiJson<{ shelf: string[]; wishlist: string[]; bookmark: string[] }>('/me/book-lists').then(async (remote) => {
+      if (!active) return;
+      const raw = window.localStorage.getItem('readsphere-wishlist');
+      const local = raw ? raw.split(',').filter(Boolean) : [];
+      const missing = local.filter((id) => !remote.wishlist.includes(id));
+      const results = await Promise.all(missing.map((bookId) => apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'WISHLIST', bookId }) }).then(() => true).catch(() => false)));
+      if (!active) return;
+      setSavedBookIds((current) => [...new Set([...remote.wishlist, ...local, ...current])]);
+      if (results.every(Boolean)) window.localStorage.removeItem('readsphere-wishlist');
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [authed]);
 
   const loadAll = useCallback(async () => {
     if (!window.sessionStorage.getItem('readsphere-access-token')) {
@@ -1318,9 +1330,17 @@ export function MobileApp() {
     }
   };
 
-  const toggleSavedBook = (id: string) => {
-    setSavedBookIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
-    showToast(savedBookIds.includes(id) ? 'Removed from your read-list.' : 'Added to your read-list.');
+  const toggleSavedBook = async (id: string) => {
+    const saved = savedBookIds.includes(id);
+    setSavedBookIds((current) => saved ? current.filter((item) => item !== id) : [...current, id]);
+    try {
+      if (saved) await apiJson(`/me/book-lists/WISHLIST/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      else await apiJson('/me/book-lists', { method: 'POST', body: JSON.stringify({ kind: 'WISHLIST', bookId: id }) });
+      showToast(saved ? 'Removed from your read-list.' : 'Added to your read-list.');
+    } catch (cause) {
+      setSavedBookIds((current) => saved ? [...new Set([...current, id])] : current.filter((item) => item !== id));
+      showToast(errorText(cause, 'Could not update your read-list.'));
+    }
   };
 
   const selectTab = (next: MTab) => {
