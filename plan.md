@@ -239,6 +239,7 @@ Notes:
 - Env: `MOBILE_DEEP_LINK_URL`; optional web build `VITE_WEB_URL` for the web purchase link. Native builds need an absolute `VITE_API_URL`.
 - Tests: `auth.integration.spec.ts` covers mobile OAuth state, deep-link token return and deep-link error return.
 - `scripts/smoke.sh` checks health, catalog, payment options, profile, library, rentals, subscription and an owned book read. `scripts/backup.sh` backs up PostgreSQL and optionally the object-storage volume.
+- Web legal pages: `/support`, `/privacy` and `/terms` are public pages in `apps/web/src/pages/LegalPages.tsx`, linked from the login screen and Settings. The support email comes from `VITE_SUPPORT_EMAIL` (default `support@readsphere.app`). Draft app store listing text and privacy labels are in `docs/STORE.md`. A real support inbox, legal review, store assets and store accounts are still open.
 - Still open before launch: device smoke tests, provider test purchase run, production env and HTTPS, backup restore test, uptime alerts, support/privacy/terms pages, store metadata.
 
 ---

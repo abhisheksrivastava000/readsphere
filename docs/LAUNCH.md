@@ -103,7 +103,7 @@ Required values:
 - `FCM_SERVICE_ACCOUNT_JSON` is the Firebase service account JSON (one line) for native app push reminders. Add `google-services.json` to `apps/web/android/app/` and the APNs key to the Firebase project for iOS, then run `pnpm --filter web mobile:sync`. Also set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_SUBJECT` for browser push. Device push delivery is not tested on a device yet. Exact setup and device test steps: [FIREBASE_PUSH.md](FIREBASE_PUSH.md).
 - `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and `MINIO_BUCKET` point to production object storage with private access.
 - `AUTH_RATE_LIMIT_PER_15_MIN`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `LOGIN_LOCKOUT_ATTEMPTS`, and `LOGIN_LOCKOUT_MINUTES` set the login limits.
-- Build the web app with `VITE_API_URL=https://<api-host>`. Set `VITE_WEB_URL` only if your store listing allows the web link (see section 2).
+- Build the web app with `VITE_API_URL=https://<api-host>`. Set `VITE_SUPPORT_EMAIL` to the monitored support inbox shown on the support, privacy and terms pages. Set `VITE_WEB_URL` only if your store listing allows the web link (see section 2).
 
 Release checks:
 
@@ -152,7 +152,8 @@ Launch checks:
 
 ## 7. Support, refunds and moderation procedures
 
-- [ ] Publish a support email and privacy/terms pages on the web app.
+- [~] Support, privacy and terms pages are built at `/support`, `/privacy` and `/terms`, linked from the login screen and Settings. The support email comes from `VITE_SUPPORT_EMAIL` (default `support@readsphere.app`). The text was checked against the current app features on 30 December 2026: paid posts, Book Studio review, seller payouts (90% author share), stories, podcasts, whiteboards, AI and dictionary, account deletion and reminders. Still open: add the operator's legal name and address, set the governing-law country, set a real monitored inbox, have a legal reviewer check the text, and publish the web app.
+- [~] Draft store listing metadata is in [STORE.md](STORE.md). Store assets, developer accounts and legal review are still open.
 - [ ] Train the moderator on the procedures below.
 
 Support:
@@ -214,5 +215,5 @@ Steps:
 - [ ] Email verification and password reset emails arrive from the production mail service.
 - [ ] Native apps pass the device smoke checklist on iOS and Android.
 - [ ] Store listings show the correct purchase policy. No external digital checkout links are in store builds unless store rules allow them.
-- [ ] Support email, refund procedure and moderation procedure are published and trained.
-- [ ] Privacy policy, terms of service, and required store metadata are ready.
+- [~] Support, privacy and terms pages are built; open: real support inbox, legal review and publication. Draft store metadata is in [STORE.md](STORE.md); open: store assets and accounts.
+- [ ] Support, refund and moderation procedures are trained with the moderator.

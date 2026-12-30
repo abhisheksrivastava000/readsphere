@@ -50,6 +50,7 @@ import {
   SubscriptionPage,
 } from './pages/PreviewPages';
 import { PublicDraftPage, SpacePage } from './pages/SpacePage';
+import { PrivacyPage, SupportPage, TermsPage } from './pages/LegalPages';
 import { PodcastsPage } from './pages/PodcastsPage';
 import { SharedWhiteboardPage, WhiteboardEditorPage, WhiteboardsPage } from './pages/WhiteboardPage';
 import { DictionaryResult, googleDefinitionUrl, type DictionaryEntry } from './components/DictionaryResult';
@@ -486,6 +487,19 @@ function AppContent() {
     );
   }
 
+  if (!authenticated && ['/support', '/privacy', '/terms'].includes(location.pathname)) {
+    return (
+      <div className="legal-frame">
+        <Routes>
+          <Route path="/support" element={<SupportPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+        </Routes>
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </div>
+    );
+  }
+
   if (!authenticated) {
     return (
       <div className="login-shell">
@@ -580,6 +594,9 @@ function AppContent() {
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
+            <Route path="/support" element={<SupportPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
             <Route path="/space" element={<SpacePage onNotify={notify} onCheckout={setCheckoutRequest} refreshTick={spaceRefreshTick} isAdmin={isAdmin} viewerId={viewer?.id} />} />
             <Route path="/space/draft/:token" element={<PublicDraftPage />} />
             <Route path="/checkout/success" element={<CheckoutSuccessPage onCompleted={completeCheckout} />} />

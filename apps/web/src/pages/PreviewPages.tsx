@@ -2576,6 +2576,7 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
       {reminderNotice && <p className="form-success" role="status">{reminderNotice}</p>}
       {reminderError && <p className="login-error" role="alert">{reminderError}</p>}
       <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /></div>
+    <p className="legal-links"><Link to="/support">Support</Link> · <Link to="/privacy">Privacy policy</Link> · <Link to="/terms">Terms of service</Link></p>
   </div>;
 }
 
@@ -3125,6 +3126,7 @@ export function LoginPage({ onAuthenticated, onNotify }: { onAuthenticated: () =
         </div>
         <div className="auth-note"><span className="studio-decoration"><Icon name="book" size={27} /></span><span className="eyebrow">YOUR SPACE, YOUR PACE</span><p>Your reading notes and private writing belong to you.</p><small>Sign in or create an account to enter ReadSphere.</small></div>
       </div>
+      <p className="legal-links login-legal"><Link to="/support">Support</Link> · <Link to="/privacy">Privacy policy</Link> · <Link to="/terms">Terms of service</Link></p>
     </div>
   </main>;
 }

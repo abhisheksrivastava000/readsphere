@@ -1753,6 +1753,29 @@ html[data-theme='dark'] .genre-tile .genre-count { color: rgba(62, 70, 56, .68);
 .app-frame:not(.theme-dark) .mobile-nav a { min-height: 46px; color: #8b8376; }
 .app-frame:not(.theme-dark) .mobile-nav a.active { color: #2f5542; font-weight: 700; }
 
+/* Public legal, support and terms pages */
+.legal-frame { min-height: 100vh; background: var(--paper, #f7f4ed); }
+.legal-page { max-width: 780px; margin: 0 auto; padding: 28px 22px 60px; color: #3a4036; }
+.legal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+.legal-back { color: #55684d; font-size: 12px; text-decoration: none; }
+.legal-content h1 { margin: 8px 0 6px; font-family: var(--serif); font-size: clamp(30px, 5vw, 42px); font-weight: 400; line-height: 1.15; }
+.legal-updated { margin: 0 0 22px; color: #82867b; font-size: 11px; }
+.legal-content h2 { margin: 24px 0 6px; font-size: 15px; color: #30362c; }
+.legal-content p, .legal-content li { color: #555c50; font-size: 13px; line-height: 1.7; }
+.legal-content p { margin: 0 0 10px; }
+.legal-content ul { margin: 6px 0 10px; padding-left: 20px; }
+.legal-content li { margin-bottom: 6px; }
+.legal-content a, .legal-links a { color: #2f5d50; }
+.legal-footer { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 30px; padding-top: 16px; border-top: 1px solid #e2ddd2; }
+.legal-footer a { color: #55684d; font-size: 12px; text-decoration: none; }
+.legal-links { margin: 18px 0 0; color: #82867b; font-size: 12px; }
+.login-legal { margin-top: 20px; }
+.app-frame.theme-dark .legal-page { color: #e0e5dc; }
+.app-frame.theme-dark .legal-content h2 { color: #f0f3ec; }
+.app-frame.theme-dark .legal-content p, .app-frame.theme-dark .legal-content li { color: #c3cabd; }
+.app-frame.theme-dark .legal-content a, .app-frame.theme-dark .legal-links a { color: #9fc3b3; }
+.app-frame.theme-dark .legal-links { color: #9aa595; }
+
 .login-shell .login-screen {
   background:
     radial-gradient(80% 50% at 100% 0, #fbe0cd 0, transparent 60%),
