@@ -718,7 +718,7 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
       )}
 
       {notice && <p className="m-reader-notice" role="alert">{notice}</p>}
-      {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
+      {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} chapters={narration.chapters} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
 
       <div className={`m-reader-body m-reader-body-${theme}`}>
         {phase === 'loading' && (

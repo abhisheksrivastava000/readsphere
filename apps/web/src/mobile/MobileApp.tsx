@@ -26,6 +26,7 @@ import {
   type MFeatureKey,
 } from './MobileFeatureScreens';
 import { apiJson, apiPath, authenticatedFetch, responseError } from '../utils/apiClient';
+import { disableNativePush, syncNativePush } from '../utils/nativePush';
 import { dualCents, formatDualMoney } from '../utils/pricing';
 import './mobile.css';
 
@@ -638,6 +639,11 @@ export function MobileApp() {
   }, [authed, loadAll]);
 
   useEffect(() => {
+    if (!authed) return;
+    void syncNativePush().catch(() => undefined);
+  }, [authed]);
+
+  useEffect(() => {
     window.localStorage.setItem('readsphere-theme', darkMode ? 'dark' : 'light');
     document.documentElement.style.colorScheme = darkMode ? 'dark' : 'light';
   }, [darkMode]);
@@ -1234,6 +1240,7 @@ export function MobileApp() {
 
   const signOut = async () => {
     stopListening();
+    void disableNativePush();
     const refreshToken = window.sessionStorage.getItem('readsphere-refresh-token');
     window.sessionStorage.removeItem('readsphere-access-token');
     window.sessionStorage.removeItem('readsphere-refresh-token');

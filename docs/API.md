@@ -111,8 +111,8 @@ Drafts (`status: "DRAFT"`) can be saved with an empty or partial body. Publishin
 | `POST` | `/space/articles` | Create a post. Body: `{ "body": string, "title"?: string, "subtitle"?: string, "category"?: string, "status"?: "DRAFT"\|"PUBLISHED" }`. |
 | `PATCH` | `/space/articles/:id` | Update an own post. |
 | `DELETE` | `/space/articles/:id` | Delete an own post (admins can delete any). |
-| `POST` | `/space/media` | Upload a post image as `multipart/form-data` with field `file`. PNG, JPEG, GIF, WebP, or AVIF, max 5 MB. Returns `{ id, url, mimeType, size, createdAt }`; `url` is absolute. |
-| `GET` | `/space/media/:id` | Public. Returns the stored image bytes with the validated type. |
+| `POST` | `/space/media` | Upload a post image, audio or video file as `multipart/form-data` with field `file`. Images: PNG, JPEG, GIF, WebP, or AVIF, max 5 MB. Audio and video: MP3, M4A, OGG, WAV, WebM, MP4, or MOV, max 25 MB. Returns `{ id, url, mimeType, size, createdAt }`; `url` is absolute. |
+| `GET` | `/space/media/:id` | Public. Returns the stored media bytes with the validated type. Supports `Range` requests for audio and video seeking. |
 | `POST` | `/space/articles/:id/like` | Toggle like. Returns `{ liked, likeCount }`. |
 | `GET` | `/space/articles/:id/comments` | List comments. |
 | `POST` | `/space/articles/:id/comments` | Add a text-only comment. |
@@ -314,10 +314,12 @@ All routes need a signed-in user unless marked public.
 | `GET` | `/podcasts/episodes/:episodeId/media` | Public episode stream. Supports `Range` requests for audio and video seeking. |
 | `GET` | `/me/reminder` | Read the daily reading reminder setting (`enabled`, `hour`, `utcOffset`, `lastSentAt`). |
 | `PUT` | `/me/reminder` | Save `enabled`, local `hour` (0–23) and device `utcOffset` in minutes. |
-| `POST` | `/me/reminder/test` | Send one test reminder now by email and to saved browser push subscriptions. |
+| `POST` | `/me/reminder/test` | Send one test reminder now by email, browser push subscriptions and saved app devices. |
 | `GET` | `/me/reminder/push` | Read the browser push public key (`publicKey`, or `null` when push is not configured). |
 | `POST` | `/me/reminder/push` | Save a browser push subscription (`endpoint` and `keys.p256dh` / `keys.auth`). |
 | `DELETE` | `/me/reminder/push` | Remove a browser push subscription by `endpoint`. |
+| `POST` | `/me/reminder/devices` | Save a native app push token (`token`, `platform`: `ios` or `android`). |
+| `DELETE` | `/me/reminder/devices` | Remove a native app push token by `token`. |
 | `POST` | `/chat/users/:userId/block` | Block a reader in chat. Blocked readers cannot message you. |
 | `DELETE` | `/chat/users/:userId/block` | Unblock a reader. |
 | `POST` | `/chat/reports` | Report a reader or a direct message (`reportedUserId`, optional `messageId`, `reason`, optional `detail`). Reasons: `spam`, `harassment`, `abuse`, `impersonation`, `other`. |
@@ -333,6 +335,9 @@ logged reading that local day and have not received a reminder that day. When SM
 not configured in development, the email text goes to the server log. When
 `WEB_PUSH_PUBLIC_KEY` and `WEB_PUSH_PRIVATE_KEY` are set, the same reminder is also
 sent to saved browser push subscriptions. Expired subscriptions (404 or 410) are removed.
+When `FCM_SERVICE_ACCOUNT_JSON` is set, the reminder is also sent to saved native app
+devices through Firebase Cloud Messaging. Dead device tokens (404 or `UNREGISTERED`)
+are removed.
 
 ## Stories
 

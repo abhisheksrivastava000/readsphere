@@ -54,11 +54,11 @@ export class SpaceController {
   @Post('media')
   @UseInterceptors(
     FileInterceptor('file', {
-      limits: { fileSize: 5 * 1024 * 1024 },
+      limits: { fileSize: 25 * 1024 * 1024 },
     }),
   )
   uploadMedia(@Req() req: AuthedRequest, @UploadedFile() file?: Express.Multer.File) {
-    if (!file) throw new BadRequestException('Choose an image file');
+    if (!file) throw new BadRequestException('Choose a file to upload');
     return this.space.uploadMedia(req.user.id, file);
   }
 

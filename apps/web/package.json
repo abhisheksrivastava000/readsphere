@@ -20,6 +20,7 @@
     "@capacitor/browser": "^9.0.3",
     "@capacitor/core": "^9.2.0",
     "@capacitor/ios": "^9.2.0",
+    "@capacitor/push-notifications": "^9.0.3",
     "epubjs": "^0.3.93",
     "pdfjs-dist": "^4.10.38",
     "react": "^18.2.0",

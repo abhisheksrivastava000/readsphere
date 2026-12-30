@@ -8,25 +8,52 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AudioJob } from '@prisma/client';
+import { AudioJob, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AudiobooksService } from '../audiobooks/audiobooks.service';
-import { BookTextService } from '../ai/book-text.service';
+import { BookSection, BookTextService } from '../ai/book-text.service';
 import { BookStorageService } from '../storage/book-storage.service';
 import { articleRequiresPayment } from '../space/article-access';
 
 const DEFAULT_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 const AUDIO_PREFIX = 'audio/';
 const WORKER_INTERVAL_MS = 15_000;
+// ElevenLabs mp3_44100_128 output is 128 kbps, so each second is about 16 KB.
+const MP3_BYTES_PER_SECOND = 16_000;
+const MAX_CHAPTERS = 60;
+
+export type AudioChapter = { label: string; start: number };
 
 export type NarrationStatus = {
   status: 'NONE' | AudioJob['status'];
   ready: boolean;
   configured: boolean;
   audioUrl: string | null;
+  chapters: AudioChapter[];
   error: string | null;
   jobId: string | null;
 };
+
+function groupSections(sections: BookSection[]): BookSection[] {
+  if (sections.length <= MAX_CHAPTERS) return sections;
+  const groupSize = Math.ceil(sections.length / MAX_CHAPTERS);
+  const groups: BookSection[] = [];
+  for (let index = 0; index < sections.length; index += groupSize) {
+    const slice = sections.slice(index, index + groupSize);
+    const first = slice[0].label;
+    const last = slice[slice.length - 1].label;
+    groups.push({ label: first === last ? first : `${first} – ${last}`, text: slice.map((section) => section.text).join('\n\n') });
+  }
+  return groups;
+}
+
+function jobChapters(chapters: Prisma.JsonValue | null): AudioChapter[] {
+  if (!Array.isArray(chapters)) return [];
+  return chapters.filter(
+    (chapter): chapter is AudioChapter =>
+      typeof chapter === 'object' && chapter !== null && typeof (chapter as AudioChapter).label === 'string' && Number.isFinite((chapter as AudioChapter).start),
+  );
+}
 
 function narrationText(article: { category: string; title: string; subtitle: string; body: string }) {
   const text = article.body
@@ -223,6 +250,7 @@ export class NarrationService implements OnModuleInit, OnModuleDestroy {
       ready,
       configured: this.isConfigured(),
       audioUrl: ready ? `/narration/${scope}/${encodeURIComponent(targetId)}/audio` : null,
+      chapters: scope === 'books' ? jobChapters(job?.chapters ?? null) : [],
       error: status === 'FAILED' ? job?.error ?? 'Audio generation failed.' : null,
       jobId: job?.id ?? null,
     };
@@ -260,6 +288,8 @@ export class NarrationService implements OnModuleInit, OnModuleDestroy {
       }
       let text = '';
       let storageKey = '';
+      let audio: Buffer | null = null;
+      let chapters: AudioChapter[] | null = null;
       if (next.articleId) {
         const article = await this.prisma.article.findUnique({
           where: { id: next.articleId },
@@ -283,21 +313,38 @@ export class NarrationService implements OnModuleInit, OnModuleDestroy {
         if (!file) throw new NotFoundException('This book has no readable file to narrate.');
         const content = await this.storage.read(file.storageKey);
         const sections = await this.bookText.extract(file.format, content);
-        text = [
-          book.title.trim(),
-          book.author.trim() ? `by ${book.author.trim()}` : '',
-          ...sections.map((section) => section.text),
-        ].filter(Boolean).join('\n\n').trim();
-        if (!text) throw new NotFoundException('This book has no extractable text to narrate.');
+        const intro = [book.title.trim(), book.author.trim() ? `by ${book.author.trim()}` : ''].filter(Boolean).join('\n\n');
+        const groups = groupSections(sections);
+        const parts: Buffer[] = [];
+        const markers: AudioChapter[] = [];
+        let totalBytes = 0;
+        for (let index = 0; index < groups.length; index += 1) {
+          const group = groups[index];
+          const chapterText = [index === 0 ? intro : '', group.text].filter(Boolean).join('\n\n').trim();
+          if (!chapterText) continue;
+          const part = await this.audiobooks.generate({ text: chapterText, voiceId: next.voice || this.voiceId() });
+          if (!part.length) continue;
+          markers.push({ label: group.label, start: Math.round((totalBytes / MP3_BYTES_PER_SECOND) * 10) / 10 });
+          parts.push(part);
+          totalBytes += part.length;
+        }
+        if (!parts.length) throw new NotFoundException('This book has no extractable text to narrate.');
+        audio = Buffer.concat(parts);
+        chapters = markers;
         storageKey = `${AUDIO_PREFIX}books/${next.id}.mp3`;
       } else {
         throw new NotFoundException('Audio job has no article or book.');
       }
-      const audio = await this.audiobooks.generate({ text, voiceId: next.voice || this.voiceId() });
-      await this.storage.putAudio(storageKey, audio);
+      const audioBuffer = audio ?? (await this.audiobooks.generate({ text, voiceId: next.voice || this.voiceId() }));
+      await this.storage.putAudio(storageKey, audioBuffer);
       await this.prisma.audioJob.update({
         where: { id: next.id },
-        data: { status: 'READY', storageKey, error: null },
+        data: {
+          status: 'READY',
+          storageKey,
+          error: null,
+          ...(chapters ? { chapters: chapters as unknown as Prisma.InputJsonValue } : {}),
+        },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Audio generation failed.';

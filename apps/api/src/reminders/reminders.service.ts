@@ -8,12 +8,14 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { GoogleAuth } from 'google-auth-library';
 import webpush from 'web-push';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../auth/mail.service';
-import { PushSubscriptionDto, UpdateReminderDto } from './dto/reminder.dto';
+import { PushSubscriptionDto, RegisterPushDeviceDto, UpdateReminderDto } from './dto/reminder.dto';
 
 const DEFAULT_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 
 type ReminderUser = {
   id: string;
@@ -81,6 +83,20 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     return { subscribed: false };
   }
 
+  async savePushDevice(userId: string, dto: RegisterPushDeviceDto) {
+    await this.prisma.pushDevice.upsert({
+      where: { token: dto.token },
+      create: { userId, token: dto.token, platform: dto.platform },
+      update: { userId, platform: dto.platform },
+    });
+    return { registered: true };
+  }
+
+  async removePushDevice(userId: string, token: string) {
+    await this.prisma.pushDevice.deleteMany({ where: { userId, token } });
+    return { registered: false };
+  }
+
   async getSettings(userId: string): Promise<ReminderSettings> {
     const profile = await this.prisma.userProfile.findUnique({
       where: { userId },
@@ -119,6 +135,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     const parts: string[] = [];
     if (delivered.email) parts.push(`email to ${user.email}`);
     if (delivered.push > 0) parts.push(`${delivered.push} browser push ${delivered.push === 1 ? 'notification' : 'notifications'}`);
+    if (delivered.app > 0) parts.push(`${delivered.app} app ${delivered.app === 1 ? 'notification' : 'notifications'}`);
     if (!parts.length) {
       return {
         sent: true,
@@ -197,18 +214,88 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       '— ReadSphere',
     ].join('\n');
     const email = await this.mail.send(user.email, subject, text);
-    const push = await this.sendPush(user.id, {
-      title: subject,
-      body: goalLine,
-      url: '/goals',
-    });
+    const push = await this.sendPush(user.id, { title: subject, body: goalLine, url: '/goals' });
+    const app = await this.sendNativePush(user.id, { title: subject, body: goalLine });
     if (markSent) {
       await this.prisma.userProfile.updateMany({
         where: { userId: user.id },
         data: { lastReminderSentAt: now },
       });
     }
-    return { email, push };
+    return { email, push, app };
+  }
+
+  private fcm() {
+    const raw = this.config.get<string>('FCM_SERVICE_ACCOUNT_JSON')?.trim();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as { project_id?: string; client_email?: string; private_key?: string };
+      if (!parsed.project_id || !parsed.client_email || !parsed.private_key) {
+        this.logger.warn('FCM_SERVICE_ACCOUNT_JSON is missing project_id, client_email or private_key.');
+        return null;
+      }
+      return {
+        projectId: parsed.project_id,
+        auth: new GoogleAuth({ credentials: parsed, scopes: [FCM_SCOPE] }),
+      };
+    } catch {
+      this.logger.warn('FCM_SERVICE_ACCOUNT_JSON is not valid JSON.');
+      return null;
+    }
+  }
+
+  private async fcmAccessToken(auth: GoogleAuth) {
+    const client = await auth.getClient();
+    const result = await client.getAccessToken();
+    if (!result.token) throw new Error('FCM access token was not returned.');
+    return result.token;
+  }
+
+  private async sendNativePush(userId: string, payload: { title: string; body: string }) {
+    const devices = await this.prisma.pushDevice.findMany({ where: { userId } });
+    if (!devices.length) return 0;
+    const fcm = this.fcm();
+    if (!fcm) return 0;
+    let accessToken: string;
+    try {
+      accessToken = await this.fcmAccessToken(fcm.auth);
+    } catch (error) {
+      this.logger.warn(`App notification sign-in failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      return 0;
+    }
+    let delivered = 0;
+    for (const device of devices) {
+      const outcome = await this.sendFcmMessage(fcm.projectId, accessToken, device.token, payload);
+      if (outcome === 'sent') delivered += 1;
+      if (outcome === 'stale') await this.prisma.pushDevice.deleteMany({ where: { id: device.id } });
+    }
+    return delivered;
+  }
+
+  private async sendFcmMessage(
+    projectId: string,
+    accessToken: string,
+    token: string,
+    notification: { title: string; body: string },
+  ): Promise<'sent' | 'stale' | 'failed'> {
+    try {
+      const response = await fetch(
+        `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: { token, notification } }),
+        },
+      );
+      if (response.ok) return 'sent';
+      const text = await response.text().catch(() => '');
+      if (response.status === 404 || text.includes('UNREGISTERED') || text.includes('INVALID_ARGUMENT')) return 'stale';
+      this.logger.warn(`App notification failed: status ${response.status}`);
+      return 'failed';
+    } catch (error) {
+      this.logger.warn(`App notification failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      return 'failed';
+    }
   }
 
   private async sendPush(userId: string, payload: { title: string; body: string; url: string }) {

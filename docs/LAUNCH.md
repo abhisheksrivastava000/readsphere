@@ -100,6 +100,7 @@ Required values:
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `MAIL_FROM` point to a real mail service. Test verification and reset emails.
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`, and `STRIPE_WEBHOOK_SECRET` are live or test values as planned. Point webhooks to the HTTPS API webhook paths. Never use a full `sk_live_...` key for seller credentials; sellers use restricted keys (`rk_...`) or Connect.
 - `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` are required for AI and stored audio. Check the AI and audio daily limits.
+- `FCM_SERVICE_ACCOUNT_JSON` is the Firebase service account JSON (one line) for native app push reminders. Add `google-services.json` to `apps/web/android/app/` and the APNs key to the Firebase project for iOS, then run `pnpm --filter web mobile:sync`. Also set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_SUBJECT` for browser push. Device push delivery is not tested on a device yet. Exact setup and device test steps: [FIREBASE_PUSH.md](FIREBASE_PUSH.md).
 - `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and `MINIO_BUCKET` point to production object storage with private access.
 - `AUTH_RATE_LIMIT_PER_15_MIN`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `LOGIN_LOCKOUT_ATTEMPTS`, and `LOGIN_LOCKOUT_MINUTES` set the login limits.
 - Build the web app with `VITE_API_URL=https://<api-host>`. Set `VITE_WEB_URL` only if your store listing allows the web link (see section 2).

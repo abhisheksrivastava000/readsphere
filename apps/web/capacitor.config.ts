@@ -5,6 +5,11 @@ const config: CapacitorConfig = {
   appName: 'ReadSphere',
   webDir: 'dist',
   backgroundColor: '#ffffff',
+  plugins: {
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert', 'banner', 'list'],
+    },
+  },
 };
 
 export default config;

@@ -430,6 +430,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   white-space: nowrap;
 }
 
+.narration-chapter {
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.narration-skip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .narration-seek {
   flex: 1 1 auto;
   min-width: 100px;

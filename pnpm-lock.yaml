@@ -216,6 +216,9 @@ importers:
       '@capacitor/ios':
         specifier: ^9.2.0
         version: 9.2.0(@capacitor/core@9.2.0)
+      '@capacitor/push-notifications':
+        specifier: ^9.0.3
+        version: 9.0.3(@capacitor/core@9.2.0)
       epubjs:
         specifier: ^0.3.93
         version: 0.3.93
@@ -572,6 +575,11 @@ packages:
     resolution: {integrity: sha512-sX3RhBCYgggdPcHUkj/hmR23u47spBHZBOCUWDVKtJiFtLMvFye4aOBqx9rraeRcobfzn35Sr98QobsHA1aHqw==}
     peerDependencies:
       '@capacitor/core': ^9.2.0
+
+  '@capacitor/push-notifications@9.0.3':
+    resolution: {integrity: sha512-ekG9QkIi4nigyMdmUGbmJWe4s7ANuupI2+RLnDd8qT5bM5mteB/Y31kAb9+Nj51BlU5mBbAn4hIVrcNTQ5vgXw==}
+    peerDependencies:
+      '@capacitor/core': '>=9.0.0'
 
   '@colors/colors@1.5.0':
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
@@ -5337,6 +5345,10 @@ snapshots:
       tslib: 2.9.1
 
   '@capacitor/ios@9.2.0(@capacitor/core@9.2.0)':
+    dependencies:
+      '@capacitor/core': 9.2.0
+
+  '@capacitor/push-notifications@9.0.3(@capacitor/core@9.2.0)':
     dependencies:
       '@capacitor/core': 9.2.0
 

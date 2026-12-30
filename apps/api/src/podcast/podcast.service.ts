@@ -10,30 +10,10 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookStorageService } from '../storage/book-storage.service';
+import { detectMediaType } from '../storage/media-types';
 import { CreatePodcastDto, UpdatePodcastDto, UploadEpisodeDto } from './dto/podcast.dto';
 
 export const MAX_EPISODE_BYTES = 25 * 1024 * 1024;
-
-type MediaKind = 'AUDIO' | 'VIDEO';
-
-type MediaType = { kind: MediaKind; ext: string; container: 'mp3' | 'ftyp' | 'ogg' | 'wav' | 'ebml'; mimeType: string };
-
-const MEDIA_TYPES: Record<string, MediaType> = {
-  'audio/mpeg': { kind: 'AUDIO', ext: 'mp3', container: 'mp3', mimeType: 'audio/mpeg' },
-  'audio/mp3': { kind: 'AUDIO', ext: 'mp3', container: 'mp3', mimeType: 'audio/mpeg' },
-  'audio/mp4': { kind: 'AUDIO', ext: 'm4a', container: 'ftyp', mimeType: 'audio/mp4' },
-  'audio/x-m4a': { kind: 'AUDIO', ext: 'm4a', container: 'ftyp', mimeType: 'audio/mp4' },
-  'audio/m4a': { kind: 'AUDIO', ext: 'm4a', container: 'ftyp', mimeType: 'audio/mp4' },
-  'audio/ogg': { kind: 'AUDIO', ext: 'ogg', container: 'ogg', mimeType: 'audio/ogg' },
-  'audio/wav': { kind: 'AUDIO', ext: 'wav', container: 'wav', mimeType: 'audio/wav' },
-  'audio/x-wav': { kind: 'AUDIO', ext: 'wav', container: 'wav', mimeType: 'audio/wav' },
-  'audio/wave': { kind: 'AUDIO', ext: 'wav', container: 'wav', mimeType: 'audio/wav' },
-  'audio/webm': { kind: 'AUDIO', ext: 'webm', container: 'ebml', mimeType: 'audio/webm' },
-  'video/mp4': { kind: 'VIDEO', ext: 'mp4', container: 'ftyp', mimeType: 'video/mp4' },
-  'video/webm': { kind: 'VIDEO', ext: 'webm', container: 'ebml', mimeType: 'video/webm' },
-  'video/quicktime': { kind: 'VIDEO', ext: 'mov', container: 'ftyp', mimeType: 'video/quicktime' },
-  'video/ogg': { kind: 'VIDEO', ext: 'ogv', container: 'ogg', mimeType: 'video/ogg' },
-};
 
 const ownerSelect = {
   id: true,
@@ -43,23 +23,6 @@ const ownerSelect = {
 
 function displayName(owner: { email: string; profile: { name: string | null } | null }) {
   return owner.profile?.name?.trim() || owner.email.split('@')[0];
-}
-
-function hasSignature(buffer: Buffer, container: MediaType['container']) {
-  if (buffer.length < 12) return false;
-  if (container === 'mp3') {
-    return buffer.subarray(0, 3).toString() === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
-  }
-  if (container === 'ftyp') {
-    return buffer.subarray(4, 8).toString() === 'ftyp';
-  }
-  if (container === 'ogg') {
-    return buffer.subarray(0, 4).toString() === 'OggS';
-  }
-  if (container === 'wav') {
-    return buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WAVE';
-  }
-  return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
 }
 
 @Injectable()
@@ -202,9 +165,8 @@ export class PodcastService {
     if (file.size > MAX_EPISODE_BYTES || file.buffer.length > MAX_EPISODE_BYTES) {
       throw new BadRequestException('Episodes can be up to 25 MB');
     }
-    const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
-    const media = MEDIA_TYPES[mime];
-    if (!media || !hasSignature(file.buffer, media.container)) {
+    const media = detectMediaType(file.mimetype, file.buffer);
+    if (!media) {
       throw new BadRequestException('Upload a valid audio or video file (MP3, M4A, OGG, WAV, WebM, MP4 or MOV)');
     }
     return media;

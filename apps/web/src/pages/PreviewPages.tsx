@@ -73,6 +73,14 @@ function normalizeEditorUrl(rawUrl: string) {
   return rawUrl.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
 }
 
+const SPACE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const SPACE_MEDIA_MAX_BYTES = 25 * 1024 * 1024;
+
+async function uploadSpaceMedia(file: File) {
+  const uploaded = await apiUpload<{ id: string; url: string }>('/space/media', file);
+  return uploaded.url;
+}
+
 function renderInlineMarkdown(text: string): ReactNode[] {
       const pattern = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*(.+?)\*\*|~~(.+?)~~|~([^~\n]+)~|\*(.+?)\*|`([^`]+)`|==(.+?)==|__([^_]+)__|\{\{color:(#[\da-f]{3,8})\|([^}]+)}}|\[\^([^\]\n]+)\]/gi;
   const result: ReactNode[] = [];
@@ -85,8 +93,8 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       result.push(<img key={key} src={match[2]} alt={match[1]} />);
     } else if (match[3] !== undefined && safeMarkdownUrl(match[4])) {
       const audioMeta = /^Audio( narration)?( download)?: (.+)$/.exec(match[3]);
-      if (audioMeta && match[4].startsWith('data:audio/')) result.push(<span className="markdown-audio" key={key}><audio src={match[4]} controls aria-label={`Audio: ${audioMeta[3]}`} />{audioMeta[2] && <a href={match[4]} download={audioMeta[3]}>Download audio</a>}</span>);
-      else if (match[3].startsWith('Video: ') && match[4].startsWith('data:video/')) result.push(<video key={key} src={match[4]} controls aria-label={match[3]} />);
+      if (audioMeta) result.push(<span className="markdown-audio" key={key}><audio src={match[4]} controls aria-label={`Audio: ${audioMeta[3]}`} />{audioMeta[2] && <a href={match[4]} download={audioMeta[3]}>Download audio</a>}</span>);
+      else if (match[3].startsWith('Video: ')) result.push(<video key={key} src={match[4]} controls aria-label={match[3].slice(7)} />);
       else if (match[3].startsWith('Button: ')) result.push(<a className="markdown-button" key={key} href={match[4]}>{match[3].slice(8)}</a>);
       else result.push(<a key={key} href={match[4]} download={match[3].startsWith('Attachment: ') ? match[3].slice(12) : undefined}>{match[3]}</a>);
     } else if (match[5] !== undefined) result.push(<strong key={key}>{match[5]}</strong>);
@@ -382,6 +390,7 @@ export function RichEditor({
   const [mediaDialog, setMediaDialog] = useState<'stock' | 'generate' | null>(null);
   const [audioDialogOpen, setAudioDialogOpen] = useState(false);
   const [audioFile, setAudioFile] = useState<{ name: string; url: string; size: number } | null>(null);
+  const [audioUploading, setAudioUploading] = useState(false);
   const [audioError, setAudioError] = useState('');
   const [audioNarration, setAudioNarration] = useState(false);
   const [audioDownload, setAudioDownload] = useState(false);
@@ -389,6 +398,7 @@ export function RichEditor({
   const [audioRecording, setAudioRecording] = useState(false);
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
   const [videoFile, setVideoFile] = useState<{ name: string; url: string; size: number } | null>(null);
+  const [videoUploading, setVideoUploading] = useState(false);
   const [videoError, setVideoError] = useState('');
   const [videoDragOver, setVideoDragOver] = useState(false);
   const [videoRecording, setVideoRecording] = useState(false);
@@ -576,7 +586,7 @@ export function RichEditor({
     event.target.value = '';
     if (!files.length) return;
     const kind = pendingMedia;
-    const supportedType = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(mpeg|mp3|x-mp3|wav|x-wav|aac|aiff|x-aiff|ogg|mp4|webm)|video\/(mp4|webm|quicktime|x-msvideo|avi|x-matroska|ogg)|application\/(pdf|zip|octet-stream)|text\/(plain|csv))$/i;
+    const supportedType = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|x-m4a|m4a|webm)|video\/(mp4|webm|quicktime|ogg)|application\/(pdf|zip|octet-stream)|text\/(plain|csv))$/i;
     const imageType = /^image\/(png|jpeg|gif|webp|avif)$/i;
     if (kind === 'gallery') {
       if (!files.every((file) => imageType.test(file.type))) {
@@ -586,7 +596,7 @@ export function RichEditor({
     } else {
       const file = files[0];
       if (!supportedType.test(file.type)) {
-        setEditorError('Use a PNG, JPEG, GIF, WebP, AVIF, MP3, WAV, OGG, MP4, WebM, PDF, ZIP, CSV, or plain-text attachment.');
+        setEditorError('Use a PNG, JPEG, GIF, WebP, AVIF, MP3, M4A, WAV, OGG, WebM, MP4, MOV, PDF, ZIP, CSV, or plain-text attachment.');
         return;
       }
       if (kind !== 'attachment' && !file.type.startsWith(`${kind}/`)) {
@@ -600,17 +610,22 @@ export function RichEditor({
     try {
       for (const file of selectedFiles) {
         const isImage = kind === 'image' || kind === 'gallery' || (kind === 'attachment' && file.type.startsWith('image/'));
+        const isAudio = kind === 'audio' || (kind === 'attachment' && file.type.startsWith('audio/'));
+        const isVideo = kind === 'video' || (kind === 'attachment' && file.type.startsWith('video/'));
         let url: string;
-        if (isImage) {
-          if (file.size > 5 * 1024 * 1024) {
+        if (isImage || isAudio || isVideo) {
+          if (isImage && file.size > SPACE_IMAGE_MAX_BYTES) {
             setEditorError('Images must be 5 MB or smaller.');
             return;
           }
+          if (!isImage && file.size > SPACE_MEDIA_MAX_BYTES) {
+            setEditorError('Audio and video files must be 25 MB or smaller.');
+            return;
+          }
           try {
-            const uploaded = await apiUpload<{ id: string; url: string }>('/space/media', file);
-            url = uploaded.url;
+            url = await uploadSpaceMedia(file);
           } catch (cause) {
-            setEditorError(cause instanceof Error ? cause.message : 'Could not upload this image. Try again.');
+            setEditorError(cause instanceof Error ? cause.message : 'Could not upload this file. Try again.');
             return;
           }
         } else {
@@ -634,15 +649,10 @@ export function RichEditor({
           currentAttachmentSize += url.length;
         }
         const alt = file.name.replace(/[\])\n]/g, '');
-        if (isImage) {
-          snippets.push(`![${alt}](${url})`);
-        } else if (kind === 'audio' || (kind === 'attachment' && file.type.startsWith('audio/'))) {
-          snippets.push(`[Audio: ${alt}](${url})`);
-        } else if (kind === 'video' || (kind === 'attachment' && file.type.startsWith('video/'))) {
-          snippets.push(`[Video: ${alt}](${url})`);
-        } else {
-          snippets.push(`[Attachment: ${alt}](${url})`);
-        }
+        if (isImage) snippets.push(`![${alt}](${url})`);
+        else if (isAudio) snippets.push(`[Audio: ${alt}](${url})`);
+        else if (isVideo) snippets.push(`[Video: ${alt}](${url})`);
+        else snippets.push(`[Attachment: ${alt}](${url})`);
       }
     } catch {
       setEditorError('This file could not be read. Try another file.');
@@ -797,28 +807,23 @@ export function RichEditor({
 
   const loadAudioFile = async (file: File) => {
     setAudioError('');
-    const audioType = /^audio\/(mpeg|mp3|x-mp3|wav|x-wav|aac|aiff|x-aiff|ogg|mp4|webm)$/i;
-    if (!audioType.test(file.type) && !/\.(mp3|aac|wav|aiff?|m4a|ogg|webm)$/i.test(file.name)) {
-      setAudioError('Use an MP3, AAC, WAV, AIFF, OGG, M4A, or WebM audio file.');
+    const audioType = /^audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|x-m4a|m4a|webm)$/i;
+    if (!audioType.test(file.type) && !/\.(mp3|m4a|wav|ogg|webm|mp4)$/i.test(file.name)) {
+      setAudioError('Use an MP3, M4A, WAV, OGG, WebM, or MP4 audio file.');
       return;
     }
-    if (file.size > 256 * 1024) {
-      setAudioError('Audio files must be 256 KB or smaller so this local draft can be saved reliably.');
+    if (file.size > SPACE_MEDIA_MAX_BYTES) {
+      setAudioError('Audio files must be 25 MB or smaller.');
       return;
     }
+    setAudioUploading(true);
     try {
-      const url = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('read'));
-        };
-        reader.onerror = () => reject(new Error('read'));
-        reader.readAsDataURL(file);
-      });
+      const url = await uploadSpaceMedia(file);
       setAudioFile({ name: file.name.replace(/[\])\n]/g, ''), url, size: file.size });
-    } catch {
-      setAudioError('This audio file could not be read. Try another file.');
+    } catch (cause) {
+      setAudioError(cause instanceof Error ? cause.message : 'Could not upload this audio file. Try again.');
+    } finally {
+      setAudioUploading(false);
     }
   };
 
@@ -864,11 +869,6 @@ export function RichEditor({
 
   const insertAudio = () => {
     if (!audioFile) return;
-    const currentAttachmentSize = [...body.matchAll(/data:[^)]+/g)].reduce((total, match) => total + match[0].length, 0);
-    if (currentAttachmentSize + audioFile.url.length > 1024 * 1024) {
-      setAudioError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
-      return;
-    }
     const prefix = `Audio${audioNarration ? ' narration' : ''}${audioDownload ? ' download' : ''}: `;
     const snippet = `[${prefix}${audioFile.name}](${audioFile.url})`;
     if (audioNarration) {
@@ -1021,28 +1021,23 @@ export function RichEditor({
 
   const loadVideoFile = async (file: File) => {
     setVideoError('');
-    const videoType = /^video\/(mp4|webm|quicktime|x-msvideo|avi|x-matroska|ogg)$/i;
-    if (!videoType.test(file.type) && !/\.(mp4|webm|mov|avi|mkv|ogv)$/i.test(file.name)) {
-      setVideoError('Use an MP4, WebM, MOV, AVI, MKV, or OGV video file.');
+    const videoType = /^video\/(mp4|webm|quicktime|ogg)$/i;
+    if (!videoType.test(file.type) && !/\.(mp4|webm|mov|ogv)$/i.test(file.name)) {
+      setVideoError('Use an MP4, WebM, MOV, or OGV video file.');
       return;
     }
-    if (file.size > 256 * 1024) {
-      setVideoError('Video files must be 256 KB or smaller so this local draft can be saved reliably.');
+    if (file.size > SPACE_MEDIA_MAX_BYTES) {
+      setVideoError('Video files must be 25 MB or smaller.');
       return;
     }
+    setVideoUploading(true);
     try {
-      const url = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('read'));
-        };
-        reader.onerror = () => reject(new Error('read'));
-        reader.readAsDataURL(file);
-      });
+      const url = await uploadSpaceMedia(file);
       setVideoFile({ name: file.name.replace(/[\])\n]/g, ''), url, size: file.size });
-    } catch {
-      setVideoError('This video file could not be read. Try another file.');
+    } catch (cause) {
+      setVideoError(cause instanceof Error ? cause.message : 'Could not upload this video file. Try again.');
+    } finally {
+      setVideoUploading(false);
     }
   };
 
@@ -1088,11 +1083,6 @@ export function RichEditor({
 
   const insertVideo = () => {
     if (!videoFile) return;
-    const currentAttachmentSize = [...body.matchAll(/data:[^)]+/g)].reduce((total, match) => total + match[0].length, 0);
-    if (currentAttachmentSize + videoFile.url.length > 1024 * 1024) {
-      setVideoError('Keep embedded attachments under 1 MB total so the draft remains saveable in this browser.');
-      return;
-    }
     insertText(`[Video: ${videoFile.name}](${videoFile.url})`);
     closeVideoDialog();
   };
@@ -1516,7 +1506,7 @@ export function RichEditor({
           </div>
           <div className="audio-dialog-body">
             <div className={`audio-dropzone${audioDragOver ? ' dragging' : ''}`} role="button" tabIndex={0} onClick={() => audioInput.current?.click()} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); audioInput.current?.click(); } }} onDragOver={(event) => { event.preventDefault(); setAudioDragOver(true); }} onDragLeave={(event) => { event.preventDefault(); setAudioDragOver(false); }} onDrop={(event) => { event.preventDefault(); setAudioDragOver(false); const file = event.dataTransfer.files?.[0]; if (file) void loadAudioFile(file); }}>
-              <input ref={audioInput} className="editor-file-input" type="file" accept="audio/*,.mp3,.aac,.wav,.aiff,.aif,.m4a,.ogg" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadAudioFile(file); }} />
+              <input ref={audioInput} className="editor-file-input" type="file" accept=".mp3,.m4a,.wav,.ogg,.webm,.mp4,audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadAudioFile(file); }} />
               {audioFile ? <div className="audio-selected" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                 <audio controls src={audioFile.url} aria-label={`Selected audio: ${audioFile.name}`} />
                 <strong>{audioFile.name}</strong>
@@ -1524,7 +1514,7 @@ export function RichEditor({
               </div> : <>
                 <span className="audio-upload-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6.5 6.5 0 0 1 19 10.5a3.75 3.75 0 0 1-.25 7.5" /><path d="M12 12v8m0-8-3 3m3-3 3 3" /></svg></span>
                 <strong className="audio-drop-title">Drop your audio file here or click to browse</strong>
-                <span className="audio-drop-hint">MP3, AAC, WAV, AIFF, etc.</span>
+                <span className="audio-drop-hint">MP3, M4A, WAV, OGG, WebM or MP4 up to 25 MB</span>
                 <div className="audio-dialog-or"><span>OR</span></div>
                 <button type="button" className={`audio-record-button${audioRecording ? ' recording' : ''}`} onClick={(event) => { event.stopPropagation(); if (audioRecording) stopAudioRecording(); else void startAudioRecording(); }}>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" /></svg>
@@ -1546,7 +1536,7 @@ export function RichEditor({
           </div>
           <div className="audio-dialog-footer">
             <button type="button" className="audio-dialog-cancel" onClick={closeAudioDialog}>Cancel</button>
-            <button type="button" className="audio-dialog-insert" disabled={!audioFile} onClick={insertAudio}>Insert</button>
+            <button type="button" className="audio-dialog-insert" disabled={!audioFile || audioUploading} onClick={insertAudio}>{audioUploading ? 'Uploading…' : 'Insert'}</button>
           </div>
         </div>
       </div>}
@@ -1558,7 +1548,7 @@ export function RichEditor({
           </div>
           <div className="audio-dialog-body">
             <div className={`audio-dropzone${videoDragOver ? ' dragging' : ''}`} role="button" tabIndex={0} onClick={() => videoInput.current?.click()} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); videoInput.current?.click(); } }} onDragOver={(event) => { event.preventDefault(); setVideoDragOver(true); }} onDragLeave={(event) => { event.preventDefault(); setVideoDragOver(false); }} onDrop={(event) => { event.preventDefault(); setVideoDragOver(false); const file = event.dataTransfer.files?.[0]; if (file) void loadVideoFile(file); }}>
-              <input ref={videoInput} className="editor-file-input" type="file" accept="video/*,.mp4,.webm,.mov,.avi,.mkv" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadVideoFile(file); }} />
+              <input ref={videoInput} className="editor-file-input" type="file" accept=".mp4,.webm,.mov,.ogv,video/mp4,video/webm,video/quicktime,video/ogg" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadVideoFile(file); }} />
               {videoFile ? <div className="audio-selected" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                 <video controls src={videoFile.url} aria-label={`Selected video: ${videoFile.name}`} />
                 <strong>{videoFile.name}</strong>
@@ -1566,7 +1556,7 @@ export function RichEditor({
               </div> : <>
                 <span className="audio-upload-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6.5 6.5 0 0 1 19 10.5a3.75 3.75 0 0 1-.25 7.5" /><path d="M12 12v8m0-8-3 3m3-3 3 3" /></svg></span>
                 <strong className="audio-drop-title">Drop your video file here or click to browse</strong>
-                <span className="audio-drop-hint">MP4, WebM, MOV, AVI, etc.</span>
+                <span className="audio-drop-hint">MP4, WebM or MOV up to 25 MB</span>
                 <div className="audio-dialog-or"><span>OR</span></div>
                 <button type="button" className={`audio-record-button${videoRecording ? ' recording' : ''}`} onClick={(event) => { event.stopPropagation(); if (videoRecording) stopVideoRecording(); else void startVideoRecording(); }}>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" /></svg>
@@ -1575,7 +1565,7 @@ export function RichEditor({
               </>}
             </div>
             {videoError && <p className="audio-dialog-error" role="alert">{videoError}</p>}
-            <button type="button" className="video-dialog-insert" disabled={!videoFile} onClick={insertVideo}>Insert</button>
+            <button type="button" className="video-dialog-insert" disabled={!videoFile || videoUploading} onClick={insertVideo}>{videoUploading ? 'Uploading…' : 'Insert'}</button>
           </div>
         </div>
       </div>}

@@ -85,7 +85,7 @@ Validation rules:
 - [x] Profile page loads name, email and bio from `/me/profile` and saves with `PATCH`.
 - [x] Reader selection actions (sample reader and PDF/EPUB reader) write highlights, quotes and notes to `/me/passages` and `/me/notes` instead of `localStorage`.
 - [x] Uploaded book reader saves reading position to `/me/progress/:bookId` and resumes on open (PDF page and EPUB CFI).
-- [ ] Profile "Posts / Likes / Comments" tabs read server data after Phase 3 (articles).
+- [x] Profile "Posts / Likes / Comments" tabs read server data from `/space/me/activity` (articles, likes and comments).
 
 Done when: two browsers signed in as the same user see the same highlights, quotes, notes, goal, requests, ratings, comments and profile. Old local data stays untouched in `localStorage`.
 
@@ -112,13 +112,13 @@ Notes:
 
 ## Phase 3 — Space community
 
-- [x] Models: `Article` (title, subtitle, body Markdown, status draft/published, author), `ArticleLike`, `ArticleComment`, `AuthorFollow`. (`ArticleMedia` still open.)
+- [x] Models: `Article` (title, subtitle, body Markdown, status draft/published, author), `ArticleLike`, `ArticleComment`, `AuthorFollow`, `ArticleMedia`.
 - [x] API: CRUD articles for the owner, publish status, list feed (all/mine/liked/following), like toggle, comments list/create/delete, own activity summary.
 - [x] API: follow/unfollow endpoints and suggested writers.
 - [x] API: media upload to object storage (not data URLs). `POST /space/media` stores PNG, JPEG, GIF, WebP, or AVIF images up to 5 MB in S3/MinIO (`ArticleMedia`), and `GET /space/media/:id` serves them with the checked type.
 - [x] Draft management: Space articles auto-save as drafts, show under My writing, and publish from the editor or draft list.
 - [x] Space feed: one-liners, two-liners, paragraphs and articles from the API, with a feature card, mixed feed and writers rail.
-- [x] Read tab: articles from the API; post images upload to S3/MinIO through `/space/media` and render from the stored URL. Audio and video attachments in the editor still use small embedded data URLs.
+- [x] Read tab: articles from the API; post images, audio and video upload to S3/MinIO through `/space/media` and render from the stored URL. Images are up to 5 MB; audio and video are up to 25 MB with file signature checks (shared helper `apps/api/src/storage/media-types.ts`). Small documents in the editor (PDF, ZIP, CSV, text) still use embedded data URLs.
 - [x] Home feed tab: latest published articles from followed authors and all readers. (Covered by the Space Read tab: "For you" lists published articles and the "Following" filter lists followed authors.)
 - [x] Profile tabs: Posts, Likes, Comments come from articles, likes, article comments and book comments.
 - [x] Direct messages: `DirectMessage` model, list conversations, send message, unread count.
@@ -134,7 +134,7 @@ Done when: two accounts can publish, read, like, comment, follow and message eac
 - [x] Article narration ("Listen") uses stored audio when available, else browser speech.
 - [x] `AudioJob` model: bookId or articleId, voice, status (queued/processing/ready/failed), storage key, error.
 - [~] Queue worker calls ElevenLabs in chunks and saves MP3 to object storage. (Worker polls `AudioJob`, claims jobs and stores MP3 in S3/MinIO for articles and books. Needs `ELEVENLABS_API_KEY` to generate real audio; storage paths: `audio/articles/<jobId>.mp3` and `audio/books/<jobId>.mp3`.)
-- [~] Player: play/pause, seek, speed, ±15s skip, resume position. (Works for stored article audio. The web and mobile book readers use the shared audio player with play/pause, seek, ±15s skip, speed and resume position. Chapter skip is still open.)
+- [x] Player: play/pause, seek, speed, ±15s skip, chapter skip, resume position. (Works for stored article audio. The web and mobile book readers use the shared audio player with play/pause, seek, ±15s skip, previous/next chapter, speed and resume position.)
 - [x] Access control: article audio only for the owner or signed-in readers of a published post. Book audio needs audiobook ownership, an active AUDIO rental, an active subscription, or a free book.
 - [x] Podcast and video podcast feeds: `Podcast` and `PodcastEpisode` models, object-storage uploads (25 MB limit), public range streaming, list and play pages at `/podcasts`.
 
@@ -149,7 +149,7 @@ Notes:
 - New API modules: `apps/api/src/podcast` (`/podcasts`, `/podcasts/:id/episodes`, public `/podcasts/episodes/:id/media`) and `apps/api/src/reminders` (`/me/reminder`, `/me/reminder/test`). Chat safety routes live in `apps/api/src/chat`.
 - Reading reminders use the existing SMTP settings and `REMINDER_CHECK_INTERVAL_MS` (default 10 minutes). When SMTP is not configured in development, the email text goes to the server log.
 - Web: Podcasts page and sidebar link; Block and Report controls in the Space chat thread; reminder switch, hour choice and test email button in Settings.
-- Book narration routes: `GET /narration/books/:id`, `POST /narration/books/:id` and `GET /narration/books/:id/audio`. The worker extracts book text with `BookTextService`, calls ElevenLabs, and saves `audio/books/<jobId>.mp3`.
+- Book narration routes: `GET /narration/books/:id`, `POST /narration/books/:id` and `GET /narration/books/:id/audio`. The worker extracts book text with `BookTextService`, calls ElevenLabs once per chapter, joins the MP3 parts, and saves `audio/books/<jobId>.mp3`. Chapter start times are stored in `AudioJob.chapters` (migration `20261231210000_audio_chapters`) and returned as `chapters` in the book narration status.
 - Tests: `apps/api/src/narration/narration.service.spec.ts` covers book audio access, audio delivery and book job generation.
 
 ---
@@ -183,13 +183,15 @@ Notes:
 - [x] Publish flow: owner submits a draft for admin review; an admin sets the final USD and INR price and publishes it. The API builds the EPUB, stores it, and creates or updates a catalog `Book`. A rejection returns a note to the author.
 - [x] Admin Studio review: `GET /admin/studio`, `POST /admin/studio/:id/approve`, `POST /admin/studio/:id/reject`, with an admin panel section for prices, approve and request changes. Approving a book already in the store rebuilds it with the new prices.
 - [x] Reader goals: day streak and week strip from `ReadingSession` data; goal progress sums logged amounts for books, pages, or minutes. The Goals page asks how many books, pages, or minutes you read.
-- [x] Reading reminders: a daily nudge by email and browser push from the API worker when a reader has not logged reading that local day. Settings stores the switch, local hour and time zone offset per account, enables browser push and sends a test reminder. Native app push is not built.
+- [x] Reading reminders: a daily nudge by email, browser push and native app push from the API worker when a reader has not logged reading that local day. Settings stores the switch, local hour and time zone offset per account, enables browser push and sends a test reminder. The native app asks for notification permission, saves its device token and turns notifications off on sign out.
 
 Done when: a writer can draft, submit, and track a book, and an admin can publish it to the Store.
 
 Notes:
 - Migration `20261231180000_push_reminders` adds `PushSubscription`.
+- Migration `20261231220000_native_push_devices` adds `PushDevice` for native app tokens.
 - New routes: `GET /me/reminder/push`, `POST /me/reminder/push` and `DELETE /me/reminder/push`. Set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and optional `WEB_PUSH_SUBJECT` to enable browser push. `POST /me/reminder/test` sends both the test email and a push notification when subscriptions exist.
+- Native app push routes: `POST /me/reminder/devices` and `DELETE /me/reminder/devices`. The mobile app uses `@capacitor/push-notifications` with the Android `POST_NOTIFICATIONS` permission, the iOS `AppDelegate` token hooks and foreground display options. The API sends through Firebase Cloud Messaging when `FCM_SERVICE_ACCOUNT_JSON` is set. Full setup and device test steps are in `docs/FIREBASE_PUSH.md`. The Firebase project, `google-services.json`, APNs key and real device tests are still open.
 - Web: `apps/web/public/push-sw.js` shows notifications and opens `/goals` on click. Settings shows "Enable browser push" when the browser and server support it.
 - Tests: `apps/api/src/reminders/reminders.service.spec.ts` covers push subscription storage and delivery.
 

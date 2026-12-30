@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../components/Icon';
 import type { DictionaryEntry } from '../components/DictionaryResult';
 import type { Book } from '../data/books';
 import { apiJson } from '../utils/apiClient';
+import { disableNativePush, enableNativePush, nativePushStatus, nativePushSupported, type NativePushStatus } from '../utils/nativePush';
 import { formatDualMoney } from '../utils/pricing';
 import type { MobileReaderBook } from './MobileReader';
 
@@ -671,6 +672,15 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const appPushAvailable = nativePushSupported();
+  const [appPush, setAppPush] = useState<NativePushStatus>(appPushAvailable ? 'off' : 'unsupported');
+
+  useEffect(() => {
+    if (!appPushAvailable) return;
+    let active = true;
+    void nativePushStatus().then((status) => { if (active) setAppPush(status); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [appPushAvailable]);
 
   const load = useCallback(async () => {
     try {
@@ -749,6 +759,16 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
     const result = await apiJson<{ message: string }>('/me/reminder/test', { method: 'POST' });
     return result.message;
   });
+  const toggleAppPush = () => run('app-push', async () => {
+    if (appPush === 'enabled') {
+      await disableNativePush();
+      setAppPush('off');
+      return 'Phone notifications are off.';
+    }
+    await enableNativePush();
+    setAppPush('enabled');
+    return 'Phone notifications are on.';
+  });
   const connectPayout = (provider: 'razorpay' | 'stripe') => run(`connect-${provider}`, async () => {
     const result = await apiJson<{ url: string }>(`/payments/payout/connect/${provider}/start`, { method: 'POST' });
     if (!result.url) throw new Error('The payment provider did not return a connection link.');
@@ -792,10 +812,20 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
                     {[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}
                   </select>
                 </label>
-                <button type="button" className="m-feature-btn m-small" disabled={busy === 'test'} onClick={() => void testReminder()}>{busy === 'test' ? 'Sending…' : 'Send test email'}</button>
+                <button type="button" className="m-feature-btn m-small" disabled={busy === 'test'} onClick={() => void testReminder()}>{busy === 'test' ? 'Sending…' : 'Send test reminder'}</button>
               </>
             )}
           </section>
+          {appPushAvailable && (
+            <section className="m-feature-setting-card">
+              <span className="m-feature-eyebrow">PHONE NOTIFICATIONS</span>
+              <div className="m-feature-toggle-row">
+                <div><strong>App notifications</strong><span>Get your daily reading reminder on this phone.</span></div>
+                <button type="button" role="switch" aria-checked={appPush === 'enabled'} aria-label="App notifications" className={`m-feature-switch ${appPush === 'enabled' ? 'on' : ''}`} disabled={busy === 'app-push' || appPush === 'denied'} onClick={() => void toggleAppPush()}><i /></button>
+              </div>
+              {appPush === 'denied' && <p className="m-feature-hint">Notifications are turned off for ReadSphere in your phone settings.</p>}
+            </section>
+          )}
 
           <section className="m-feature-setting-card">
             <span className="m-feature-eyebrow">ACCOUNT SECURITY</span>

@@ -50,6 +50,7 @@ describe('NarrationService book audiobooks', () => {
       status: 'NONE',
       ready: false,
       audioUrl: null,
+      chapters: [],
     });
   });
 
@@ -106,7 +107,65 @@ describe('NarrationService book audiobooks', () => {
     expect(storage.putAudio).toHaveBeenCalledWith('audio/books/job-1.mp3', Buffer.from('mp3-bytes'));
     expect(prisma.audioJob.update).toHaveBeenCalledWith({
       where: { id: 'job-1' },
-      data: { status: 'READY', storageKey: 'audio/books/job-1.mp3', error: null },
+      data: {
+        status: 'READY',
+        storageKey: 'audio/books/job-1.mp3',
+        error: null,
+        chapters: [{ label: 'Chapter 1', start: 0 }],
+      },
+    });
+  });
+
+  it('stores a chapter marker for each book section', async () => {
+    (config.get as jest.Mock).mockImplementation((key: string) => (key === 'ELEVENLABS_API_KEY' ? 'test-key' : undefined));
+    (prisma.audioJob.findFirst as jest.Mock).mockResolvedValue({
+      id: 'job-2',
+      articleId: null,
+      bookId: 'book-1',
+      voice: '',
+      status: 'QUEUED',
+    });
+    (prisma.audioJob.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+    (prisma.book.findUnique as jest.Mock).mockResolvedValue({
+      title: 'Moby-Dick',
+      author: 'Herman Melville',
+      files: [{ format: 'EPUB', storageKey: 'books/moby.epub' }],
+    });
+    (storage.read as jest.Mock).mockResolvedValue(Buffer.from('epub-bytes'));
+    (bookText.extract as jest.Mock).mockResolvedValue([
+      { label: 'Chapter 1', text: 'Call me Ishmael.' },
+      { label: 'Chapter 2', text: 'The next morning.' },
+    ]);
+    (audiobooks.generate as jest.Mock)
+      .mockResolvedValueOnce(Buffer.alloc(16_000))
+      .mockResolvedValueOnce(Buffer.alloc(8_000));
+    (storage.putAudio as jest.Mock).mockResolvedValue(undefined);
+    (prisma.audioJob.update as jest.Mock).mockResolvedValue({});
+
+    await (service as unknown as { processNextJob: () => Promise<boolean> }).processNextJob();
+
+    expect(audiobooks.generate).toHaveBeenCalledTimes(2);
+    expect(audiobooks.generate).toHaveBeenNthCalledWith(1, {
+      text: 'Moby-Dick\n\nby Herman Melville\n\nCall me Ishmael.',
+      voiceId: '21m00Tcm4TlvDq8ikWAM',
+    });
+    expect(audiobooks.generate).toHaveBeenNthCalledWith(2, {
+      text: 'The next morning.',
+      voiceId: '21m00Tcm4TlvDq8ikWAM',
+    });
+    const saved = Buffer.alloc(24_000);
+    expect(storage.putAudio).toHaveBeenCalledWith('audio/books/job-2.mp3', saved);
+    expect(prisma.audioJob.update).toHaveBeenCalledWith({
+      where: { id: 'job-2' },
+      data: {
+        status: 'READY',
+        storageKey: 'audio/books/job-2.mp3',
+        error: null,
+        chapters: [
+          { label: 'Chapter 1', start: 0 },
+          { label: 'Chapter 2', start: 1 },
+        ],
+      },
     });
   });
 });

@@ -3,6 +3,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../auth/mail.service';
 import { RemindersService } from './reminders.service';
 
+const getAccessToken = jest.fn().mockResolvedValue({ token: 'fcm-token' });
+jest.mock('google-auth-library', () => ({
+  GoogleAuth: jest.fn().mockImplementation(() => ({
+    getClient: jest.fn().mockResolvedValue({ getAccessToken }),
+  })),
+}));
+
 jest.mock('web-push', () => ({
   __esModule: true,
   default: {
@@ -40,6 +47,11 @@ describe('RemindersService', () => {
       upsert: jest.fn(),
       deleteMany: jest.fn(),
     },
+    pushDevice: {
+      findMany: jest.fn(),
+      upsert: jest.fn(),
+      deleteMany: jest.fn(),
+    },
   } as unknown as PrismaService;
   const env: Record<string, string | undefined> = {
     WEB_BASE_URL: 'https://readsphere.test',
@@ -49,11 +61,23 @@ describe('RemindersService', () => {
   } as unknown as ConfigService;
   const mail = { send: jest.fn().mockResolvedValue(true) } as unknown as MailService;
   const service = new RemindersService(prisma, config, mail);
+  const fetchMock = jest.fn();
+  const originalFetch = global.fetch;
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
     env.WEB_PUSH_PUBLIC_KEY = undefined;
     env.WEB_PUSH_PRIVATE_KEY = undefined;
+    env.FCM_SERVICE_ACCOUNT_JSON = undefined;
+    getAccessToken.mockResolvedValue({ token: 'fcm-token' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    (prisma.pushDevice.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.pushDevice.upsert as jest.Mock).mockResolvedValue({ id: 'dev-1' });
+    (prisma.pushDevice.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
     (prisma.userProfile.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
     (prisma.readingGoal.findUnique as jest.Mock).mockResolvedValue(null);
     (prisma.pushSubscription.findMany as jest.Mock).mockResolvedValue([]);
@@ -203,5 +227,74 @@ describe('RemindersService', () => {
 
     expect(result.message).toContain('email to alice@example.com');
     expect(result.message).toContain('1 browser push notification');
+  });
+
+  it('saves and removes a native app device token', async () => {
+    await expect(service.savePushDevice('user-1', { token: 'device-token', platform: 'ios' })).resolves.toEqual({ registered: true });
+    expect(prisma.pushDevice.upsert).toHaveBeenCalledWith({
+      where: { token: 'device-token' },
+      create: { userId: 'user-1', token: 'device-token', platform: 'ios' },
+      update: { userId: 'user-1', platform: 'ios' },
+    });
+
+    await expect(service.removePushDevice('user-1', 'device-token')).resolves.toEqual({ registered: false });
+    expect(prisma.pushDevice.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', token: 'device-token' },
+    });
+  });
+
+  it('skips app push when FCM is not configured', async () => {
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'user-1',
+      email: 'alice@example.com',
+      isBlocked: false,
+      profile: { name: 'Alice' },
+    });
+    (prisma.pushDevice.findMany as jest.Mock).mockResolvedValue([{ id: 'dev-1', token: 'device-token' }]);
+
+    const result = await service.sendTest('user-1');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.message).not.toContain('app notification');
+  });
+
+  it('sends a reminder to native devices and removes dead tokens', async () => {
+    env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({ project_id: 'proj-1', client_email: 'svc@example.test', private_key: 'key' });
+    (prisma.userProfile.findMany as jest.Mock).mockResolvedValue([profile()]);
+    (prisma.readingSession.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.pushDevice.findMany as jest.Mock).mockResolvedValue([
+      { id: 'dev-1', token: 'ok-token' },
+      { id: 'dev-2', token: 'dead-token' },
+    ]);
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '' })
+      .mockResolvedValueOnce({ ok: false, status: 404, text: async () => 'UNREGISTERED' });
+
+    const sent = await service.runDueReminders(new Date('2026-12-29T09:00:00Z'));
+
+    expect(sent).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://fcm.googleapis.com/v1/projects/proj-1/messages:send',
+      expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Authorization: 'Bearer fcm-token' }) }),
+    );
+    expect(prisma.pushDevice.deleteMany).toHaveBeenCalledWith({ where: { id: 'dev-2' } });
+  });
+
+  it('reports app notification delivery in the test reminder message', async () => {
+    env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({ project_id: 'proj-1', client_email: 'svc@example.test', private_key: 'key' });
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'user-1',
+      email: 'alice@example.com',
+      isBlocked: false,
+      profile: { name: 'Alice' },
+    });
+    (prisma.pushDevice.findMany as jest.Mock).mockResolvedValue([{ id: 'dev-1', token: 'ok-token' }]);
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '' });
+
+    const result = await service.sendTest('user-1');
+
+    expect(result.message).toContain('email to alice@example.com');
+    expect(result.message).toContain('1 app notification');
   });
 });

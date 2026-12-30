@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export class UpdateReminderDto {
   @IsBoolean()
@@ -46,4 +46,21 @@ export class DeletePushSubscriptionDto {
   @IsNotEmpty()
   @MaxLength(2048)
   endpoint: string;
+}
+
+export class RegisterPushDeviceDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4096)
+  token: string;
+
+  @IsIn(['ios', 'android'])
+  platform: 'ios' | 'android';
+}
+
+export class DeletePushDeviceDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4096)
+  token: string;
 }

@@ -2008,7 +2008,7 @@ function UploadedBookReader({ book }: { book: Book }) {
       </div>}
       {loading && <p className="uploaded-reader-status" role="status">Opening your book…</p>}
       {error && <div className="uploaded-reader-error" role="alert">{error}</div>}
-      {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
+      {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} chapters={narration.chapters} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
       {selectionMessage && <p className="reader-selection-status" role="status">{selectionMessage}</p>}
       {(format === 'PDF' || format === 'EPUB') && <div className={`reader-workspace ${thumbnailsOpen ? 'with-side-panel' : ''}`}>
         {thumbnailsOpen && <aside className="pdf-thumbnail-panel" aria-label={format === 'PDF' ? 'Page thumbnails' : 'EPUB contents'}>

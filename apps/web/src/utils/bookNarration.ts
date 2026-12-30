@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiJson, authenticatedFetch, responseError } from './apiClient';
 
+export type AudioChapter = { label: string; start: number };
+
 type BookNarrationStatus = {
   status: 'NONE' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED';
   ready: boolean;
   configured: boolean;
   audioUrl: string | null;
+  chapters?: AudioChapter[] | null;
 };
+
+export type LoadedBookNarration = { blob: Blob; chapters: AudioChapter[] };
 
 const POLL_ATTEMPTS = 20;
 const POLL_DELAY_MS = 2_000;
@@ -26,7 +31,7 @@ export function formatAudioTime(seconds: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export async function loadBookNarrationAudio(bookId: string, isCancelled: () => boolean): Promise<Blob | null> {
+export async function loadBookNarrationAudio(bookId: string, isCancelled: () => boolean): Promise<LoadedBookNarration | null> {
   try {
     const path = `/narration/books/${encodeURIComponent(bookId)}`;
     let status = await apiJson<BookNarrationStatus>(path);
@@ -41,7 +46,11 @@ export async function loadBookNarrationAudio(bookId: string, isCancelled: () => 
     if (isCancelled() || !status.ready || !status.audioUrl) return null;
     const response = await authenticatedFetch(status.audioUrl);
     if (!response.ok) throw new Error(await responseError(response));
-    return await response.blob();
+    const blob = await response.blob();
+    const chapters = (status.chapters ?? []).filter(
+      (chapter) => chapter && typeof chapter.label === 'string' && Number.isFinite(chapter.start) && chapter.start >= 0,
+    );
+    return { blob, chapters };
   } catch {
     // Use the browser voice when stored audio is not available.
     return null;
@@ -54,6 +63,7 @@ export function useBookNarrationPlayer(bookId: string, onError: (message: string
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [chapters, setChapters] = useState<AudioChapter[]>([]);
   const [rate, setRate] = useState(savedRate);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -91,6 +101,7 @@ export function useBookNarrationPlayer(bookId: string, onError: (message: string
     setPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    setChapters([]);
     return () => {
       requestRef.current += 1;
       release(true);
@@ -106,7 +117,8 @@ export function useBookNarrationPlayer(bookId: string, onError: (message: string
     setLoading(false);
     if (!blob) return false;
     audioBookRef.current = bookId;
-    const url = URL.createObjectURL(blob);
+    setChapters(blob.chapters);
+    const url = URL.createObjectURL(blob.blob);
     urlRef.current = url;
     const audio = new Audio(url);
     audioRef.current = audio;
@@ -140,12 +152,14 @@ export function useBookNarrationPlayer(bookId: string, onError: (message: string
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
+      setChapters([]);
     };
     audio.onerror = () => {
       if (audioRef.current !== audio) return;
       release(false);
       setActive(false);
       setPlaying(false);
+      setChapters([]);
       errorRef.current('Stored narration could not be played.');
     };
     setActive(true);
@@ -171,6 +185,7 @@ export function useBookNarrationPlayer(bookId: string, onError: (message: string
     setPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    setChapters([]);
   }, [release]);
 
   const toggle = useCallback(() => {
@@ -210,5 +225,5 @@ export function useBookNarrationPlayer(bookId: string, onError: (message: string
     if (audioRef.current) audioRef.current.playbackRate = next;
   }, []);
 
-  return { loading, active, playing, currentTime, duration, rate, start, stop, toggle, seek, skip, cycleRate };
+  return { loading, active, playing, currentTime, duration, chapters, rate, start, stop, toggle, seek, skip, cycleRate };
 }
