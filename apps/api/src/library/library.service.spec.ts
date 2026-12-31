@@ -46,6 +46,39 @@ describe('LibraryService account export', () => {
     jest.clearAllMocks();
   });
 
+  it('searches library books, highlights, quotes and notes for the signed-in user', async () => {
+    prisma.libraryItem.findMany.mockResolvedValueOnce([
+      { bookId: 'book-1', book: { id: 'book-1', title: 'Small Hours', author: 'Mira Sen', genre: 'Fiction' } },
+      { bookId: 'book-2', book: { id: 'book-2', title: 'Deep Work', author: 'Cal Newport', genre: 'Business' } },
+    ]);
+    prisma.rental.findMany.mockResolvedValueOnce([
+      { book: { id: 'book-3', title: 'Small Talks', author: 'Ravi Rao', genre: 'Essays' } },
+    ]);
+    prisma.passage.findMany.mockResolvedValueOnce([
+      { id: 'p-1', kind: 'HIGHLIGHT', bookId: 'book-1', bookTitle: 'Small Hours', chapter: 'One', text: 'Small hours are quiet hours.' },
+    ]);
+    prisma.note.findMany.mockResolvedValueOnce([
+      { id: 'n-1', title: 'Small notes', subtitle: '', body: 'A small idea', bookTitle: null, bookId: null },
+    ]);
+
+    const result = await service.searchAccount('user-1', '  small ');
+
+    expect(result.query).toBe('small');
+    expect(result.books.map((book) => `${book.id}:${book.access}`)).toEqual(['book-1:owned', 'book-3:rental']);
+    expect(result.passages).toHaveLength(1);
+    expect(result.notes).toHaveLength(1);
+    expect(prisma.passage.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'user-1', OR: expect.any(Array) },
+    }));
+  });
+
+  it('returns empty search results for a blank query', async () => {
+    jest.clearAllMocks();
+    const result = await service.searchAccount('user-1', '   ');
+    expect(result).toEqual({ query: '', books: [], passages: [], notes: [] });
+    expect(prisma.passage.findMany).not.toHaveBeenCalled();
+  });
+
   it('exports personal content without passwords, two-factor secrets or payout keys', async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1',

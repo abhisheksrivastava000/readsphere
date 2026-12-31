@@ -219,6 +219,51 @@ export class LibraryService {
     return { kind, bookId, saved: false };
   }
 
+  async searchAccount(userId: string, rawQuery: string) {
+    const query = rawQuery.trim();
+    if (!query) return { query, books: [], passages: [], notes: [] };
+    const contains = { contains: query, mode: 'insensitive' as const };
+    const [libraryItems, rentals, passages, notes] = await Promise.all([
+      this.prisma.libraryItem.findMany({
+        where: { userId },
+        select: { bookId: true, book: { select: { id: true, title: true, author: true, genre: true } } },
+      }),
+      this.prisma.rental.findMany({
+        where: { userId, expiresAt: { gt: new Date() } },
+        select: { book: { select: { id: true, title: true, author: true, genre: true } } },
+      }),
+      this.prisma.passage.findMany({
+        where: {
+          userId,
+          OR: [{ text: contains }, { bookTitle: contains }, { author: contains }, { chapter: contains }],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      }),
+      this.prisma.note.findMany({
+        where: {
+          userId,
+          OR: [{ title: contains }, { subtitle: contains }, { body: contains }, { bookTitle: contains }],
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 25,
+      }),
+    ]);
+    const needle = query.toLowerCase();
+    const seen = new Set<string>();
+    const books: { id: string; title: string; author: string; genre: string; access: 'owned' | 'rental' }[] = [];
+    const addBook = (book: { id: string; title: string; author: string; genre: string }, access: 'owned' | 'rental') => {
+      if (seen.has(book.id)) return;
+      const matches = [book.title, book.author, book.genre].some((value) => value.toLowerCase().includes(needle));
+      if (!matches) return;
+      seen.add(book.id);
+      books.push({ ...book, access });
+    };
+    for (const item of libraryItems) addBook(item.book, 'owned');
+    for (const rental of rentals) addBook(rental.book, 'rental');
+    return { query, books, passages, notes };
+  }
+
   async listPassages(userId: string, kind?: string) {
     const where: { userId: string; kind?: PassageKind } = { userId };
     if (kind) {
@@ -436,6 +481,23 @@ export class LibraryService {
       data: { userId, bookId, body },
       include: { user: { select: { id: true, email: true, profile: { select: { name: true } } } } },
     });
+    const project = await this.prisma.studioProject.findFirst({
+      where: { bookId },
+      select: { userId: true, title: true },
+    });
+    if (project && project.userId !== userId) {
+      const name = comment.user.profile?.name?.trim() || comment.user.email.split('@')[0];
+      const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
+      await this.prisma.notification.create({
+        data: {
+          userId: project.userId,
+          type: 'COMMENT',
+          title: 'New comment on your book',
+          body: `${name} commented on “${project.title || 'your book'}”: ${preview}`,
+          link: `/book/${bookId}`,
+        },
+      });
+    }
     return this.toCommentView(comment, userId);
   }
 

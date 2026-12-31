@@ -152,7 +152,7 @@ Launch checks:
 
 ## 7. Support, refunds and moderation procedures
 
-- [~] Support, privacy and terms pages are built at `/support`, `/privacy` and `/terms`, linked from the login screen and Settings. The support email comes from `VITE_SUPPORT_EMAIL` (default `support@readsphere.app`). The text was checked against the current app features on 30 December 2026: paid posts, Book Studio review, seller payouts (90% author share), stories, podcasts, whiteboards, AI and dictionary, account deletion and reminders. Still open: add the operator's legal name and address, set the governing-law country, set a real monitored inbox, have a legal reviewer check the text, and publish the web app.
+- [~] Support, privacy and terms pages are built at `/support`, `/privacy` and `/terms`, linked from the login screen and Settings. The support email comes from `VITE_SUPPORT_EMAIL` (default `support@readsphere.app`). The text was checked against the current app features on 1 January 2027: paid posts, Book Studio review and author unpublishing, seller payouts (90% author share), refunds, stories, podcasts, whiteboards, AI and dictionary, account deletion, reminders, in-app notifications and saved-item search. Still open: add the operator's legal name and address, set the governing-law country, set a real monitored inbox, have a legal reviewer check the text, and publish the web app.
 - [~] Draft store listing metadata is in [STORE.md](STORE.md). Store assets, developer accounts and legal review are still open.
 - [ ] Train the moderator on the procedures below.
 
@@ -168,11 +168,18 @@ Refunds:
 1. Find the payment in the Razorpay or Stripe dashboard with the customer email or payment ID.
 2. Confirm the charge and the related order in the API database or admin view.
 3. Issue the refund in the provider dashboard. The provider returns the money and updates its own records.
-4. Remove the entitlement for a full refund: remove the library item or rental, or cancel the subscription, as the case requires. Record the refund reason and action in the support ticket. There is no self-serve refund API yet.
+4. Record the refund in the admin panel at `/admin/refunds` (or `POST /admin/orders/:id/refund` with an optional note). This marks the order refunded, removes the related ebook, audiobook, rental, article or membership access, writes an audit row, and sends the buyer an in-app notification. If the admin panel is not available, remove the entitlement manually and tell the buyer by email.
 5. If the purchase used a seller's own gateway credentials, coordinate with the seller. The seller receives the full sale.
 
+Payouts:
+
+- Writers see each sale and its payout state in Space earnings. When you send a platform-collected writer payout, mark it as sent at `/admin/payouts` (or `POST /admin/payouts/:id/sent` with an optional note). The seller gets an in-app notification.
+- You can also choose a seller's connected or own-credential sales in the same page. Those sales pay the seller directly and need no platform payout.
+
 Moderation:
-- Review reports of abuse and remove posts, comments, or profiles with the admin panel. Each admin action is written to the audit log.
+- Review reports at `/admin/reports`. Reports cover posts, comments, books, whiteboards and chat messages. Resolve or dismiss each report with an optional note; the reporter gets an in-app notification of the result. Each admin action is written to the audit log.
+- Remove posts, comments, or profiles with the admin panel. Each admin action is written to the audit log.
+- Authors can unpublish their own book in Book Studio. Buyers keep access to books they already bought, but the book leaves the store, search and new checkout. An admin approval of a resubmitted book publishes it again.
 - Deleting a profile in the admin panel also removes its stored media, story, podcast episode and article-audio files. If the writer has books published in the Store, the panel refuses the delete: delete or unpublish those books first, then delete the profile.
 - Use the lightest action that fixes the problem: comment removal, post removal, account block, then profile deletion. Keep a note for every action.
 - Escalate threats, illegal content, or payment fraud to the site owner at once.
@@ -195,7 +202,7 @@ Steps:
    ./scripts/smoke.sh
    ```
 
-3. Confirm the health check, catalog, payment options, profile, library, rentals and subscription pass. `SMOKE_BOOK_ID` verifies that an owned book file streams.
+3. Confirm the health check, catalog, payment options, profile, library, rentals, subscription, notifications and account search pass. `SMOKE_BOOK_ID` verifies that an owned book file streams.
 4. On the staging web app, sign in with a test reader and buy a low-priced book with a provider test card or test UPI flow.
 5. Wait for the confirmation page and check that the book appears in **My shelf** and the API library.
 6. Open the reader, turn at least one page, close the reader, and reopen it. Check that the reading position resumes.
@@ -206,7 +213,9 @@ Steps:
 
 ## 9. Launch gates
 
-- [ ] Web type-check, API type-check and API tests pass in CI. (CI is green on `main`.)
+Local checks pass for all Phase 10 work (API type-check, API tests, API build, web type-check, web build). The CI workflow at `.github/workflows/ci.yml` runs the same checks on pushes to `main` and on pull requests. The open gates below need the owner, live accounts, devices, legal review or production services.
+
+- [ ] Web type-check, API type-check and API tests pass in CI. (CI is green on `main`; recheck after the next push.)
 - [ ] Production env is complete, secrets are unique, and HTTPS is on all origins.
 - [ ] Database and object-storage backups run and a restore test passed.
 - [ ] Uptime and log alerts are live.

@@ -52,6 +52,14 @@ describe('RemindersService', () => {
       upsert: jest.fn(),
       deleteMany: jest.fn(),
     },
+    subscription: {
+      findMany: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    rental: {
+      findMany: jest.fn(),
+      updateMany: jest.fn(),
+    },
   } as unknown as PrismaService;
   const env: Record<string, string | undefined> = {
     WEB_BASE_URL: 'https://readsphere.test',
@@ -83,6 +91,10 @@ describe('RemindersService', () => {
     (prisma.pushSubscription.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.pushSubscription.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
     (webpush.sendNotification as jest.Mock).mockResolvedValue({ statusCode: 201 });
+    (prisma.subscription.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.subscription.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+    (prisma.rental.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.rental.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
   });
 
   it('sends one reminder when the local hour is due and nothing was read today', async () => {
@@ -279,6 +291,75 @@ describe('RemindersService', () => {
       expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Authorization: 'Bearer fcm-token' }) }),
     );
     expect(prisma.pushDevice.deleteMany).toHaveBeenCalledWith({ where: { id: 'dev-2' } });
+  });
+
+  it('emails a membership expiry reminder with an extend link and marks it sent', async () => {
+    (prisma.subscription.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'sub-1',
+        plan: 'MONTHLY',
+        periodEnd: new Date('2026-12-31T09:00:00Z'),
+        user: { id: 'user-1', email: 'alice@example.com', profile: { name: 'Alice' } },
+      },
+    ]);
+
+    const sent = await service.runDueExpiryReminders(new Date('2026-12-29T09:00:00Z'));
+
+    expect(sent).toBe(1);
+    expect(mail.send).toHaveBeenCalledWith(
+      'alice@example.com',
+      'Your ReadSphere membership ends soon',
+      expect.stringContaining('https://readsphere.test/membership'),
+    );
+    expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: 'ACTIVE', expiryReminderSentAt: null }),
+    }));
+    expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: 'sub-1', expiryReminderSentAt: null },
+      data: { expiryReminderSentAt: new Date('2026-12-29T09:00:00Z') },
+    });
+  });
+
+  it('emails a rental expiry reminder with a book link', async () => {
+    (prisma.rental.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'rental-1',
+        bookId: 'book-1',
+        kind: 'EBOOK',
+        expiresAt: new Date('2026-12-30T09:00:00Z'),
+        book: { title: 'Small Hours' },
+        user: { id: 'user-1', email: 'alice@example.com', profile: { name: 'Alice' } },
+      },
+    ]);
+
+    const sent = await service.runDueExpiryReminders(new Date('2026-12-29T09:00:00Z'));
+
+    expect(sent).toBe(1);
+    expect(mail.send).toHaveBeenCalledWith(
+      'alice@example.com',
+      'Your book rental ends soon',
+      expect.stringContaining('https://readsphere.test/book/book-1'),
+    );
+    expect(prisma.rental.updateMany).toHaveBeenCalledWith({
+      where: { id: 'rental-1', expiryReminderSentAt: null },
+      data: { expiryReminderSentAt: new Date('2026-12-29T09:00:00Z') },
+    });
+  });
+
+  it('asks the database only for subscriptions and rentals that end soon and were not reminded', async () => {
+    await service.runDueExpiryReminders(new Date('2026-12-29T09:00:00Z'));
+
+    expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        periodEnd: { gt: new Date('2026-12-29T09:00:00Z'), lte: new Date('2027-01-01T09:00:00Z') },
+      }),
+    }));
+    expect(prisma.rental.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        expiresAt: { gt: new Date('2026-12-29T09:00:00Z'), lte: new Date('2026-12-30T09:00:00Z') },
+      }),
+    }));
+    expect(mail.send).not.toHaveBeenCalled();
   });
 
   it('reports app notification delivery in the test reminder message', async () => {

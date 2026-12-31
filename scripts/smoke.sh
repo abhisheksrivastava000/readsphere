@@ -69,6 +69,8 @@ auth_get "/me/profile" "profile"
 auth_get "/me/library" "library"
 auth_get "/me/rentals" "rentals"
 auth_get "/me/subscription" "subscription"
+auth_get "/me/notifications" "notifications"
+auth_get "/me/search?q=test" "account search"
 
 if [[ -n "${SMOKE_BOOK_ID:-}" ]]; then
   code="$(curl -sS -o "$READ_BODY" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" \

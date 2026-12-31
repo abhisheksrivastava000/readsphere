@@ -15,6 +15,8 @@ import { MailService } from '../auth/mail.service';
 import { PushSubscriptionDto, RegisterPushDeviceDto, UpdateReminderDto } from './dto/reminder.dto';
 
 const DEFAULT_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const SUBSCRIPTION_REMINDER_DAYS = 3;
+const RENTAL_REMINDER_DAYS = 1;
 const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 
 type ReminderUser = {
@@ -43,8 +45,13 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    this.timer = setInterval(() => void this.runDueReminders(), this.checkInterval());
+    this.timer = setInterval(() => void this.runScheduled(), this.checkInterval());
     this.timer.unref?.();
+  }
+
+  async runScheduled(now = new Date()) {
+    await this.runDueReminders(now);
+    await this.runDueExpiryReminders(now);
   }
 
   onModuleDestroy() {
@@ -189,6 +196,98 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       this.logger.error('Reading reminder check failed', error instanceof Error ? error.stack : undefined);
     } finally {
       this.running = false;
+    }
+    return sent;
+  }
+
+  async runDueExpiryReminders(now = new Date()): Promise<number> {
+    const webBase = (this.config.get<string>('WEB_BASE_URL') || 'http://localhost:5173').replace(/\/+$/, '');
+    const dayMs = 24 * 60 * 60 * 1000;
+    let sent = 0;
+    try {
+      const subscriptions = await this.prisma.subscription.findMany({
+        where: {
+          status: 'ACTIVE',
+          expiryReminderSentAt: null,
+          periodEnd: { gt: now, lte: new Date(now.getTime() + SUBSCRIPTION_REMINDER_DAYS * dayMs) },
+          user: { isBlocked: false, emailVerifiedAt: { not: null } },
+        },
+        select: {
+          id: true,
+          plan: true,
+          periodEnd: true,
+          user: { select: { id: true, email: true, profile: { select: { name: true } } } },
+        },
+        take: 500,
+      });
+      for (const subscription of subscriptions) {
+        const name = subscription.user.profile?.name?.trim() || subscription.user.email.split('@')[0];
+        const planLabel = subscription.plan === 'YEARLY' ? 'yearly' : subscription.plan === 'MONTHLY' ? 'monthly' : subscription.plan.toLowerCase();
+        const ends = subscription.periodEnd.toISOString().slice(0, 10);
+        const subject = 'Your ReadSphere membership ends soon';
+        const text = [
+          `Hi ${name},`,
+          '',
+          `Your ${planLabel} membership ends on ${ends}. Extend now to keep reading uploaded ebooks and audiobooks.`,
+          '',
+          `Extend membership: ${webBase}/membership`,
+          '',
+          '— ReadSphere',
+        ].join('\n');
+        try {
+          await this.mail.send(subscription.user.email, subject, text);
+          await this.prisma.subscription.updateMany({
+            where: { id: subscription.id, expiryReminderSentAt: null },
+            data: { expiryReminderSentAt: now },
+          });
+          sent += 1;
+        } catch (error) {
+          this.logger.warn(`Membership expiry reminder failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        }
+      }
+      const rentals = await this.prisma.rental.findMany({
+        where: {
+          expiryReminderSentAt: null,
+          expiresAt: { gt: now, lte: new Date(now.getTime() + RENTAL_REMINDER_DAYS * dayMs) },
+          user: { isBlocked: false, emailVerifiedAt: { not: null } },
+        },
+        select: {
+          id: true,
+          bookId: true,
+          kind: true,
+          expiresAt: true,
+          book: { select: { title: true } },
+          user: { select: { id: true, email: true, profile: { select: { name: true } } } },
+        },
+        take: 500,
+      });
+      for (const rental of rentals) {
+        const name = rental.user.profile?.name?.trim() || rental.user.email.split('@')[0];
+        const ends = rental.expiresAt.toISOString().slice(0, 10);
+        const label = rental.kind === 'AUDIO' ? 'audiobook' : 'ebook';
+        const subject = 'Your book rental ends soon';
+        const text = [
+          `Hi ${name},`,
+          '',
+          `Your ${label} rental of “${rental.book.title}” ends on ${ends}. Rent it again to keep reading.`,
+          '',
+          `Extend rental: ${webBase}/book/${rental.bookId}`,
+          '',
+          '— ReadSphere',
+        ].join('\n');
+        try {
+          await this.mail.send(rental.user.email, subject, text);
+          await this.prisma.rental.updateMany({
+            where: { id: rental.id, expiryReminderSentAt: null },
+            data: { expiryReminderSentAt: now },
+          });
+          sent += 1;
+        } catch (error) {
+          this.logger.warn(`Rental expiry reminder failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        }
+      }
+    } catch (error) {
+      this.logger.error('Expiry reminder check failed', error instanceof Error ? error.stack : undefined);
     }
     return sent;
   }

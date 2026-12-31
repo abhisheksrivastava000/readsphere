@@ -43,6 +43,7 @@ describe('AdminService', () => {
     story: { findMany: jest.fn().mockResolvedValue([]) },
     podcastEpisode: { findMany: jest.fn().mockResolvedValue([]) },
     audioJob: { findMany: jest.fn().mockResolvedValue([]) },
+    notification: { create: jest.fn().mockResolvedValue({}) },
     $transaction: jest.fn(async (operations: unknown) => {
       if (typeof operations === 'function') return (operations as (client: typeof tx) => unknown)(tx);
       return undefined;

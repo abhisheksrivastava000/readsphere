@@ -55,9 +55,11 @@ import { PrivacyPage, SupportPage, TermsPage } from './pages/LegalPages';
 import { AdminPayoutsPage } from './pages/AdminPayoutsPage';
 import { AdminReportsPage } from './pages/AdminReportsPage';
 import { AdminRefundsPage } from './pages/AdminRefundsPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { PodcastsPage } from './pages/PodcastsPage';
 import { SharedWhiteboardPage, WhiteboardEditorPage, WhiteboardsPage } from './pages/WhiteboardPage';
 import { DictionaryResult, googleDefinitionUrl, type DictionaryEntry } from './components/DictionaryResult';
+import { ReaderSearch } from './components/ReaderSearch';
 
 type CatalogBook = {
   id: string;
@@ -224,6 +226,7 @@ function AppContent() {
   const [toast, setToast] = useState('');
   const [checkoutRequest, setCheckoutRequest] = useState<CheckoutRequest | null>(null);
   const [spaceRefreshTick, setSpaceRefreshTick] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [entitlements, setEntitlements] = useState<Entitlements>({ items: {}, rentals: [], subscription: null });
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -237,6 +240,7 @@ function AppContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const accountItems: { label: string; path: string; icon: IconName }[] = [
+    { label: 'Notifications', path: '/notifications', icon: 'bell' },
     { label: 'Profile', path: '/profile', icon: 'user' },
     { label: 'Dictionary', path: '/dictionary', icon: 'search' },
     { label: 'Highlights', path: '/highlights', icon: 'bookmark' },
@@ -344,6 +348,18 @@ function AppContent() {
   useEffect(() => {
     void loadEntitlements();
   }, [location.pathname, loadEntitlements]);
+
+  useEffect(() => {
+    if (!authenticated) {
+      setUnreadNotifications(0);
+      return;
+    }
+    let active = true;
+    apiJson<{ unreadCount: number }>('/me/notifications')
+      .then((result) => { if (active) setUnreadNotifications(result.unreadCount); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [authenticated, location.pathname]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -579,6 +595,7 @@ function AppContent() {
           <NavLink to="/shelf" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shelf" />My shelf<span className="nav-count">{new Set([...shelfIds, ...entitlements.rentals.map((rental) => rental.bookId)]).size}</span></NavLink>
           <NavLink to="/wishlist" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="heart" />Read-list<span className="nav-count">{wishlistIds.length}</span></NavLink>
           <NavLink to="/space" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="space" />Space<span className="soon-dot" /></NavLink>
+          <NavLink to="/notifications" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="bell" />Notifications{unreadNotifications > 0 && <span className="nav-count">{unreadNotifications}</span>}</NavLink>
           <NavLink to="/whiteboards" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="board" />Whiteboards</NavLink>
           <NavLink to="/podcasts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="headphones" />Podcasts</NavLink>
         </nav>
@@ -642,6 +659,7 @@ function AppContent() {
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/dictionary" element={<DictionaryPage />} />
+            <Route path="/notifications" element={<NotificationsPage onUnreadChange={setUnreadNotifications} />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
             <Route path="/admin/payouts" element={<AdminPayoutsPage isAdmin={isAdmin} />} />
@@ -792,18 +810,67 @@ function StorePage({ catalog, uploadedBooks, catalogError, onOpenSample, wishlis
   );
 }
 
+type AccountSearchPassage = {
+  id: string;
+  kind: 'HIGHLIGHT' | 'QUOTE';
+  bookId: string;
+  bookTitle: string;
+  chapter: string;
+  text: string;
+};
+
+type AccountSearchNote = {
+  id: string;
+  title: string;
+  subtitle: string;
+  body: string;
+  bookTitle: string | null;
+  bookId: string | null;
+};
+
+type AccountSearchResult = {
+  query: string;
+  books: { id: string; title: string; author: string; genre: string; access: 'owned' | 'rental' }[];
+  passages: AccountSearchPassage[];
+  notes: AccountSearchNote[];
+};
+
 function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[]; wishlistIds: string[]; onToggleWishlist: (id: string) => void }) {
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
   const trimmedQuery = query.trim();
   const genre = params.get('genre') ?? '';
   const mood = MOODS.find((item) => item.id === params.get('mood')) ?? null;
-  const [mode, setMode] = useState<'title' | 'author' | 'genre' | 'story'>('title');
+  const [mode, setMode] = useState<'title' | 'author' | 'genre' | 'story' | 'library'>('title');
   const [sort, setSort] = useState('recommended');
   const [storyResult, setStoryResult] = useState<DiscoveryResult | null>(null);
   const [storyLoading, setStoryLoading] = useState(false);
   const [storyError, setStoryError] = useState('');
+  const [accountResult, setAccountResult] = useState<AccountSearchResult | null>(null);
+  const [accountLoading, setAccountLoading] = useState(false);
+  const [accountError, setAccountError] = useState('');
   const genreOptions = useMemo(() => [...new Set(catalog.map((book) => book.genre).filter(Boolean))], [catalog]);
+
+  useEffect(() => {
+    if (mode !== 'library' || !trimmedQuery) {
+      setAccountResult(null);
+      setAccountLoading(false);
+      setAccountError('');
+      return;
+    }
+    let active = true;
+    setAccountLoading(true);
+    setAccountError('');
+    const timer = window.setTimeout(() => {
+      apiJson<AccountSearchResult>(`/me/search?q=${encodeURIComponent(trimmedQuery)}`)
+        .then((result) => { if (active) setAccountResult(result); })
+        .catch((cause: unknown) => {
+          if (active) setAccountError(cause instanceof Error ? cause.message : 'Could not search your library.');
+        })
+        .finally(() => { if (active) setAccountLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [mode, trimmedQuery]);
 
   useEffect(() => {
     if (mode !== 'story' || !trimmedQuery) {
@@ -874,17 +941,80 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   return (
     <div className="listing-page">
       <div className="page-intro"><span className="eyebrow">THE BOOKSHELF</span><h1>{mood ? mood.label : genre || (query ? 'Search results' : 'Explore the collection')}</h1><p>{mood ? `${mood.hint}. Books that fit this mood.` : 'Good books for wherever your mind wants to wander.'}</p></div>
-      <div className="search-modes" role="tablist" aria-label="Search type">{([{ id: 'title', label: 'Title' }, { id: 'author', label: 'Author' }, { id: 'genre', label: 'Genre' }, { id: 'story', label: 'AI story search' }] as const).map((item) => <button key={item.id} role="tab" aria-selected={mode === item.id} className={mode === item.id ? 'active' : ''} onClick={() => setMode(item.id)}>{item.label}</button>)}</div>
+      <div className="search-modes" role="tablist" aria-label="Search type">{([{ id: 'title', label: 'Title' }, { id: 'author', label: 'Author' }, { id: 'genre', label: 'Genre' }, { id: 'story', label: 'AI story search' }, { id: 'library', label: 'My library' }] as const).map((item) => <button key={item.id} role="tab" aria-selected={mode === item.id} className={mode === item.id ? 'active' : ''} onClick={() => setMode(item.id)}>{item.label}</button>)}</div>
       {mode === 'story' && <div className="ai-preview-note"><Icon name="sparkle" size={16} /> {storyNote}</div>}
-      <div className="filter-bar">
+      {mode === 'library' && <AccountSearchResults query={trimmedQuery} loading={accountLoading} error={accountError} result={accountResult} />}
+      {mode !== 'library' && <div className="filter-bar">
         <div className="filter-chips">
           <button className={`filter-chip ${!genre && !mood ? 'selected' : ''}`} onClick={() => setParams(query ? { q: query } : {})}>All books</button>
           {mood && <button className="filter-chip selected" onClick={() => setParams(query ? { q: query } : {})}>{mood.label} ✕</button>}
           {genreOptions.map((item) => <button key={item} className={`filter-chip ${genre === item ? 'selected' : ''}`} onClick={() => setParams({ ...(query ? { q: query } : {}), genre: item })}>{item}</button>)}
         </div>
         <label className="sort-control">Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}><option value="recommended">Recommended</option><option value="rating">Top rated</option><option value="title">Title A–Z</option></select></label>
-      </div>
-      {results.length ? <div className="book-grid search-grid">{results.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} reason={reasonFor(book.id)} />)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>No books found</h2><p>{mode === 'story' ? 'Try a different story idea, or clear the filters.' : 'Try a different title, author, or genre.'}</p><button className="button button-outline" onClick={() => setParams({})}>Clear filters</button></div>}
+      </div>}
+      {mode !== 'library' && (results.length ? <div className="book-grid search-grid">{results.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} reason={reasonFor(book.id)} />)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>No books found</h2><p>{mode === 'story' ? 'Try a different story idea, or clear the filters.' : 'Try a different title, author, or genre.'}</p><button className="button button-outline" onClick={() => setParams({})}>Clear filters</button></div>)}
+    </div>
+  );
+}
+
+function AccountSearchResults({ query, loading, error, result }: { query: string; loading: boolean; error: string; result: AccountSearchResult | null }) {
+  if (!query) {
+    return <p className="account-search-status">Type a word or phrase to search your library books, saved highlights, quotes and notes.</p>;
+  }
+  if (loading) return <p className="account-search-status">Searching your library…</p>;
+  if (error) return <p className="account-search-error" role="alert">{error}</p>;
+  if (!result) return null;
+  const total = result.books.length + result.passages.length + result.notes.length;
+  if (total === 0) {
+    return <p className="account-search-status">No library books, highlights, quotes or notes match “{query}”.</p>;
+  }
+  return (
+    <div className="account-search">
+      {result.books.length > 0 && (
+        <section className="account-search-section">
+          <h2>In your library</h2>
+          <div className="account-search-list">
+            {result.books.map((book) => (
+              <Link key={book.id} to={`/book/${book.id}`} className="account-search-book">
+                <strong>{book.title}</strong>
+                <small>{book.author} · {book.genre} · {book.access === 'rental' ? 'Active rental' : 'Owned'}</small>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+      {result.passages.length > 0 && (
+        <section className="account-search-section">
+          <h2>Highlights &amp; quotes</h2>
+          <div className="saved-list">
+            {result.passages.map((item) => (
+              <article className={`saved-passage ${item.kind === 'QUOTE' ? 'quote-passage' : 'highlight-sage'}`} key={item.id}>
+                <span className="eyebrow">{item.kind === 'QUOTE' ? 'QUOTE' : 'HIGHLIGHT'} · {item.bookTitle.toUpperCase()}{item.chapter ? ` · ${item.chapter.toUpperCase()}` : ''}</span>
+                <blockquote>“{item.text}”</blockquote>
+                <div className="passage-actions"><Link to={`/reader/${item.bookId}`}>Open in reader ↗</Link></div>
+              </article>
+            ))}
+          </div>
+          <Link to="/highlights" className="account-search-more">All highlights</Link>
+        </section>
+      )}
+      {result.notes.length > 0 && (
+        <section className="account-search-section">
+          <h2>Notes</h2>
+          <div className="saved-list">
+            {result.notes.map((note) => (
+              <article className="saved-passage" key={note.id}>
+                <span className="eyebrow">{note.bookTitle ? note.bookTitle.toUpperCase() : 'NOTE'}</span>
+                <strong>{note.title}</strong>
+                {note.subtitle && <p>{note.subtitle}</p>}
+                {note.body && <p>{note.body.length > 240 ? `${note.body.slice(0, 240)}…` : note.body}</p>}
+                <div className="passage-actions"><Link to="/notepad">Open in notepad ↗</Link></div>
+              </article>
+            ))}
+          </div>
+          <Link to="/notepad" className="account-search-more">Open notepad</Link>
+        </section>
+      )}
     </div>
   );
 }
@@ -2085,6 +2215,7 @@ function UploadedBookReader({ book }: { book: Book }) {
           <small>by {book.author}</small>
         </div>
         <div className="reader-toolbar-actions">
+          <ReaderSearch />
           {(format === 'PDF' || format === 'EPUB') && <>
             <button className="reader-icon-button" aria-label="Previous page" disabled={previousDisabled} onClick={() => void turnPage('previous')}>←</button>
             <span className="uploaded-pdf-page-label" aria-live="polite">{pageLabel}</span>
@@ -2367,6 +2498,7 @@ function ReaderPage({ catalog, onSave }: { catalog: Book[]; onSave: (message: st
         <Link to={`/book/${book.id}`} className="reader-back"><Icon name="arrow" size={18} /><span>Book details</span></Link>
         <div className="reader-toolbar-actions">
           <span className="reader-sample-label">FREE SAMPLE</span>
+          <ReaderSearch />
           <button className={`reader-icon-button ${bookmarked ? 'active' : ''}`} aria-label={bookmarked ? 'Remove bookmark' : 'Add bookmark'} aria-pressed={bookmarked} onClick={() => void toggleBookmark()}><Icon name="bookmark" size={18} /></button>
           <button className="reader-icon-button" aria-label="Decrease text size" onClick={() => setFontSize((size) => Math.max(16, size - 1))}><Icon name="minus" size={18} /></button>
           <span className="font-size-label">Aa</span>

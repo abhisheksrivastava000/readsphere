@@ -382,6 +382,19 @@ export class SpaceService {
       data: { articleId, userId: viewerId, body },
       include: { user: { select: authorSelect } },
     });
+    if (article.authorId !== viewerId) {
+      const name = authorName(comment.user);
+      const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
+      await this.prisma.notification.create({
+        data: {
+          userId: article.authorId,
+          type: 'COMMENT',
+          title: 'New comment on your post',
+          body: `${name} commented on “${article.title || 'Untitled'}”: ${preview}`,
+          link: '/space',
+        },
+      });
+    }
     return {
       id: comment.id,
       body: comment.body,
@@ -442,6 +455,16 @@ export class SpaceService {
       await this.prisma.authorFollow.delete({ where: { id: existing.id } });
     } else {
       await this.prisma.authorFollow.create({ data: { followerId: viewerId, authorId } });
+      const follower = await this.prisma.user.findUnique({ where: { id: viewerId }, select: authorSelect });
+      await this.prisma.notification.create({
+        data: {
+          userId: authorId,
+          type: 'FOLLOW',
+          title: 'New follower',
+          body: `${follower ? authorName(follower) : 'A reader'} started following you`,
+          link: '/space',
+        },
+      });
     }
     const followerCount = await this.prisma.authorFollow.count({ where: { authorId } });
     return { following: !existing, followerCount };

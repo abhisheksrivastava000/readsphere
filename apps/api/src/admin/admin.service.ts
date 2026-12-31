@@ -448,6 +448,9 @@ export class AdminService {
         currency: true,
         status: true,
         refundStatus: true,
+        subscriptionPlan: true,
+        book: { select: { title: true } },
+        article: { select: { title: true } },
       },
     });
     if (!order) throw new NotFoundException('Order not found');
@@ -473,6 +476,15 @@ export class AdminService {
       });
       await this.removeOrderAccess(transaction, order);
       return saved;
+    });
+    await this.prisma.notification.create({
+      data: {
+        userId: order.userId,
+        type: 'REFUND',
+        title: 'Refund recorded',
+        body: `Your order for “${orderTitle(order)}” was refunded and its access was removed.${note ? ` Note: ${note}` : ''}`,
+        link: '/profile',
+      },
     });
     await this.audit?.record({
       actorId: actor?.id,
@@ -602,8 +614,11 @@ export class AdminService {
         payoutMode: true,
         payoutStatus: true,
         sellerId: true,
+        kind: true,
         authorEarningsCents: true,
         currency: true,
+        book: { select: { title: true } },
+        article: { select: { title: true } },
       },
     });
     if (!order) throw new NotFoundException('Payout order not found');
@@ -635,6 +650,18 @@ export class AdminService {
         payoutNote: true,
       },
     });
+    if (order.sellerId) {
+      const amount = `${(order.authorEarningsCents / 100).toFixed(2)} ${order.currency}`;
+      await this.prisma.notification.create({
+        data: {
+          userId: order.sellerId,
+          type: 'PAYOUT',
+          title: 'Payout sent',
+          body: `Your payout of ${amount} for “${payoutTitle(order)}” was marked as sent.${updated.payoutNote ? ` Note: ${updated.payoutNote}` : ''}`,
+          link: '/studio',
+        },
+      });
+    }
     await this.audit?.record({
       actorId: actor?.id,
       actorEmail: actor?.email,
@@ -669,7 +696,10 @@ export class AdminService {
   }
 
   async resolveReport(id: string, dto: ResolveReportDto, actor?: AuditActor) {
-    const report = await this.prisma.userReport.findUnique({ where: { id }, select: { id: true } });
+    const report = await this.prisma.userReport.findUnique({
+      where: { id },
+      select: { id: true, reporterId: true, targetTitle: true, targetType: true },
+    });
     if (!report) throw new NotFoundException('Report not found');
     const updated = await this.prisma.userReport.update({
       where: { id },
@@ -677,6 +707,17 @@ export class AdminService {
         status: dto.status,
         resolutionNote: dto.note?.trim() ?? '',
         resolvedAt: new Date(),
+      },
+    });
+    const targetLabel = report.targetTitle || report.targetType.toLowerCase();
+    const outcome = dto.status === 'RESOLVED' ? 'resolved' : 'dismissed';
+    await this.prisma.notification.create({
+      data: {
+        userId: report.reporterId,
+        type: 'REPORT',
+        title: 'Report update',
+        body: `Your report about “${targetLabel}” was ${outcome}.${updated.resolutionNote ? ` Note: ${updated.resolutionNote}` : ''}`,
+        link: '/support',
       },
     });
     await this.audit?.record({

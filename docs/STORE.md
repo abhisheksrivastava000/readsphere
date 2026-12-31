@@ -31,6 +31,7 @@ ReadSphere is a reading and writing space for people who love books.
 - Follow writers, like and comment on posts, and send private messages. Block or report anyone who breaks the rules.
 - Look up words, ask spoiler-safe questions about a book and draw on whiteboards alone or with friends.
 - Turn on a daily reading reminder by email or phone notification.
+- Get in-app notifications for comments, follows, report results, refunds and payouts, and search your saved notes, highlights and library.
 
 Buying and renting ebooks, audiobooks, articles and memberships happen on the ReadSphere website only. The app has no checkout. Sign in with the same account to open what you own or rent.
 

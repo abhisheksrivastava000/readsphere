@@ -84,6 +84,7 @@ export function PrivacyPage() {
       <li><strong>Space and writing content:</strong> articles, drafts and version history, stories, podcasts and episode files, likes, follows, comments, direct messages, blocks and reports.</li>
       <li><strong>Notepad and whiteboards:</strong> notes, whiteboard content and images, share links and collaborator lists.</li>
       <li><strong>Payments:</strong> order records, amounts, currency, provider payment IDs, access records and refund records with notes. Razorpay and Stripe handle card, UPI and bank details. We do not store full card numbers.</li>
+      <li><strong>Notifications:</strong> in-app notification titles, details, links, read times and times created for comments, follows, report results, refunds and payouts. Membership and rental expiry reminders go by email to your account address.</li>
       <li><strong>Seller payout details:</strong> Razorpay or Stripe account IDs, onboarding status, key IDs, encrypted API keys and webhook secrets, and author earnings records.</li>
       <li><strong>Reminders:</strong> your reminder switch, hour and time zone offset, browser push keys and mobile push tokens.</li>
       <li><strong>Safety and logs:</strong> request logs with a request ID, method, path, status, duration, user ID and time. Admin action logs with admin email, action, target and IP address. We do not log request bodies or tokens.</li>

@@ -48,6 +48,10 @@ deep link for native app sign-in and defaults to `readsphere://auth/callback`.
 | `GET` | `/me/goals` | Get the reading goal. Returns `{ target, unit, period, completed, streak, week }`. |
 | `PUT` | `/me/goals` | Set target, unit (`books`, `minutes`, `pages`) and period (`year`, `month`, `day`). Returns the goal with `completed`, `streak`, and `week`. |
 | `POST` | `/me/goals/sessions` | Log a reading session. Body `{ "amount"?: number (1-100), "unit"?: "books"\|"minutes"\|"pages" }`. Returns the updated goal. |
+| `GET` | `/me/search?q=word` | Search your saved items. Returns `{ query, books, passages, notes }`: owned and actively rented library books, highlights and quotes, and notes that match the query. Blank queries return empty lists. |
+| `GET` | `/me/notifications` | List your in-app notifications newest first and an `unreadCount`. Items have `type` (`COMMENT`, `FOLLOW`, `REPORT`, `REFUND`, `PAYOUT`), `title`, `body`, `link`, `readAt` and `createdAt`. |
+| `POST` | `/me/notifications/:id/read` | Mark one notification as read. Returns `{ success, unreadCount }`. |
+| `POST` | `/me/notifications/read-all` | Mark all your notifications as read. Returns `{ success, updated, unreadCount }`. |
 
 `streak` is the number of consecutive days with a reading session, counted from today (or from yesterday when today has no session yet). `week` has 7 days from Monday to Sunday: `{ date, label, read, today }`. `completed` sums the logged amounts for the current goal unit and period.
 | `GET` | `/books/:id/rental-quote?kind=EBOOK&days=7` | Length-based rental price for an uploaded book. `kind` is `EBOOK` or `AUDIO`; `days` is 7, 14 or 30. |
@@ -236,6 +240,13 @@ script to create or rotate the super-admin account.
 | `POST` | `/admin/studio/:id/approve` | Approve a submitted project and publish it. Optional body `{ "priceCents"?, "priceInrCents"?, "audiobookPriceCents"?, "audiobookPriceInrCents"? }` overrides the author price. USD and INR must be sent as a pair. Approving a project already in the store rebuilds its EPUB and updates the prices. Writes an audit log row. |
 | `POST` | `/admin/studio/:id/reject` | Send a submitted project back with a note. Body `{ "note"?: string }`. A new draft returns to `DRAFT`; changes to a published book stay live with the note. Writes an audit log row. |
 | `GET` | `/admin/audit-logs` | List the latest 200 admin audit log rows (actor, action, target, IP, time). |
+| `GET` | `/admin/orders?status=paid\|refunded\|all` | List orders with buyer, amount and refund state. |
+| `POST` | `/admin/orders/:id/refund` | Record a refund with an optional `{ "note" }`. Removes related ebook, audiobook, rental, article or membership access, writes an `order.refund` audit row, and notifies the buyer. |
+| `GET` | `/admin/payouts?status=pending\|sent\|all` | List platform-collected writer sales and payout state. |
+| `POST` | `/admin/payouts/:id/sent` | Mark a payout as sent with an optional `{ "note" }`. Writes a `payout.sent` audit row and notifies the seller. |
+| `GET` | `/admin/reports?status=OPEN\|RESOLVED\|DISMISSED` | List reports for posts, comments, books, whiteboards and chat messages. |
+| `PATCH` | `/admin/reports/:id` | Resolve or dismiss a report (`status`: `RESOLVED` or `DISMISSED`, optional `note`). Notifies the reporter. |
+| `POST` | `/me/studio/projects/:id/unpublish` | Author route (in Book Studio, not admin) that hides a published book from the store, search and new checkout. Existing buyers and active rentals keep access. |
 
 Post and comment records are persisted in the API database. The current web preview's
 community content is stored locally in the browser and is not included in API moderation.
@@ -338,6 +349,10 @@ sent to saved browser push subscriptions. Expired subscriptions (404 or 410) are
 When `FCM_SERVICE_ACCOUNT_JSON` is set, the reminder is also sent to saved native app
 devices through Firebase Cloud Messaging. Dead device tokens (404 or `UNREGISTERED`)
 are removed.
+
+The same worker sends one expiry email to each active membership that ends within 3
+days (link `/membership`) and one email to each rental that ends within 1 day (link
+`/book/:id`). Renewing a membership clears its reminder mark.
 
 ## Stories
 

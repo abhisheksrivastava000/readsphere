@@ -62,6 +62,11 @@ export class LibraryController {
     return this.library.removeBookListEntry(req.user.id, kind, bookId);
   }
 
+  @Get('search')
+  searchAccount(@Req() req: AuthedRequest, @Query('q') q?: string) {
+    return this.library.searchAccount(req.user.id, q ?? '');
+  }
+
   @Get('passages')
   listPassages(@Req() req: AuthedRequest, @Query('kind') kind?: string) {
     return this.library.listPassages(req.user.id, kind);

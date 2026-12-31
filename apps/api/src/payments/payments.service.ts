@@ -904,6 +904,7 @@ export class PaymentsService {
             priceCents: order.amountCents,
             currency: order.currency,
             periodEnd,
+            expiryReminderSentAt: null,
           },
         });
       }
