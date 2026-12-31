@@ -19,7 +19,8 @@ export type MFeatureKey =
   | 'requests'
   | 'membership'
   | 'profile'
-  | 'settings';
+  | 'settings'
+  | 'notifications';
 
 export type FeatureBook = {
   id: string;
@@ -515,6 +516,124 @@ export function MobileRequestsScreen({ onBack }: ScreenProps) {
               <div><strong>{request.title}</strong>{request.author && <span>{request.author}</span>}</div>
               <small>{!request.status || request.status === 'PENDING' ? 'Waiting for review' : request.status.charAt(0) + request.status.slice(1).toLowerCase()}</small>
             </article>
+          ))}
+        </div>
+      )}
+    </FeatureShell>
+  );
+}
+
+type MobileNotificationItem = {
+  id: string;
+  type: 'COMMENT' | 'FOLLOW' | 'REPORT' | 'REFUND' | 'PAYOUT';
+  title: string;
+  body: string;
+  link: string;
+  readAt: string | null;
+  createdAt: string;
+};
+
+const NOTIFICATION_LABELS: Record<MobileNotificationItem['type'], string> = {
+  COMMENT: 'Comment',
+  FOLLOW: 'Follow',
+  REPORT: 'Report',
+  REFUND: 'Refund',
+  PAYOUT: 'Payout',
+};
+
+export function MobileNotificationsScreen({ onBack, onOpenLink, onUnreadChange }: ScreenProps & {
+  onOpenLink: (link: string) => void;
+  onUnreadChange: (count: number) => void;
+}) {
+  const [items, setItems] = useState<MobileNotificationItem[]>([]);
+  const [unread, setUnread] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const applyUnread = (count: number) => {
+    setUnread(count);
+    onUnreadChange(count);
+  };
+
+  useEffect(() => {
+    let active = true;
+    apiJson<{ items: MobileNotificationItem[]; unreadCount: number }>('/me/notifications')
+      .then((data) => {
+        if (!active) return;
+        setItems(data.items);
+        setUnread(data.unreadCount);
+        onUnreadChange(data.unreadCount);
+        setError('');
+      })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load notifications.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openItem = async (item: MobileNotificationItem) => {
+    if (!item.readAt) {
+      setBusy(true);
+      try {
+        const result = await apiJson<{ unreadCount: number }>(`/me/notifications/${encodeURIComponent(item.id)}/read`, { method: 'POST' });
+        const readAt = new Date().toISOString();
+        setItems((current) => current.map((row) => (row.id === item.id ? { ...row, readAt } : row)));
+        applyUnread(result.unreadCount);
+      } catch (cause) {
+        setError(errorText(cause, 'Could not mark this notification as read.'));
+        setBusy(false);
+        return;
+      }
+      setBusy(false);
+    }
+    if (item.link) onOpenLink(item.link);
+  };
+
+  const markAllRead = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await apiJson('/me/notifications/read-all', { method: 'POST' });
+      const readAt = new Date().toISOString();
+      setItems((current) => current.map((row) => (row.readAt ? row : { ...row, readAt })));
+      applyUnread(0);
+    } catch (cause) {
+      setError(errorText(cause, 'Could not mark all notifications as read.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <FeatureShell title="Notifications" onBack={onBack}>
+      <FeatureIntro label="YOUR ACCOUNT" title="Notifications" text="Comments, new followers, report results, refunds and payouts appear here." />
+      {error && <p className="m-inline-error" role="alert">{error}</p>}
+      {unread > 0 && (
+        <button type="button" className="m-primary m-small m-notifications-all" disabled={busy} onClick={() => void markAllRead()}>
+          {busy ? 'Saving…' : `Mark all as read (${unread})`}
+        </button>
+      )}
+      {loading ? <p className="m-muted m-center">Loading notifications…</p> : items.length === 0 ? (
+        <EmptyState icon="bell" title="No notifications yet" text="Comments, follows and payment updates will show here." />
+      ) : (
+        <div className="m-feature-list">
+          {items.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={`m-notification-row ${item.readAt ? '' : 'unread'}`}
+              disabled={busy}
+              onClick={() => void openItem(item)}
+            >
+              <span className={`m-notification-badge ${item.type.toLowerCase()}`}>{NOTIFICATION_LABELS[item.type] ?? item.type}</span>
+              <span className="m-notification-copy">
+                <strong>{item.title}</strong>
+                {item.body && <small>{item.body}</small>}
+                <em>{new Date(item.createdAt).toLocaleString()}</em>
+              </span>
+              {!item.readAt && <i aria-label="Unread" />}
+            </button>
           ))}
         </div>
       )}

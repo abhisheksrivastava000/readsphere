@@ -17,6 +17,7 @@ import {
   MobileMembershipScreen,
   MobilePassagesScreen,
   MobileProfileScreen,
+  MobileNotificationsScreen,
   MobileRequestsScreen,
   MobileSettingsScreen,
   MobileShelfScreen,
@@ -159,6 +160,7 @@ const MORE_GROUPS: { label: string; pages: MoreEntry[] }[] = [
     label: 'Account',
     pages: [
       { key: 'membership', title: 'Membership', detail: 'See plans and your active rentals.', icon: 'sparkle' },
+      { key: 'notifications', title: 'Notifications', detail: 'Comments, follows, report results, refunds and payouts.', icon: 'bell' },
       { key: 'profile', title: 'Profile', detail: 'Name, bio and avatar.', icon: 'user' },
       { key: 'settings', title: 'Settings', detail: 'Dark mode, reminders, payouts, 2FA and account security.', icon: 'settings' },
     ],
@@ -576,6 +578,7 @@ export function MobileApp() {
   const [noteDetail, setNoteDetail] = useState<MNote | null>(null);
   const [whiteboardId, setWhiteboardId] = useState<string | null>(null);
   const [feature, setFeature] = useState<MFeatureKey | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [savedBookIds, setSavedBookIds] = useState<string[]>(() => {
     const raw = window.localStorage.getItem('readsphere-wishlist');
@@ -742,6 +745,30 @@ export function MobileApp() {
     } catch (cause) {
       showToast(errorText(cause, 'Could not open this book.'));
     }
+  };
+
+  useEffect(() => {
+    if (!authed) {
+      setUnreadNotifications(0);
+      return;
+    }
+    let active = true;
+    apiJson<{ unreadCount: number }>('/me/notifications')
+      .then((result) => { if (active) setUnreadNotifications(result.unreadCount); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [authed, tab, feature]);
+
+  const openNotificationLink = (link: string) => {
+    if (link === '/space') { setFeature(null); selectTab('home'); return; }
+    if (link.startsWith('/book/')) {
+      const bookId = link.slice('/book/'.length);
+      if (bookId) { setFeature(null); void openReaderById(bookId); return; }
+    }
+    if (link === '/studio') { setFeature('studio'); return; }
+    if (link === '/profile') { setFeature('profile'); return; }
+    if (link === '/support') { setFeature(null); openWebPath('/support'); return; }
+    setFeature(null);
   };
 
   const openMoreEntry = (key: MoreKey) => {
@@ -1404,6 +1431,8 @@ export function MobileApp() {
         return <MobileProfileScreen onBack={onBack} onSaved={() => void loadAll()} />;
       case 'settings':
         return <MobileSettingsScreen onBack={onBack} onOpenExternal={openExternalUrl} darkMode={darkMode} onDarkModeChange={setDarkMode} />;
+      case 'notifications':
+        return <MobileNotificationsScreen onBack={onBack} onOpenLink={openNotificationLink} onUnreadChange={setUnreadNotifications} />;
       case 'studio':
         return <MobileStudioScreen onBack={onBack} onOpenBook={(id) => void openReaderById(id)} />;
       default:
@@ -1588,6 +1617,10 @@ export function MobileApp() {
             <div className="m-top-actions">
               <button type="button" className={`m-top-icon ${tab === 'search' ? 'active' : ''}`} onClick={() => selectTab('search')} aria-label="Search">
                 <Icon name="search" size={21} />
+              </button>
+              <button type="button" className={`m-top-icon ${feature === 'notifications' ? 'active' : ''}`} onClick={() => { closePodcast(); setFeature('notifications'); }} aria-label="Notifications">
+                <Icon name="bell" size={21} />
+                {unreadNotifications > 0 && <span className="m-top-dot" />}
               </button>
               <button type="button" className="m-top-icon" onClick={() => { closePodcast(); setFeature('settings'); }} aria-label="Open settings">
                 <Icon name="settings" size={20} />

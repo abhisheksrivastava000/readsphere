@@ -366,6 +366,28 @@
 /* Cleaner home and single bottom bar */
 .m-top-actions { display: flex; align-items: center; gap: 6px; }
 .m-top-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; color: #33443a; }
+.m-top-icon { position: relative; }
+.m-top-dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border: 1.5px solid #fffdf9; border-radius: 50%; background: var(--m-orange); }
+.m-root.m-dark .m-top-dot { border-color: #1a211b; }
+.m-notifications-all { align-self: flex-start; margin: 2px 0 4px; }
+.m-notification-row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; width: 100%; padding: 13px 15px; border: 1px solid #efe4d4; border-radius: 16px; background: var(--m-surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.m-notification-row.unread { border-color: #b9d3c0; background: #f4faf4; }
+.m-notification-row:disabled { opacity: .8; }
+.m-notification-badge { padding: 4px 8px; border-radius: 999px; background: #f1ece1; color: #6c6253; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.m-notification-badge.comment, .m-notification-badge.payout { background: #e1f0e4; color: #2f6a45; }
+.m-notification-badge.follow { background: #e3ecf8; color: #2f557f; }
+.m-notification-badge.report { background: #fdebd8; color: #9b5a1f; }
+.m-notification-badge.refund { background: #f6dede; color: #a63d2c; }
+.m-notification-copy { display: grid; gap: 3px; min-width: 0; }
+.m-notification-copy strong { color: #26352a; font-size: 14.5px; font-weight: 700; }
+.m-notification-copy small { color: var(--m-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.m-notification-copy em { color: var(--m-muted); font-size: 11px; font-style: normal; }
+.m-notification-row > i { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #2f6a45; }
+.m-root.m-dark .m-notification-row { border-color: #2d372f; background: var(--m-surface); }
+.m-root.m-dark .m-notification-row.unread { border-color: #3f6a4d; background: #1f3225; }
+.m-root.m-dark .m-notification-copy strong { color: #e8e5da; }
+.m-root.m-dark .m-notification-copy small,
+.m-root.m-dark .m-notification-copy em { color: #9aa69b; }
 .m-top-icon.active { background: #e4efe0; color: #2f5542; }
 .m-home .stories-mobile { margin-bottom: 2px; }
 .m-home .stories-mobile .stories-track { padding: 10px 18px 4px; }
