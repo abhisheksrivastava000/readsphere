@@ -383,6 +383,24 @@
 .m-notification-copy small { color: var(--m-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .m-notification-copy em { color: var(--m-muted); font-size: 11px; font-style: normal; }
 .m-notification-row > i { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #2f6a45; }
+.m-account-list { display: flex; flex-direction: column; gap: 10px; }
+.m-account-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 13px 15px; border: 1px solid #efe4d4; border-radius: 16px; background: var(--m-surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.m-account-row > svg { flex: 0 0 auto; color: var(--m-muted); transform: rotate(180deg); }
+.m-account-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.m-account-copy em { color: var(--m-muted); font-size: 10.5px; font-style: normal; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.m-account-copy strong { color: #26352a; font-size: 14.5px; font-weight: 700; }
+.m-account-copy strong.m-account-quote { font-family: var(--serif); font-weight: 500; line-height: 1.4; }
+.m-account-copy small { color: var(--m-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.m-root.m-dark .m-account-row { border-color: #2d372f; background: var(--m-surface); }
+.m-root.m-dark .m-account-copy strong { color: #e8e5da; }
+.m-root.m-dark .m-account-copy small,
+.m-root.m-dark .m-account-copy em,
+.m-root.m-dark .m-account-row > svg { color: #9aa69b; }
+.m-reader-search-sheet { max-height: 82vh; overflow-y: auto; }
+.m-reader-search-box { margin: 4px 0 10px; }
+.m-reader-search-sheet section { margin-top: 6px; }
+.m-reader-search-sheet .m-list-label { margin: 10px 0 8px; }
+.m-reader-search-sheet p { margin: 6px 0; font-size: 13px; }
 .m-root.m-dark .m-notification-row { border-color: #2d372f; background: var(--m-surface); }
 .m-root.m-dark .m-notification-row.unread { border-color: #3f6a4d; background: #1f3225; }
 .m-root.m-dark .m-notification-copy strong { color: #e8e5da; }

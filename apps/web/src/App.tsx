@@ -917,18 +917,21 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   }, [catalog, genre, mode, mood, storyResult, trimmedQuery]);
 
   const results = useMemo(() => {
-    const filtered = storyEntries ? storyEntries.map((entry) => entry.book) : baseFiltered;
+    const filtered = mode === 'story' && /active membership|subscription tokens/i.test(storyError)
+      ? []
+      : storyEntries ? storyEntries.map((entry) => entry.book) : baseFiltered;
     if (sort === 'rating') return [...filtered].sort((a, b) => b.rating - a.rating);
     if (sort === 'title') return [...filtered].sort((a, b) => a.title.localeCompare(b.title));
     return filtered;
-  }, [baseFiltered, sort, storyEntries]);
+  }, [baseFiltered, mode, sort, storyEntries, storyError]);
 
   const reasonFor = (id: string) => storyEntries?.find((entry) => entry.book.id === id)?.reason;
+  const aiBlocked = mode === 'story' && /active membership|subscription tokens/i.test(storyError);
   let storyNote = '';
   if (mode === 'story') {
-    if (!trimmedQuery) storyNote = 'Describe a mood, theme, or story idea. AI story search matches the catalog when the server has an OpenRouter key; otherwise local matching is used.';
+    if (!trimmedQuery) storyNote = 'AI story search needs an active membership and uses one AI token from your plan for each search.';
     else if (storyLoading) storyNote = 'Reading the catalog for story matches…';
-    else if (storyError) storyNote = `${storyError} Showing local catalog matches.`;
+    else if (storyError) storyNote = aiBlocked ? storyError : `${storyError} Showing local catalog matches.`;
     else if (storyResult?.message) storyNote = storyResult.message;
     else if (storyResult?.mode === 'ai') storyNote = storyResult.items.length
       ? 'AI story search matched these books to your request.'
@@ -952,7 +955,7 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
         </div>
         <label className="sort-control">Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}><option value="recommended">Recommended</option><option value="rating">Top rated</option><option value="title">Title A–Z</option></select></label>
       </div>}
-      {mode !== 'library' && (results.length ? <div className="book-grid search-grid">{results.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} reason={reasonFor(book.id)} />)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="search" size={24} /></span><h2>No books found</h2><p>{mode === 'story' ? 'Try a different story idea, or clear the filters.' : 'Try a different title, author, or genre.'}</p><button className="button button-outline" onClick={() => setParams({})}>Clear filters</button></div>)}
+      {mode !== 'library' && (results.length ? <div className="book-grid search-grid">{results.map((book) => <BookCard key={book.id} book={book} saved={wishlistIds.includes(book.id)} onToggleWishlist={onToggleWishlist} reason={reasonFor(book.id)} />)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name={aiBlocked ? 'sparkle' : 'search'} size={24} /></span><h2>{aiBlocked ? 'AI story search is locked' : 'No books found'}</h2>{aiBlocked ? <p>{storyError}</p> : <p>{mode === 'story' ? 'Try a different story idea, or clear the filters.' : 'Try a different title, author, or genre.'}</p>}{aiBlocked ? <Link className="button button-outline" to="/membership">View memberships</Link> : <button className="button button-outline" onClick={() => setParams({})}>Clear filters</button>}</div>)}
     </div>
   );
 }

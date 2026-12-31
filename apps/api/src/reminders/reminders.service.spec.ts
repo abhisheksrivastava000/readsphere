@@ -346,6 +346,54 @@ describe('RemindersService', () => {
     });
   });
 
+  it('skips expiry reminders when a reader turned them off', async () => {
+    (prisma.subscription.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'sub-1',
+        plan: 'MONTHLY',
+        periodEnd: new Date('2026-12-31T09:00:00Z'),
+        user: { id: 'user-1', email: 'alice@example.com', profile: { name: 'Alice', expiryReminderEnabled: false } },
+      },
+    ]);
+    (prisma.rental.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 'rental-1',
+        bookId: 'book-1',
+        kind: 'EBOOK',
+        expiresAt: new Date('2026-12-30T09:00:00Z'),
+        book: { title: 'Small Hours' },
+        user: { id: 'user-1', email: 'alice@example.com', profile: { name: 'Alice', expiryReminderEnabled: false } },
+      },
+    ]);
+
+    const sent = await service.runDueExpiryReminders(new Date('2026-12-29T09:00:00Z'));
+
+    expect(sent).toBe(0);
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+    expect(prisma.rental.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('reads and saves the expiry reminder switch', async () => {
+    (prisma.userProfile.findUnique as jest.Mock).mockResolvedValue({
+      reminderEnabled: false,
+      reminderHour: 8,
+      reminderUtcOffset: 0,
+      lastReminderSentAt: null,
+      expiryReminderEnabled: false,
+    });
+    (prisma.userProfile.upsert as jest.Mock).mockResolvedValue({});
+
+    const current = await service.getSettings('user-1');
+    expect(current.expiryReminders).toBe(false);
+
+    await service.updateSettings('user-1', { enabled: false, expiryReminders: true });
+    expect(prisma.userProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'user-1' },
+      update: expect.objectContaining({ expiryReminderEnabled: true }),
+    }));
+  });
+
   it('asks the database only for subscriptions and rentals that end soon and were not reminded', async () => {
     await service.runDueExpiryReminders(new Date('2026-12-29T09:00:00Z'));
 

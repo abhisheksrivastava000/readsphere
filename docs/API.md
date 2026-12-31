@@ -51,7 +51,9 @@ deep link for native app sign-in and defaults to `readsphere://auth/callback`.
 | `GET` | `/me/search?q=word` | Search your saved items. Returns `{ query, books, passages, notes }`: owned and actively rented library books, highlights and quotes, and notes that match the query. Blank queries return empty lists. |
 | `GET` | `/me/notifications` | List your in-app notifications newest first and an `unreadCount`. Items have `type` (`COMMENT`, `FOLLOW`, `REPORT`, `REFUND`, `PAYOUT`), `title`, `body`, `link`, `readAt` and `createdAt`. |
 | `POST` | `/me/notifications/:id/read` | Mark one notification as read. Returns `{ success, unreadCount }`. |
-| `POST` | `/me/notifications/read-all` | Mark all your notifications as read. Returns `{ success, updated, unreadCount }`. |
+| `POST` | `/me/notifications/read-all` | Mark all your notifications as read. Returns `{ success, updated, unreadCount }`.
+
+New notifications are also sent to saved browser push subscriptions (`WEB_PUSH_*`) and native app push devices (`FCM_SERVICE_ACCOUNT_JSON`). A push failure does not block the notification row.
 
 `streak` is the number of consecutive days with a reading session, counted from today (or from yesterday when today has no session yet). `week` has 7 days from Monday to Sunday: `{ date, label, read, today }`. `completed` sums the logged amounts for the current goal unit and period.
 | `GET` | `/books/:id/rental-quote?kind=EBOOK&days=7` | Length-based rental price for an uploaded book. `kind` is `EBOOK` or `AUDIO`; `days` is 7, 14 or 30. |
@@ -178,15 +180,17 @@ Studio responses include `status` (`DRAFT`, `IN_REVIEW`, `PUBLISHED`), `bookId`,
 
 All `/search`, `/dictionary` and `/ai` endpoints require a bearer access token.
 AI and audio requests use per-user usage caps and return `429` when a limit is reached.
+`/search/story`, `/ai/ask` and the book chat send route need an active membership and use one AI token per request. Monthly includes 100 AI tokens per period; Yearly includes 1,500. Without an active membership the API returns `402` with a membership message. When the tokens are used up it returns `429` with the message: "You have used all your subscription tokens for this membership period. Extend or renew your membership to use AI again."
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/search/story` | Body `{ "query": string }`. Sends the catalog and query to OpenRouter and returns `{ mode, items: [{ bookId, reason }], message? }`. Falls back to local catalog matching when OpenRouter is not configured or fails. |
+| `POST` | `/search/story` | Body `{ "query": string }`. Uses one AI token. Sends the catalog and query to OpenRouter and returns `{ mode, items: [{ bookId, reason }], message? }`. Falls back to local catalog matching when OpenRouter is not configured or fails. |
 | `GET` | `/search/recommendations` | Returns up to four `{ mode, items: [{ bookId, reason }] }` recommendations from the reader's library, rentals, reading progress, ratings and genres. Unread readers get catalog picks. |
 | `GET` | `/dictionary/:word` | Looks up one English word on the web. Returns `{ word, pronunciation, part, meaning, example, synonyms, source, sources, searchUrl }`. `source` is `google` when `GOOGLE_SEARCH_API_KEY` and `GOOGLE_SEARCH_CX` are set, `web` when `OPENROUTER_API_KEY` is set (OpenRouter web search), `provider` from `DICTIONARY_API_URL`, or `fallback` for the built-in demo words. Results are cached in memory for 24 hours. |
-| `POST` | `/ai/ask` | Book companion answer for a selected passage. Body `{ "context": string (max 6000), "question": string (max 1000) }`. Returns `{ answer }`. Requires `OPENROUTER_API_KEY`. |
+| `GET` | `/ai/usage` | Returns `{ active, plan, limit, used, remaining, periodEnd }` for the signed-in reader. |
+| `POST` | `/ai/ask` | Book companion answer for a selected passage. Uses one AI token. Body `{ "context": string (max 6000), "question": string (max 1000) }`. Returns `{ answer }`. Requires `OPENROUTER_API_KEY`. |
 | `GET` | `/ai/books/:bookId/chat` | Returns the reader's saved chat for one book and their saved reading progress. Each message has `role`, `body`, `citations` and `createdAt`. |
-| `POST` | `/ai/books/:bookId/chat` | Body `{ "message": string (max 2000), "spoilerSafe"?: boolean }`. Saves the question and answer, and returns the two new messages. Spoiler-safe mode (default) limits the context to the saved reading position. Citations list the source page, section, saved passage or book details used. Full book text is used only when the reader has access to the book. |
+| `POST` | `/ai/books/:bookId/chat` | Body `{ "message": string (max 2000), "spoilerSafe"?: boolean }`. Uses one AI token. Saves the question and answer, and returns the two new messages. Spoiler-safe mode (default) limits the context to the saved reading position. Citations list the source page, section, saved passage or book details used. Full book text is used only when the reader has access to the book. |
 | `DELETE` | `/ai/books/:bookId/chat` | Clear the reader's saved chat for one book. |
 
 Set `AI_RATE_LIMIT_PER_MINUTE`, `AI_DAILY_LIMIT`, `AUDIO_RATE_LIMIT_PER_MINUTE` and
@@ -323,8 +327,8 @@ All routes need a signed-in user unless marked public.
 | `POST` | `/podcasts/:id/episodes` | Upload an episode as multipart `file` plus `title` and optional `description` (owner or admin, up to 25 MB). |
 | `DELETE` | `/podcasts/:id/episodes/:episodeId` | Delete an episode and its stored file (owner or admin). |
 | `GET` | `/podcasts/episodes/:episodeId/media` | Public episode stream. Supports `Range` requests for audio and video seeking. |
-| `GET` | `/me/reminder` | Read the daily reading reminder setting (`enabled`, `hour`, `utcOffset`, `lastSentAt`). |
-| `PUT` | `/me/reminder` | Save `enabled`, local `hour` (0–23) and device `utcOffset` in minutes. |
+| `GET` | `/me/reminder` | Read the daily reading reminder setting (`enabled`, `hour`, `utcOffset`, `lastSentAt`) and `expiryReminders` (default `true`). |
+| `PUT` | `/me/reminder` | Save `enabled`, local `hour` (0–23), device `utcOffset` in minutes and optional `expiryReminders` to turn membership and rental expiry emails on or off. |
 | `POST` | `/me/reminder/test` | Send one test reminder now by email, browser push subscriptions and saved app devices. |
 | `GET` | `/me/reminder/push` | Read the browser push public key (`publicKey`, or `null` when push is not configured). |
 | `POST` | `/me/reminder/push` | Save a browser push subscription (`endpoint` and `keys.p256dh` / `keys.auth`). |

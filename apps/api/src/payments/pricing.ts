@@ -76,11 +76,16 @@ export type SubscriptionPlanId = 'MONTHLY' | 'YEARLY';
 
 export const SUBSCRIPTION_PLANS: Record<
   SubscriptionPlanId,
-  { id: SubscriptionPlanId; name: string; priceCents: number; priceInrCents: number; currency: string; days: number }
+  { id: SubscriptionPlanId; name: string; priceCents: number; priceInrCents: number; currency: string; days: number; aiTokens: number }
 > = {
-  MONTHLY: { id: 'MONTHLY', name: 'Unlimited reading — Monthly', priceCents: 999, priceInrCents: 29900, currency: 'USD', days: 30 },
-  YEARLY: { id: 'YEARLY', name: 'Unlimited reading — Yearly', priceCents: 7999, priceInrCents: 199900, currency: 'USD', days: 365 },
+  MONTHLY: { id: 'MONTHLY', name: 'Unlimited reading — Monthly', priceCents: 999, priceInrCents: 29900, currency: 'USD', days: 30, aiTokens: 100 },
+  YEARLY: { id: 'YEARLY', name: 'Unlimited reading — Yearly', priceCents: 7999, priceInrCents: 199900, currency: 'USD', days: 365, aiTokens: 1500 },
 };
+
+/** AI tokens a membership plan allows in one membership period. */
+export function aiTokensForPlan(plan: string) {
+  return SUBSCRIPTION_PLANS[plan as SubscriptionPlanId]?.aiTokens ?? SUBSCRIPTION_PLANS.MONTHLY.aiTokens;
+}
 
 export const SUBSCRIPTION_PLAN_LIST = Object.values(SUBSCRIPTION_PLANS);
 

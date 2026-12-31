@@ -103,7 +103,7 @@ Required values:
 - `FCM_SERVICE_ACCOUNT_JSON` is the Firebase service account JSON (one line) for native app push reminders. Add `google-services.json` to `apps/web/android/app/` and the APNs key to the Firebase project for iOS, then run `pnpm --filter web mobile:sync`. Also set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_SUBJECT` for browser push. Device push delivery is not tested on a device yet. Exact setup and device test steps: [FIREBASE_PUSH.md](FIREBASE_PUSH.md).
 - `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and `MINIO_BUCKET` point to production object storage with private access.
 - `AUTH_RATE_LIMIT_PER_15_MIN`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `LOGIN_LOCKOUT_ATTEMPTS`, and `LOGIN_LOCKOUT_MINUTES` set the login limits.
-- Build the web app with `VITE_API_URL=https://<api-host>`. Set `VITE_SUPPORT_EMAIL` to the monitored support inbox shown on the support, privacy and terms pages. Set `VITE_WEB_URL` only if your store listing allows the web link (see section 2).
+- Build the web app with `VITE_API_URL=https://<api-host>`. Set `VITE_SUPPORT_EMAIL` to the monitored support inbox shown on the support, privacy and terms pages. Set `VITE_OPERATOR_NAME`, `VITE_OPERATOR_ADDRESS` and `VITE_GOVERNING_COUNTRY` to the operator's legal name, address and governing-law country; the support and terms pages show these details when set. Set `VITE_WEB_URL` only if your store listing allows the web link (see section 2).
 
 Release checks:
 

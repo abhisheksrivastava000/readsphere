@@ -21,7 +21,8 @@ export class BookChatController {
   }
 
   @Post(':bookId/chat')
-  send(@Req() req: AuthedRequest, @Param('bookId') bookId: string, @Body() dto: SendBookChatDto) {
+  async send(@Req() req: AuthedRequest, @Param('bookId') bookId: string, @Body() dto: SendBookChatDto) {
+    await this.usage.consumeAiTokens(req.user.id);
     this.usage.consume(req.user.id, 'ai');
     return this.chat.send(req.user.id, bookId, dto);
   }

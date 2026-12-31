@@ -66,6 +66,14 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
     ? 'EPUB'
     : book.files.some((file) => file.format === 'PDF') ? 'PDF' : undefined;
   const readerRootRef = useRef<HTMLDivElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResult, setSearchResult] = useState<{
+    passages: { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; bookTitle: string; text: string }[];
+    notes: { id: string; title: string; subtitle: string; bookTitle: string | null }[];
+  } | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const epubContainerRef = useRef<HTMLDivElement>(null);
   const pdfStageRef = useRef<HTMLDivElement>(null);
   const pdfDocumentRef = useRef<PDFDocumentProxy | null>(null);
@@ -700,6 +708,32 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
     }
   };
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!searchOpen || !trimmed) {
+      setSearchResult(null);
+      setSearchLoading(false);
+      setSearchError('');
+      return;
+    }
+    let active = true;
+    setSearchLoading(true);
+    setSearchError('');
+    const timer = window.setTimeout(() => {
+      apiJson<{ passages: { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; bookTitle: string; text: string }[]; notes: { id: string; title: string; subtitle: string; bookTitle: string | null }[] }>(`/me/search?q=${encodeURIComponent(trimmed)}`)
+        .then((result) => { if (active) setSearchResult(result); })
+        .catch((cause: unknown) => {
+          if (active) setSearchError(cause instanceof Error ? cause.message : 'Could not search your saved items.');
+        })
+        .finally(() => { if (active) setSearchLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [searchOpen, searchQuery]);
+
+  const searchPassages = searchResult?.passages ?? [];
+  const searchNotes = searchResult?.notes ?? [];
+  const searchTotal = searchPassages.length + searchNotes.length;
+
   return (
     <div className={`m-reader m-reader-${theme}`} ref={readerRootRef}>
       <header className="m-reader-header">
@@ -711,6 +745,9 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
           <span>{book.author}</span>
         </div>
         <div className="m-reader-head-actions">
+          <button type="button" className={`m-reader-tool ${searchOpen ? 'active' : ''}`} onClick={() => setSearchOpen((open) => !open)} aria-label="Search my notes and highlights" aria-expanded={searchOpen}>
+            <Icon name="search" size={20} />
+          </button>
           <button type="button" className={`m-reader-tool ${bookmarked ? 'active' : ''}`} onClick={() => void toggleBookmark()} aria-label={bookmarked ? 'Remove bookmark' : 'Add bookmark'} aria-pressed={bookmarked}>
             <Icon name="bookmark" size={20} />
           </button>
@@ -726,6 +763,57 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
           )}
         </div>
       </header>
+
+      {searchOpen && (
+        <div className="m-sheet-backdrop" onClick={() => setSearchOpen(false)}>
+          <div className="m-sheet m-reader-search-sheet" onClick={(event) => event.stopPropagation()} role="dialog" aria-label="Search my notes and highlights">
+            <div className="m-sheet-head">
+              <span>Search my notes &amp; highlights</span>
+              <button type="button" className="m-icon-button" onClick={() => setSearchOpen(false)} aria-label="Close search"><Icon name="close" size={20} /></button>
+            </div>
+            <div className="m-search-box m-reader-search-box">
+              <Icon name="search" size={18} />
+              <input autoFocus value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search saved highlights, quotes and notes" aria-label="Search saved highlights, quotes and notes" />
+              {searchQuery && <button type="button" onClick={() => setSearchQuery('')} aria-label="Clear search"><Icon name="close" size={16} /></button>}
+            </div>
+            {!searchQuery.trim() && <p className="m-muted">Type a word or phrase. Results come from your saved highlights, quotes and notes.</p>}
+            {searchLoading && <p className="m-muted">Searching…</p>}
+            {searchError && <p className="m-inline-error" role="alert">{searchError}</p>}
+            {searchResult && !searchLoading && searchQuery.trim() && searchTotal === 0 && <p className="m-muted">No saved passages or notes match “{searchQuery.trim()}”.</p>}
+            {searchPassages.length > 0 && (
+              <section>
+                <h3 className="m-list-label">Highlights &amp; quotes</h3>
+                <div className="m-account-list">
+                  {searchPassages.map((item) => (
+                    <article className="m-account-row" key={item.id}>
+                      <span className="m-account-copy">
+                        <em>{item.kind === 'QUOTE' ? 'Quote' : 'Highlight'} · {item.bookTitle}</em>
+                        <strong className="m-account-quote">“{item.text}”</strong>
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+            {searchNotes.length > 0 && (
+              <section>
+                <h3 className="m-list-label">Notes</h3>
+                <div className="m-account-list">
+                  {searchNotes.map((note) => (
+                    <article className="m-account-row" key={note.id}>
+                      <span className="m-account-copy">
+                        {note.bookTitle && <em>{note.bookTitle}</em>}
+                        <strong>{note.title || 'Untitled note'}</strong>
+                        {note.subtitle && <small>{note.subtitle}</small>}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+      )}
 
       {settingsOpen && phase === 'ready' && (
         <ReaderSettingsPanel

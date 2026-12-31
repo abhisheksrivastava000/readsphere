@@ -17,6 +17,42 @@ describe('NotificationsService', () => {
     jest.clearAllMocks();
   });
 
+  it('creates a notification row and sends push when a push service is present', async () => {
+    const createPrisma = {
+      notification: { create: jest.fn().mockResolvedValue({ id: 'n-9' }) },
+    } as unknown as PrismaService;
+    const push = { deliver: jest.fn().mockResolvedValue({ push: 1, app: 0 }) };
+    const withPush = new NotificationsService(createPrisma, push as never);
+
+    const result = await withPush.create({
+      userId: 'user-1',
+      type: 'FOLLOW',
+      title: 'New follower',
+      body: 'Asha started following you',
+      link: '/space',
+    });
+
+    expect(result).toEqual({ id: 'n-9' });
+    expect(createPrisma.notification.create).toHaveBeenCalledWith({
+      data: { userId: 'user-1', type: 'FOLLOW', title: 'New follower', body: 'Asha started following you', link: '/space' },
+    });
+    expect(push.deliver).toHaveBeenCalledWith('user-1', {
+      title: 'New follower',
+      body: 'Asha started following you',
+      url: '/space',
+    });
+  });
+
+  it('still saves the notification when push delivery fails', async () => {
+    const createPrisma = {
+      notification: { create: jest.fn().mockResolvedValue({ id: 'n-10' }) },
+    } as unknown as PrismaService;
+    const push = { deliver: jest.fn().mockRejectedValue(new Error('push down')) };
+    const withPush = new NotificationsService(createPrisma, push as never);
+
+    await expect(withPush.create({ userId: 'user-1', type: 'REFUND', title: 'Refund recorded' })).resolves.toEqual({ id: 'n-10' });
+  });
+
   it('lists notifications for one user with an unread count', async () => {
     (prisma.notification.findMany as jest.Mock).mockResolvedValue([
       { id: 'n-1', type: 'FOLLOW', title: 'New follower', body: 'Asha started following you', link: '/space', readAt: null, createdAt: new Date('2027-01-01T00:00:00Z') },

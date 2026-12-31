@@ -16,6 +16,7 @@ import { CreateBookDto } from './dto/create-book.dto';
 import { ReviewStudioProjectDto } from './dto/review-studio.dto';
 import { ResolveReportDto } from './dto/resolve-report.dto';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { StudioService } from '../studio/studio.service';
 import { Express } from 'express';
 
@@ -46,7 +47,12 @@ export class AdminService {
     private readonly bookStorage: BookStorageService,
     private readonly studio: StudioService,
     @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
+
+  private notify(input: { userId: string; type: 'COMMENT' | 'FOLLOW' | 'REPORT' | 'REFUND' | 'PAYOUT'; title: string; body: string; link: string }) {
+    return this.notifications ? this.notifications.create(input) : this.prisma.notification.create({ data: input });
+  }
 
   async getStats() {
     const [books, users, posts, comments] = await Promise.all([
@@ -477,14 +483,12 @@ export class AdminService {
       await this.removeOrderAccess(transaction, order);
       return saved;
     });
-    await this.prisma.notification.create({
-      data: {
-        userId: order.userId,
-        type: 'REFUND',
-        title: 'Refund recorded',
-        body: `Your order for “${orderTitle(order)}” was refunded and its access was removed.${note ? ` Note: ${note}` : ''}`,
-        link: '/profile',
-      },
+    await this.notify({
+      userId: order.userId,
+      type: 'REFUND',
+      title: 'Refund recorded',
+      body: `Your order for “${orderTitle(order)}” was refunded and its access was removed.${note ? ` Note: ${note}` : ''}`,
+      link: '/profile',
     });
     await this.audit?.record({
       actorId: actor?.id,
@@ -652,14 +656,12 @@ export class AdminService {
     });
     if (order.sellerId) {
       const amount = `${(order.authorEarningsCents / 100).toFixed(2)} ${order.currency}`;
-      await this.prisma.notification.create({
-        data: {
-          userId: order.sellerId,
-          type: 'PAYOUT',
-          title: 'Payout sent',
-          body: `Your payout of ${amount} for “${payoutTitle(order)}” was marked as sent.${updated.payoutNote ? ` Note: ${updated.payoutNote}` : ''}`,
-          link: '/studio',
-        },
+      await this.notify({
+        userId: order.sellerId,
+        type: 'PAYOUT',
+        title: 'Payout sent',
+        body: `Your payout of ${amount} for “${payoutTitle(order)}” was marked as sent.${updated.payoutNote ? ` Note: ${updated.payoutNote}` : ''}`,
+        link: '/studio',
       });
     }
     await this.audit?.record({
@@ -711,14 +713,12 @@ export class AdminService {
     });
     const targetLabel = report.targetTitle || report.targetType.toLowerCase();
     const outcome = dto.status === 'RESOLVED' ? 'resolved' : 'dismissed';
-    await this.prisma.notification.create({
-      data: {
-        userId: report.reporterId,
-        type: 'REPORT',
-        title: 'Report update',
-        body: `Your report about “${targetLabel}” was ${outcome}.${updated.resolutionNote ? ` Note: ${updated.resolutionNote}` : ''}`,
-        link: '/support',
-      },
+    await this.notify({
+      userId: report.reporterId,
+      type: 'REPORT',
+      title: 'Report update',
+      body: `Your report about “${targetLabel}” was ${outcome}.${updated.resolutionNote ? ` Note: ${updated.resolutionNote}` : ''}`,
+      link: '/support',
     });
     await this.audit?.record({
       actorId: actor?.id,

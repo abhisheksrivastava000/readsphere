@@ -1,5 +1,7 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../prisma/prisma.service';
+import { aiTokensForPlan } from '../payments/pricing';
 
 export type UsageCategory = 'ai' | 'audio';
 
@@ -18,7 +20,60 @@ type Bucket = { count: number; resetAt: number };
 export class UsageService {
   private readonly buckets = new Map<string, Bucket>();
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
+
+  async aiQuota(userId: string) {
+    const now = new Date();
+    const subscription = await this.prisma?.subscription.findUnique({ where: { userId } });
+    if (!subscription || subscription.status !== 'ACTIVE' || subscription.periodEnd <= now) {
+      return { active: false, plan: subscription?.plan ?? null, limit: 0, used: 0, remaining: 0, periodEnd: null };
+    }
+    const limit = aiTokensForPlan(subscription.plan);
+    const used = Math.min(subscription.aiTokensUsed, limit);
+    return {
+      active: true,
+      plan: subscription.plan,
+      limit,
+      used,
+      remaining: Math.max(0, limit - used),
+      periodEnd: subscription.periodEnd,
+    };
+  }
+
+  async consumeAiTokens(userId: string) {
+    if (!this.prisma) {
+      throw new HttpException('AI usage storage is not configured.', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    const now = new Date();
+    const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
+    if (!subscription || subscription.status !== 'ACTIVE' || subscription.periodEnd <= now) {
+      throw new HttpException(
+        'AI features need an active membership. Choose a membership plan to use AI.',
+        HttpStatus.PAYMENT_REQUIRED,
+      );
+    }
+    const limit = aiTokensForPlan(subscription.plan);
+    if (subscription.aiTokensUsed >= limit) {
+      throw new HttpException(
+        'You have used all your subscription tokens for this membership period. Extend or renew your membership to use AI again.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const updated = await this.prisma.subscription.updateMany({
+      where: { id: subscription.id, status: 'ACTIVE', periodEnd: { gt: now }, aiTokensUsed: { lt: limit } },
+      data: { aiTokensUsed: { increment: 1 } },
+    });
+    if (!updated.count) {
+      throw new HttpException(
+        'You have used all your subscription tokens for this membership period. Extend or renew your membership to use AI again.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    return { plan: subscription.plan, limit, used: subscription.aiTokensUsed + 1, remaining: Math.max(0, limit - subscription.aiTokensUsed - 1) };
+  }
 
   consume(userId: string, category: UsageCategory): void {
     const now = Date.now();

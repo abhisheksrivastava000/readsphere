@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { UsageService } from '../usage/usage.service';
@@ -15,8 +15,14 @@ export class AiController {
     private readonly usage: UsageService,
   ) {}
 
+  @Get('usage')
+  usageInfo(@Req() req: AuthedRequest) {
+    return this.usage.aiQuota(req.user.id);
+  }
+
   @Post('ask')
-  ask(@Req() req: AuthedRequest, @Body() dto: AskBookCompanionDto): Promise<{ answer: string }> {
+  async ask(@Req() req: AuthedRequest, @Body() dto: AskBookCompanionDto): Promise<{ answer: string }> {
+    await this.usage.consumeAiTokens(req.user.id);
     this.usage.consume(req.user.id, 'ai');
     return this.aiService.ask(dto);
   }

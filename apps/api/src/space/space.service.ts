@@ -3,8 +3,10 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ArticleStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -80,7 +82,12 @@ export class SpaceService {
     private readonly prisma: PrismaService,
     private readonly storage: BookStorageService,
     private readonly config: ConfigService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
+
+  private notify(input: { userId: string; type: 'COMMENT' | 'FOLLOW' | 'REPORT' | 'REFUND' | 'PAYOUT'; title: string; body: string; link: string }) {
+    return this.notifications ? this.notifications.create(input) : this.prisma.notification.create({ data: input });
+  }
 
   async listArticles(viewerId: string, scope?: string) {
     let where: Prisma.ArticleWhereInput;
@@ -385,14 +392,12 @@ export class SpaceService {
     if (article.authorId !== viewerId) {
       const name = authorName(comment.user);
       const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
-      await this.prisma.notification.create({
-        data: {
-          userId: article.authorId,
-          type: 'COMMENT',
-          title: 'New comment on your post',
-          body: `${name} commented on “${article.title || 'Untitled'}”: ${preview}`,
-          link: '/space',
-        },
+      await this.notify({
+        userId: article.authorId,
+        type: 'COMMENT',
+        title: 'New comment on your post',
+        body: `${name} commented on “${article.title || 'Untitled'}”: ${preview}`,
+        link: '/space',
       });
     }
     return {
@@ -456,14 +461,12 @@ export class SpaceService {
     } else {
       await this.prisma.authorFollow.create({ data: { followerId: viewerId, authorId } });
       const follower = await this.prisma.user.findUnique({ where: { id: viewerId }, select: authorSelect });
-      await this.prisma.notification.create({
-        data: {
-          userId: authorId,
-          type: 'FOLLOW',
-          title: 'New follower',
-          body: `${follower ? authorName(follower) : 'A reader'} started following you`,
-          link: '/space',
-        },
+      await this.notify({
+        userId: authorId,
+        type: 'FOLLOW',
+        title: 'New follower',
+        body: `${follower ? authorName(follower) : 'A reader'} started following you`,
+        link: '/space',
       });
     }
     const followerCount = await this.prisma.authorFollow.count({ where: { authorId } });

@@ -16,7 +16,8 @@ export class SearchController {
   ) {}
 
   @Post('story')
-  storySearch(@Req() req: AuthedRequest, @Body() dto: StorySearchDto) {
+  async storySearch(@Req() req: AuthedRequest, @Body() dto: StorySearchDto) {
+    await this.usage.consumeAiTokens(req.user.id);
     this.usage.consume(req.user.id, 'ai');
     return this.discovery.storySearch(dto.query);
   }

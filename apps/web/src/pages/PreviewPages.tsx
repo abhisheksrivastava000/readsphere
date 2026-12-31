@@ -2501,7 +2501,7 @@ export function ProfilePage() {
   </div>;
 }
 
-type ReminderSettings = { enabled: boolean; hour: number; utcOffset: number; lastSentAt: string | null };
+type ReminderSettings = { enabled: boolean; hour: number; utcOffset: number; lastSentAt: string | null; expiryReminders: boolean };
 
 export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean; onDarkModeChange: (enabled: boolean) => void }) {
   const [enabled, setEnabled] = useState(() => stored('readsphere-settings', { analytics: false, largeText: false }));
@@ -2535,10 +2535,10 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
     return () => { active = false; };
   }, []);
   const toggle = (key: keyof typeof enabled) => { const next = { ...enabled, [key]: !enabled[key] }; setEnabled(next); save('readsphere-settings', next); };
-  const saveReminder = async (patch: Partial<Pick<ReminderSettings, 'enabled' | 'hour'>>) => {
+  const saveReminder = async (patch: Partial<Pick<ReminderSettings, 'enabled' | 'hour' | 'expiryReminders'>>) => {
     if (!reminder) return;
     const previous = reminder;
-    const next = { enabled: reminder.enabled, hour: reminder.hour, utcOffset: new Date().getTimezoneOffset(), ...patch };
+    const next = { enabled: reminder.enabled, hour: reminder.hour, utcOffset: new Date().getTimezoneOffset(), expiryReminders: reminder.expiryReminders, ...patch };
     setReminder({ ...reminder, ...next });
     setReminderBusy(true);
     setReminderNotice('');
@@ -2592,6 +2592,7 @@ export function SettingsPage({ darkMode, onDarkModeChange }: { darkMode: boolean
     <div className="settings-list"><SettingToggle title="Dark mode" description="Use a darker color scheme throughout the app." enabled={darkMode} onToggle={() => onDarkModeChange(!darkMode)} />
       <div className="setting-row"><div><strong>Reading reminders</strong><span>Get one email a day when you have not logged any reading yet.</span></div><button className={`toggle ${reminder?.enabled ? 'on' : ''}`} role="switch" aria-checked={Boolean(reminder?.enabled)} aria-label="Reading reminders" disabled={!reminder || reminderBusy} onClick={() => void saveReminder({ enabled: !(reminder?.enabled ?? false) })}><i /></button></div>
       {reminder?.enabled && <div className="reminder-options"><label>Send reminder at<select value={reminder.hour} disabled={reminderBusy} onChange={(event) => void saveReminder({ hour: Number(event.target.value) })}>{[6, 8, 12, 18, 20].map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}</select></label><small>Uses your device time zone. The server emails you and sends a browser notification when the hour arrives and you have not read yet.</small>{pushSupported && <button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void togglePush()}>{pushSubscribed ? 'Turn off browser push' : 'Enable browser push'}</button>}<button type="button" className="quiet-text-button" disabled={reminderBusy} onClick={() => void sendTestReminder()}>Send test reminder</button></div>}
+      <div className="setting-row"><div><strong>Expiry reminders</strong><span>Get an email before a rental or membership ends, with a link to extend it.</span></div><button className={`toggle ${Boolean(reminder?.expiryReminders ?? true) ? 'on' : ''}`} role="switch" aria-checked={Boolean(reminder?.expiryReminders ?? true)} aria-label="Expiry reminders" disabled={!reminder || reminderBusy} onClick={() => void saveReminder({ expiryReminders: !(reminder?.expiryReminders ?? true) })}><i /></button></div>
       {reminderNotice && <p className="form-success" role="status">{reminderNotice}</p>}
       {reminderError && <p className="login-error" role="alert">{reminderError}</p>}
       <SettingToggle title="Larger reading text" description="Use a larger default size in the reader." enabled={enabled.largeText} onToggle={() => toggle('largeText')} /><SettingToggle title="Share anonymous usage data" description="Help improve the app. No reading content is shared." enabled={enabled.analytics} onToggle={() => toggle('analytics')} /><AccountSecurityCard /><PayoutSettingsCard /><ExportDataCard /><DeleteAccountCard /></div>
@@ -3315,7 +3316,7 @@ export function DictionaryPage() {
 type SubscriptionCheckout = { kind: 'SUBSCRIPTION'; plan: 'MONTHLY' | 'YEARLY'; title: string; prices: { USD: number; INR: number } };
 type SubscriptionApi = {
   subscription: { plan: 'MONTHLY' | 'YEARLY'; status: string; periodEnd: string; active: boolean } | null;
-  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number }[];
+  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number; aiTokens: number }[];
 };
 
 export function SubscriptionPage({ onCheckout }: { onCheckout: (request: SubscriptionCheckout) => void }) {
@@ -3334,7 +3335,7 @@ export function SubscriptionPage({ onCheckout }: { onCheckout: (request: Subscri
     {error && <p className="login-error" role="alert">{error}</p>}
     {activeSubscription && <section className="commerce-note"><strong>Membership active</strong><span> · {activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.</span></section>}
     <div className="plans-grid">
-      {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access.</p><strong>{formatDualMoney(plan.priceCents, plan.priceInrCents)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, prices: { USD: plan.priceCents, INR: plan.priceInrCents } })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
+      {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access and {plan.aiTokens} AI tokens for book chat and AI story search.</p><strong>{formatDualMoney(plan.priceCents, plan.priceInrCents)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, prices: { USD: plan.priceCents, INR: plan.priceInrCents } })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
     </div>
     {!data && !error && <p className="pricing-explainer">Loading membership plans…</p>}
     <p className="pricing-explainer">Book rentals are priced by book length for 7, 14 or 30 days. Choose “Rent to read” or “Rent audiobook” on a book page. Access ends automatically when the rental period ends.</p>

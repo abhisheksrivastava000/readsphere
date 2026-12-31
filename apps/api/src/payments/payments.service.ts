@@ -905,6 +905,7 @@ export class PaymentsService {
             currency: order.currency,
             periodEnd,
             expiryReminderSentAt: null,
+            aiTokensUsed: 0,
           },
         });
       }

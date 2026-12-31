@@ -5,19 +5,18 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GoogleAuth } from 'google-auth-library';
-import webpush from 'web-push';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../auth/mail.service';
 import { PushSubscriptionDto, RegisterPushDeviceDto, UpdateReminderDto } from './dto/reminder.dto';
+import { PushNotificationsService } from './push.service';
 
 const DEFAULT_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const SUBSCRIPTION_REMINDER_DAYS = 3;
 const RENTAL_REMINDER_DAYS = 1;
-const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 
 type ReminderUser = {
   id: string;
@@ -30,6 +29,7 @@ export type ReminderSettings = {
   hour: number;
   utcOffset: number;
   lastSentAt: Date | null;
+  expiryReminders: boolean;
 };
 
 @Injectable()
@@ -42,7 +42,12 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    @Optional() private readonly pushNotifications?: PushNotificationsService,
   ) {}
+
+  private pushService() {
+    return this.pushNotifications ?? new PushNotificationsService(this.prisma, this.config);
+  }
 
   onModuleInit() {
     this.timer = setInterval(() => void this.runScheduled(), this.checkInterval());
@@ -63,20 +68,12 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     return Number.isFinite(raw) && raw >= 1000 ? raw : DEFAULT_CHECK_INTERVAL_MS;
   }
 
-  private vapid() {
-    const publicKey = this.config.get<string>('WEB_PUSH_PUBLIC_KEY')?.trim();
-    const privateKey = this.config.get<string>('WEB_PUSH_PRIVATE_KEY')?.trim();
-    if (!publicKey || !privateKey) return null;
-    const subject = this.config.get<string>('WEB_PUSH_SUBJECT')?.trim() || 'mailto:support@readsphere.app';
-    return { publicKey, privateKey, subject };
-  }
-
   getPushConfig(): { publicKey: string | null } {
-    return { publicKey: this.vapid()?.publicKey ?? null };
+    return { publicKey: this.pushService().getPublicKey() };
   }
 
   async savePushSubscription(userId: string, dto: PushSubscriptionDto) {
-    if (!this.vapid()) throw new ServiceUnavailableException('Push reminders are not configured.');
+    if (!this.pushService().getPublicKey()) throw new ServiceUnavailableException('Push reminders are not configured.');
     await this.prisma.pushSubscription.upsert({
       where: { endpoint: dto.endpoint },
       create: { userId, endpoint: dto.endpoint, p256dh: dto.keys.p256dh, auth: dto.keys.auth },
@@ -107,13 +104,14 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
   async getSettings(userId: string): Promise<ReminderSettings> {
     const profile = await this.prisma.userProfile.findUnique({
       where: { userId },
-      select: { reminderEnabled: true, reminderHour: true, reminderUtcOffset: true, lastReminderSentAt: true },
+      select: { reminderEnabled: true, reminderHour: true, reminderUtcOffset: true, lastReminderSentAt: true, expiryReminderEnabled: true },
     });
     return {
       enabled: profile?.reminderEnabled ?? false,
       hour: profile?.reminderHour ?? 8,
       utcOffset: profile?.reminderUtcOffset ?? 0,
       lastSentAt: profile?.lastReminderSentAt ?? null,
+      expiryReminders: profile?.expiryReminderEnabled ?? true,
     };
   }
 
@@ -122,6 +120,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       reminderEnabled: dto.enabled,
       ...(dto.hour !== undefined ? { reminderHour: dto.hour } : {}),
       ...(dto.utcOffset !== undefined ? { reminderUtcOffset: dto.utcOffset } : {}),
+      ...(dto.expiryReminders !== undefined ? { expiryReminderEnabled: dto.expiryReminders } : {}),
     };
     await this.prisma.userProfile.upsert({
       where: { userId },
@@ -216,11 +215,12 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           id: true,
           plan: true,
           periodEnd: true,
-          user: { select: { id: true, email: true, profile: { select: { name: true } } } },
+          user: { select: { id: true, email: true, profile: { select: { name: true, expiryReminderEnabled: true } } } },
         },
         take: 500,
       });
       for (const subscription of subscriptions) {
+        if (subscription.user.profile?.expiryReminderEnabled === false) continue;
         const name = subscription.user.profile?.name?.trim() || subscription.user.email.split('@')[0];
         const planLabel = subscription.plan === 'YEARLY' ? 'yearly' : subscription.plan === 'MONTHLY' ? 'monthly' : subscription.plan.toLowerCase();
         const ends = subscription.periodEnd.toISOString().slice(0, 10);
@@ -257,11 +257,12 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           kind: true,
           expiresAt: true,
           book: { select: { title: true } },
-          user: { select: { id: true, email: true, profile: { select: { name: true } } } },
+          user: { select: { id: true, email: true, profile: { select: { name: true, expiryReminderEnabled: true } } } },
         },
         take: 500,
       });
       for (const rental of rentals) {
+        if (rental.user.profile?.expiryReminderEnabled === false) continue;
         const name = rental.user.profile?.name?.trim() || rental.user.email.split('@')[0];
         const ends = rental.expiresAt.toISOString().slice(0, 10);
         const label = rental.kind === 'AUDIO' ? 'audiobook' : 'ebook';
@@ -313,8 +314,9 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       '— ReadSphere',
     ].join('\n');
     const email = await this.mail.send(user.email, subject, text);
-    const push = await this.sendPush(user.id, { title: subject, body: goalLine, url: '/goals' });
-    const app = await this.sendNativePush(user.id, { title: subject, body: goalLine });
+    const deliveries = await this.pushService().deliver(user.id, { title: subject, body: goalLine, url: '/goals' });
+    const push = deliveries.push;
+    const app = deliveries.app;
     if (markSent) {
       await this.prisma.userProfile.updateMany({
         where: { userId: user.id },
@@ -322,107 +324,5 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return { email, push, app };
-  }
-
-  private fcm() {
-    const raw = this.config.get<string>('FCM_SERVICE_ACCOUNT_JSON')?.trim();
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as { project_id?: string; client_email?: string; private_key?: string };
-      if (!parsed.project_id || !parsed.client_email || !parsed.private_key) {
-        this.logger.warn('FCM_SERVICE_ACCOUNT_JSON is missing project_id, client_email or private_key.');
-        return null;
-      }
-      return {
-        projectId: parsed.project_id,
-        auth: new GoogleAuth({ credentials: parsed, scopes: [FCM_SCOPE] }),
-      };
-    } catch {
-      this.logger.warn('FCM_SERVICE_ACCOUNT_JSON is not valid JSON.');
-      return null;
-    }
-  }
-
-  private async fcmAccessToken(auth: GoogleAuth) {
-    const client = await auth.getClient();
-    const result = await client.getAccessToken();
-    if (!result.token) throw new Error('FCM access token was not returned.');
-    return result.token;
-  }
-
-  private async sendNativePush(userId: string, payload: { title: string; body: string }) {
-    const devices = await this.prisma.pushDevice.findMany({ where: { userId } });
-    if (!devices.length) return 0;
-    const fcm = this.fcm();
-    if (!fcm) return 0;
-    let accessToken: string;
-    try {
-      accessToken = await this.fcmAccessToken(fcm.auth);
-    } catch (error) {
-      this.logger.warn(`App notification sign-in failed: ${error instanceof Error ? error.message : 'unknown'}`);
-      return 0;
-    }
-    let delivered = 0;
-    for (const device of devices) {
-      const outcome = await this.sendFcmMessage(fcm.projectId, accessToken, device.token, payload);
-      if (outcome === 'sent') delivered += 1;
-      if (outcome === 'stale') await this.prisma.pushDevice.deleteMany({ where: { id: device.id } });
-    }
-    return delivered;
-  }
-
-  private async sendFcmMessage(
-    projectId: string,
-    accessToken: string,
-    token: string,
-    notification: { title: string; body: string },
-  ): Promise<'sent' | 'stale' | 'failed'> {
-    try {
-      const response = await fetch(
-        `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: { token, notification } }),
-        },
-      );
-      if (response.ok) return 'sent';
-      const text = await response.text().catch(() => '');
-      if (response.status === 404 || text.includes('UNREGISTERED') || text.includes('INVALID_ARGUMENT')) return 'stale';
-      this.logger.warn(`App notification failed: status ${response.status}`);
-      return 'failed';
-    } catch (error) {
-      this.logger.warn(`App notification failed: ${error instanceof Error ? error.message : 'unknown'}`);
-      return 'failed';
-    }
-  }
-
-  private async sendPush(userId: string, payload: { title: string; body: string; url: string }) {
-    const vapid = this.vapid();
-    if (!vapid) return 0;
-    const subscriptions = await this.prisma.pushSubscription.findMany({ where: { userId } });
-    if (!subscriptions.length) return 0;
-    webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
-    let delivered = 0;
-    for (const subscription of subscriptions) {
-      try {
-        await webpush.sendNotification(
-          {
-            endpoint: subscription.endpoint,
-            keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-          },
-          JSON.stringify(payload),
-        );
-        delivered += 1;
-      } catch (error) {
-        const statusCode = (error as { statusCode?: number }).statusCode;
-        if (statusCode === 404 || statusCode === 410) {
-          await this.prisma.pushSubscription.deleteMany({ where: { id: subscription.id } });
-        } else {
-          this.logger.warn(`Push reminder failed for subscription ${subscription.id}: ${error instanceof Error ? error.message : 'unknown'}`);
-        }
-      }
-    }
-    return delivered;
   }
 }

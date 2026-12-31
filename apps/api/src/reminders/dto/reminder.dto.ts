@@ -16,6 +16,10 @@ export class UpdateReminderDto {
   @Min(-840)
   @Max(840)
   utcOffset?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  expiryReminders?: boolean;
 }
 
 class PushKeysDto {

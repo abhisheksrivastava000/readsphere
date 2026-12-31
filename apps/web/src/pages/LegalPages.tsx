@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 
 export const SUPPORT_EMAIL = (import.meta.env.VITE_SUPPORT_EMAIL || 'support@readsphere.app').trim();
-const UPDATED = '30 December 2026';
+const OPERATOR_NAME = (import.meta.env.VITE_OPERATOR_NAME || '').trim();
+const OPERATOR_ADDRESS = (import.meta.env.VITE_OPERATOR_ADDRESS || '').trim();
+const GOVERNING_COUNTRY = (import.meta.env.VITE_GOVERNING_COUNTRY || '').trim();
+const UPDATED = '1 January 2027';
 
 function LegalLayout({ title, updated, children }: { title: string; updated?: string; children: ReactNode }) {
   return <main className="legal-page">
@@ -31,6 +34,9 @@ function LegalLayout({ title, updated, children }: { title: string; updated?: st
 export function SupportPage() {
   return <LegalLayout title="Support" updated={UPDATED}>
     <p>Need help with ReadSphere? Email us at <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. Write from the email address on your account when you can. We reply within one business day.</p>
+    {(OPERATOR_NAME || OPERATOR_ADDRESS) && (
+      <p><strong>Operator:</strong> {OPERATOR_NAME || 'ReadSphere'}{OPERATOR_ADDRESS ? `, ${OPERATOR_ADDRESS}` : ''}{GOVERNING_COUNTRY ? ` · Governing law: ${GOVERNING_COUNTRY}` : ''}.</p>
+    )}
 
     <h2>Sign in and account</h2>
     <ul>
@@ -46,6 +52,7 @@ export function SupportPage() {
       <li>To ask for a refund, email us with your account email, the item or plan name, and the payment or receipt reference. We check the payment and reply with the result.</li>
       <li>When we refund a payment, we remove the related access. This can end a rental or membership early.</li>
       <li>Your rental access ends at the expiry time shown on the book page and in <strong>Rent &amp; membership</strong>.</li>
+      <li>AI features (book chat, AI story search and the book companion) need an active membership. Each membership period includes a set number of AI tokens: 100 on Monthly and 1,500 on Yearly. One AI request uses one token. When your tokens are used up, you cannot use more AI until you extend or renew your membership.</li>
       <li>If your bank shows a payment but the item is still locked, send us the receipt reference and we will check it.</li>
       <li>Writers and sellers can connect or change a payout account or provider keys in <strong>Settings</strong>. Email us if your share does not look right.</li>
     </ul>
@@ -109,7 +116,7 @@ export function PrivacyPage() {
     <p>Where the law asks for a legal basis, we rely on these: our contract with you (account, purchases and reading tools); our legitimate interests (security, moderation and improving the service); your consent (notifications and the optional AI and audio features you use); and legal duties (such as payment and tax records). You can withdraw consent at any time in Settings or by email.</p>
 
     <h2>Who processes data for us</h2>
-    <p>We share only what each provider needs: hosting and database providers, object storage for uploaded files, Razorpay and Stripe for payments and payouts, Google for sign-in, our email provider for account and reminder emails, OpenRouter and ElevenLabs for AI and audio, the Dictionary API and Google Programmable Search for word lookup, and Firebase Cloud Messaging, Apple Push Notification service and browser push services for reminders. Apple App Store and Google Play handle app downloads and store data under their own policies. Our admin and support staff can see account, order and moderation data when they need it to help you or keep the community safe.</p>
+    <p>We share only what each provider needs: hosting and database providers, object storage for uploaded files, Razorpay and Stripe for payments and payouts, Google for sign-in, our email provider for account and reminder emails, OpenRouter and ElevenLabs for AI and audio, the Dictionary API and Google Programmable Search for word lookup, and Firebase Cloud Messaging, Apple Push Notification service and browser push services for reminders and notifications. Apple App Store and Google Play handle app downloads and store data under their own policies. Our admin and support staff can see account, order and moderation data when they need it to help you or keep the community safe.</p>
 
     <h2>International transfers</h2>
     <p>Some providers process data outside your country. Where the law requires it, we use contract terms or other safeguards for these transfers.</p>
@@ -122,7 +129,7 @@ export function PrivacyPage() {
       <li>Download a copy of your personal data in Settings, or ask us for one.</li>
       <li>Correct profile data in the app, or ask us to correct other data.</li>
       <li>Delete your account and data, or ask us to delete some content.</li>
-      <li>Turn reading reminders and browser or app notifications off at any time.</li>
+      <li>Turn reading reminders, expiry reminders and browser or app notifications off at any time in Settings.</li>
       <li>Object to or limit some processing.</li>
       <li>Complain to your local data protection authority.</li>
     </ul>
@@ -212,6 +219,6 @@ export function TermsPage() {
     <p>You can stop using ReadSphere at any time and delete your account in Settings (or ask us through support if you sell published books). We may suspend or close an account for a serious or repeated breach of these terms, or where the law requires it.</p>
 
     <h2>Changes and law</h2>
-    <p>We may update these terms and show the new date at the top. If you keep using ReadSphere after a change, the new terms apply. These terms are governed by the laws of the country where the ReadSphere operator is established. Contact support for the operator's legal name, address and governing-law country.</p>
+    <p>We may update these terms and show the new date at the top. If you keep using ReadSphere after a change, the new terms apply. {GOVERNING_COUNTRY ? `These terms are governed by the laws of ${GOVERNING_COUNTRY}.` : 'These terms are governed by the laws of the country where the ReadSphere operator is established.'}{OPERATOR_NAME ? ` The service is operated by ${OPERATOR_NAME}${OPERATOR_ADDRESS ? `, ${OPERATOR_ADDRESS}` : ''}.` : ''} Contact support for the operator's legal name, address and governing-law country.</p>
   </LegalLayout>;
 }

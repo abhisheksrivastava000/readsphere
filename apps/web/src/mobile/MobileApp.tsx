@@ -129,6 +129,13 @@ type MActivity = {
   following: number;
 };
 
+type AccountSearchResult = {
+  query: string;
+  books: { id: string; title: string; author: string; genre: string; access: 'owned' | 'rental' }[];
+  passages: { id: string; kind: 'HIGHLIGHT' | 'QUOTE'; bookId: string; bookTitle: string; chapter: string; text: string }[];
+  notes: MNote[];
+};
+
 type NarrationStatus = { status?: string; ready: boolean; configured?: boolean; error?: string | null };
 type MTab = 'home' | 'listen' | 'library' | 'chat' | 'activity' | 'search' | 'podcasts' | 'notepad' | 'more';
 type MoreKey = MFeatureKey | 'store' | 'home' | 'notepad' | 'whiteboards';
@@ -540,6 +547,9 @@ export function MobileApp() {
   const [messageDraft, setMessageDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [accountSearch, setAccountSearch] = useState<AccountSearchResult | null>(null);
+  const [accountSearchLoading, setAccountSearchLoading] = useState(false);
+  const [accountSearchError, setAccountSearchError] = useState('');
   const [selectedBook, setSelectedBook] = useState<MBook | null>(null);
   const [bookPreview, setBookPreview] = useState<{ bookId: string; loading?: boolean; error?: string; label?: string; text?: string } | null>(null);
   const [reportTarget, setReportTarget] = useState<{ targetType: 'ARTICLE' | 'COMMENT' | 'BOOK'; targetId: string; name: string } | null>(null);
@@ -874,6 +884,26 @@ export function MobileApp() {
   const writerResults = query ? writers.filter((writer) => writer.name.toLowerCase().includes(query)) : [];
   const postResults = query ? published.filter((article) => [article.title, article.subtitle, article.body, article.author.name].some((value) => value.toLowerCase().includes(query))) : [];
   const bookResults = query ? books.filter((book) => [book.title, book.author, book.genre, book.description, book.tagline].filter(Boolean).some((value) => String(value).toLowerCase().includes(query))) : books;
+  useEffect(() => {
+    if (!authed || !query) {
+      setAccountSearch(null);
+      setAccountSearchLoading(false);
+      setAccountSearchError('');
+      return;
+    }
+    let active = true;
+    setAccountSearchLoading(true);
+    setAccountSearchError('');
+    const timer = window.setTimeout(() => {
+      apiJson<AccountSearchResult>(`/me/search?q=${encodeURIComponent(query)}`)
+        .then((result) => { if (active) setAccountSearch(result); })
+        .catch((cause: unknown) => {
+          if (active) setAccountSearchError(errorText(cause, 'Could not search your saved items.'));
+        })
+        .finally(() => { if (active) setAccountSearchLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [authed, query]);
   const composeMax = COMPOSE_FORMATS.find((item) => item.id === composeFormat)?.max ?? 180;
   const activityList = activityTab === 'posts' ? activity?.posts ?? [] : activity?.liked ?? [];
 
@@ -1853,7 +1883,58 @@ export function MobileApp() {
                       <div className="m-book-grid">{bookResults.map(renderBookCard)}</div>
                     </section>
                   )}
-                  {writerResults.length === 0 && postResults.length === 0 && bookResults.length === 0 && (
+                  {accountSearchLoading && <p className="m-muted">Searching your library…</p>}
+                  {accountSearchError && <p className="m-inline-error" role="alert">{accountSearchError}</p>}
+                  {accountSearch && accountSearch.books.length > 0 && (
+                    <section>
+                      <h2 className="m-list-label">In your library</h2>
+                      <div className="m-account-list">
+                        {accountSearch.books.map((book) => (
+                          <button type="button" className="m-account-row" key={book.id} onClick={() => void openReaderById(book.id)}>
+                            <span className="m-account-copy">
+                              <strong>{book.title}</strong>
+                              <small>{book.author} · {book.genre} · {book.access === 'rental' ? 'Active rental' : 'Owned'}</small>
+                            </span>
+                            <Icon name="arrow" size={17} />
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {accountSearch && accountSearch.passages.length > 0 && (
+                    <section>
+                      <h2 className="m-list-label">Highlights &amp; quotes</h2>
+                      <div className="m-account-list">
+                        {accountSearch.passages.map((item) => (
+                          <button type="button" className="m-account-row" key={item.id} onClick={() => void openReaderById(item.bookId)}>
+                            <span className="m-account-copy">
+                              <em>{item.kind === 'QUOTE' ? 'Quote' : 'Highlight'} · {item.bookTitle}</em>
+                              <strong className="m-account-quote">“{item.text}”</strong>
+                            </span>
+                            <Icon name="arrow" size={17} />
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {accountSearch && accountSearch.notes.length > 0 && (
+                    <section>
+                      <h2 className="m-list-label">Notes</h2>
+                      <div className="m-account-list">
+                        {accountSearch.notes.map((note) => (
+                          <button type="button" className="m-account-row" key={note.id} onClick={() => { closePodcast(); setFeature(null); setTab('notepad'); setNoteDetail(note); }}>
+                            <span className="m-account-copy">
+                              {note.bookTitle && <em>{note.bookTitle}</em>}
+                              <strong>{note.title || 'Untitled note'}</strong>
+                              {note.subtitle && <small>{note.subtitle}</small>}
+                            </span>
+                            <Icon name="arrow" size={17} />
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {writerResults.length === 0 && postResults.length === 0 && bookResults.length === 0 && !accountSearchLoading && (accountSearch?.books.length ?? 0) === 0 && (accountSearch?.passages.length ?? 0) === 0 && (accountSearch?.notes.length ?? 0) === 0 && (
                     <div className="m-empty"><span className="m-empty-icon"><Icon name="search" size={22} /></span><h2>No results</h2><p>Try a different word or name.</p></div>
                   )}
                 </>

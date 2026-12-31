@@ -3,8 +3,10 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PassageKind } from '@prisma/client';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildGoalWeek, computeStreak, utcDay } from './goal-progress';
 import { SUBSCRIPTION_PLAN_LIST } from '../payments/pricing';
@@ -26,7 +28,14 @@ const MEDIA_PATTERN = /<(img|video|audio|iframe)\b|!\[[^\]]*\]\([^)]*\)|data:ima
 
 @Injectable()
 export class LibraryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly notifications?: NotificationsService,
+  ) {}
+
+  private notify(input: { userId: string; type: 'COMMENT' | 'FOLLOW' | 'REPORT' | 'REFUND' | 'PAYOUT'; title: string; body: string; link: string }) {
+    return this.notifications ? this.notifications.create(input) : this.prisma.notification.create({ data: input });
+  }
 
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -488,14 +497,12 @@ export class LibraryService {
     if (project && project.userId !== userId) {
       const name = comment.user.profile?.name?.trim() || comment.user.email.split('@')[0];
       const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
-      await this.prisma.notification.create({
-        data: {
-          userId: project.userId,
-          type: 'COMMENT',
-          title: 'New comment on your book',
-          body: `${name} commented on “${project.title || 'your book'}”: ${preview}`,
-          link: `/book/${bookId}`,
-        },
+      await this.notify({
+        userId: project.userId,
+        type: 'COMMENT',
+        title: 'New comment on your book',
+        body: `${name} commented on “${project.title || 'your book'}”: ${preview}`,
+        link: `/book/${bookId}`,
       });
     }
     return this.toCommentView(comment, userId);

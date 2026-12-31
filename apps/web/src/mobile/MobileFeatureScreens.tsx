@@ -167,7 +167,7 @@ type RentalItem = {
 };
 type SubscriptionApi = {
   subscription: { plan: 'MONTHLY' | 'YEARLY'; status: string; periodEnd: string; active: boolean } | null;
-  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number }[];
+  plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number; aiTokens: number }[];
 };
 
 export function MobileShelfScreen({ onBack, onOpenBook, onBrowse }: ScreenProps & {
@@ -676,7 +676,7 @@ export function MobileMembershipScreen({ onBack, onOpenBook, onOpenWebPath }: Sc
               <article className="m-feature-plan" key={plan.id}>
                 <span className="m-feature-eyebrow">MEMBERSHIP · {plan.days} DAYS</span>
                 <h2>{plan.name}</h2>
-                <p>Unlock every uploaded ebook while your membership is active.</p>
+                <p>Unlock every uploaded ebook while your membership is active. Includes {plan.aiTokens} AI tokens.</p>
                 <strong>{formatDualMoney(plan.priceCents, plan.priceInrCents, plan.currency)}</strong>
                 <button type="button" className="m-primary m-small" onClick={() => onOpenWebPath('/membership')}>{activeSubscription ? 'Extend on the web' : 'Choose plan on the web'}</button>
               </article>
@@ -770,7 +770,7 @@ export function MobileProfileScreen({ onBack, onSaved }: ScreenProps & { onSaved
   );
 }
 
-type ReminderSettings = { enabled: boolean; hour: number; utcOffset: number; lastSentAt: string | null };
+type ReminderSettings = { enabled: boolean; hour: number; utcOffset: number; lastSentAt: string | null; expiryReminders: boolean };
 type PayoutSettings = {
   razorpay: { connected: boolean; accountId: string | null; connectAvailable: boolean };
   stripe: { connected: boolean; pending: boolean; accountId: string | null; connectAvailable: boolean };
@@ -866,10 +866,10 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
       return 'Two-factor authentication is off.';
     });
   };
-  const saveReminder = (patch: Partial<Pick<ReminderSettings, 'enabled' | 'hour'>>) => {
+  const saveReminder = (patch: Partial<Pick<ReminderSettings, 'enabled' | 'hour' | 'expiryReminders'>>) => {
     if (!reminder) return;
     const previous = reminder;
-    const next = { enabled: reminder.enabled, hour: reminder.hour, utcOffset: new Date().getTimezoneOffset(), ...patch };
+    const next = { enabled: reminder.enabled, hour: reminder.hour, utcOffset: new Date().getTimezoneOffset(), expiryReminders: reminder.expiryReminders, ...patch };
     setReminder({ ...reminder, ...next });
     void run('reminder', async () => {
       try {
@@ -1004,6 +1004,10 @@ export function MobileSettingsScreen({ onBack, onOpenExternal, darkMode, onDarkM
                 <button type="button" className="m-feature-btn m-small" disabled={busy === 'test'} onClick={() => void testReminder()}>{busy === 'test' ? 'Sending…' : 'Send test reminder'}</button>
               </>
             )}
+            <div className="m-feature-toggle-row">
+              <div><strong>Expiry reminders</strong><span>Email before a rental or membership ends, with a link to extend it.</span></div>
+              <button type="button" role="switch" aria-checked={reminder?.expiryReminders !== false} aria-label="Expiry reminders" className={`m-feature-switch ${reminder?.expiryReminders !== false ? 'on' : ''}`} disabled={!reminder || busy === 'reminder'} onClick={() => saveReminder({ expiryReminders: reminder?.expiryReminders === false })}><i /></button>
+            </div>
           </section>
           {appPushAvailable && (
             <section className="m-feature-setting-card">
