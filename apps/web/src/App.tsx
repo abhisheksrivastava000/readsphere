@@ -138,6 +138,13 @@ type DiscoveryResult = { mode: 'ai' | 'local' | 'personalized' | 'popular'; item
 type BookChatCitation = { label: string; excerpt: string };
 type BookChatMessage = { id: string; role: 'USER' | 'ASSISTANT'; body: string; citations: BookChatCitation[]; createdAt: string };
 type BookChatHistory = { messages: BookChatMessage[]; progress: { position: string; percent: number } | null };
+type AiQuota = { active: boolean; plan: string | null; limit: number; used: number; remaining: number; periodEnd: string | null };
+
+function aiQuotaMessage(quota: AiQuota) {
+  if (quota.remaining > 0) return `AI tokens left: ${quota.remaining} of ${quota.limit} this membership period.`;
+  if (quota.active) return 'You have used all your subscription tokens for this membership period. Extend or renew your membership to use AI again.';
+  return 'AI features need an active membership.';
+}
 
 const coverStyles = [
   ['cover-rose', 'island'],
@@ -846,9 +853,17 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
   const [storyResult, setStoryResult] = useState<DiscoveryResult | null>(null);
   const [storyLoading, setStoryLoading] = useState(false);
   const [storyError, setStoryError] = useState('');
+
+  useEffect(() => {
+    if (mode !== 'story') return;
+    let active = true;
+    apiJson<AiQuota>('/ai/usage').then((result) => { if (active) setAiQuota(result); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [mode, storyResult, storyError]);
   const [accountResult, setAccountResult] = useState<AccountSearchResult | null>(null);
   const [accountLoading, setAccountLoading] = useState(false);
   const [accountError, setAccountError] = useState('');
+  const [aiQuota, setAiQuota] = useState<AiQuota | null>(null);
   const genreOptions = useMemo(() => [...new Set(catalog.map((book) => book.genre).filter(Boolean))], [catalog]);
 
   useEffect(() => {
@@ -940,6 +955,7 @@ function SearchPage({ catalog, wishlistIds, onToggleWishlist }: { catalog: Book[
       ? 'Story search used local catalog matching.'
       : 'No local catalog matches found. Try a different idea.';
   }
+  if (mode === 'story' && aiQuota && !aiBlocked) storyNote = `${storyNote} ${aiQuotaMessage(aiQuota)}`;
 
   return (
     <div className="listing-page">
@@ -1349,13 +1365,16 @@ function BookChatPanel({ book }: { book: Book }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [spoilerSafe, setSpoilerSafe] = useState(true);
+  const [quota, setQuota] = useState<AiQuota | null>(null);
   const chatPath = `/ai/books/${encodeURIComponent(book.id)}/chat`;
+  const refreshQuota = () => { apiJson<AiQuota>('/ai/usage').then(setQuota).catch(() => undefined); };
 
   useEffect(() => {
     if (!open) return;
     let active = true;
     setLoading(true);
     setError('');
+    refreshQuota();
     apiJson<BookChatHistory>(chatPath)
       .then((result) => {
         if (!active) return;
@@ -1384,6 +1403,7 @@ function BookChatPanel({ book }: { book: Book }) {
       setQuestion('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The book companion could not answer right now.');
+      refreshQuota();
     } finally {
       setBusy(false);
     }
@@ -1430,9 +1450,10 @@ function BookChatPanel({ book }: { book: Book }) {
       </div>}
       <form className="book-chat-form" onSubmit={(event) => void send(event)}>
         <input aria-label={`Question about ${book.title}`} value={question} maxLength={2000} onChange={(event) => { setQuestion(event.target.value); if (error) setError(''); }} placeholder={`Ask something about ${book.title}...`} />
-        <button className="button button-dark" type="submit" disabled={busy || !question.trim()}>{busy ? 'Thinking…' : 'Ask'}</button>
+        <button className="button button-dark" type="submit" disabled={busy || !question.trim() || quota?.remaining === 0}>{busy ? 'Thinking…' : 'Ask'}</button>
       </form>
       {error && <p className="reader-ai-error" role="alert">{error}</p>}
+      {quota && <small className="book-chat-note" role="status">{aiQuotaMessage(quota)}</small>}
       <small className="book-chat-note">Your question and the allowed book context are sent to the AI service. Chat history is saved to your account for this book.</small>
     </div>}
   </>;

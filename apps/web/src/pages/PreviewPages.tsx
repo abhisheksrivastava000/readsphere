@@ -3321,19 +3321,23 @@ type SubscriptionApi = {
 
 export function SubscriptionPage({ onCheckout }: { onCheckout: (request: SubscriptionCheckout) => void }) {
   const [data, setData] = useState<SubscriptionApi | null>(null);
+  const [aiQuota, setAiQuota] = useState<{ active: boolean; limit: number; used: number; remaining: number } | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
     apiJson<SubscriptionApi>('/me/subscription')
       .then((result) => { if (active) { setData(result); setError(''); } })
       .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load membership plans.')); });
+    apiJson<{ active: boolean; limit: number; used: number; remaining: number }>('/ai/usage')
+      .then((result) => { if (active) setAiQuota(result); })
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
   const activeSubscription = data?.subscription?.active ? data.subscription : null;
   return <div className="listing-page feature-page">
     <PageIntro label="READ A LITTLE MORE" title="Rent & membership" description="Rent one book for a short time, or unlock uploaded ebooks and audiobooks with a membership." />
     {error && <p className="login-error" role="alert">{error}</p>}
-    {activeSubscription && <section className="commerce-note"><strong>Membership active</strong><span> · {activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.</span></section>}
+    {activeSubscription && <section className="commerce-note"><strong>Membership active</strong><span> · {activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.{aiQuota?.active ? ` AI tokens: ${aiQuota.used} of ${aiQuota.limit} used (${aiQuota.remaining} left).` : ''}</span></section>}
     <div className="plans-grid">
       {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access and {plan.aiTokens} AI tokens for book chat and AI story search.</p><strong>{formatDualMoney(plan.priceCents, plan.priceInrCents)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, prices: { USD: plan.priceCents, INR: plan.priceInrCents } })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
     </div>

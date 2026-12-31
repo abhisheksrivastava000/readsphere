@@ -647,6 +647,7 @@ export function MobileMembershipScreen({ onBack, onOpenBook, onOpenWebPath }: Sc
 }) {
   const [data, setData] = useState<SubscriptionApi | null>(null);
   const [rentals, setRentals] = useState<RentalItem[]>([]);
+  const [aiQuota, setAiQuota] = useState<{ active: boolean; limit: number; used: number; remaining: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -655,6 +656,9 @@ export function MobileMembershipScreen({ onBack, onOpenBook, onOpenWebPath }: Sc
       .then(([subscriptionData, rentalData]) => { if (active) { setData(subscriptionData); setRentals(rentalData); setError(''); } })
       .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load membership plans.')); })
       .finally(() => { if (active) setLoading(false); });
+    apiJson<{ active: boolean; limit: number; used: number; remaining: number }>('/ai/usage')
+      .then((result) => { if (active) setAiQuota(result); })
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
   const activeSubscription = data?.subscription?.active ? data.subscription : null;
@@ -666,7 +670,7 @@ export function MobileMembershipScreen({ onBack, onOpenBook, onOpenWebPath }: Sc
       {activeSubscription && (
         <section className="m-feature-note">
           <strong>Membership active</strong>
-          <span>{activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.</span>
+          <span>{activeSubscription.plan === 'YEARLY' ? 'Yearly' : 'Monthly'} plan · access until {new Date(activeSubscription.periodEnd).toLocaleDateString()}.{aiQuota?.active ? ` AI tokens: ${aiQuota.used} of ${aiQuota.limit} used (${aiQuota.remaining} left).` : ''}</span>
         </section>
       )}
       {loading ? <p className="m-muted m-center">Loading plans…</p> : (
