@@ -612,6 +612,7 @@ function AppContent() {
           <NavLink to="/notifications" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="bell" />Notifications{unreadNotifications > 0 && <span className="nav-count">{unreadNotifications}</span>}</NavLink>
           <NavLink to="/whiteboards" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="board" />Whiteboards</NavLink>
           <NavLink to="/podcasts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="headphones" />Podcasts</NavLink>
+          {isAdmin && <NavLink to="/admin" end className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="list" />Admin dashboard</NavLink>}
         </nav>
         <div className="sidebar-note">
           <div className="note-icon"><Icon name="sparkle" size={17} /></div>
