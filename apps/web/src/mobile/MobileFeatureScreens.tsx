@@ -7,6 +7,7 @@ import { apiJson } from '../utils/apiClient';
 import { disableNativePush, enableNativePush, nativePushStatus, nativePushSupported, type NativePushStatus } from '../utils/nativePush';
 import { formatDualMoney } from '../utils/pricing';
 import type { MobileReaderBook } from './MobileReader';
+import { listOfflineBookIds } from './offlineBooks';
 
 export type MFeatureKey =
   | 'shelf'
@@ -179,6 +180,8 @@ export function MobileShelfScreen({ onBack, onOpenBook, onBrowse }: ScreenProps 
   const [library, setLibrary] = useState<LibraryItem[]>([]);
   const [rentals, setRentals] = useState<RentalItem[]>([]);
   const [subscription, setSubscription] = useState<SubscriptionApi['subscription']>(null);
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(new Set());
+  const [offlineNotice, setOfflineNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -194,11 +197,28 @@ export function MobileShelfScreen({ onBack, onOpenBook, onBrowse }: ScreenProps 
       setRentals(rentalData);
       setSubscription(subscriptionData.subscription);
       setError('');
+      setOfflineNotice('');
+      try {
+        window.localStorage.setItem('readsphere-offline-shelf', JSON.stringify({ library: libraryData, rentals: rentalData, subscription: subscriptionData.subscription }));
+      } catch { /* ignore storage limits */ }
     }).catch((cause: unknown) => {
-      if (active) setError(errorText(cause, 'Could not load your shelf.'));
+      if (!active) return;
+      try {
+        const cached = JSON.parse(window.localStorage.getItem('readsphere-offline-shelf') || 'null') as { library: LibraryItem[]; rentals: RentalItem[]; subscription: SubscriptionApi['subscription'] } | null;
+        if (cached) {
+          setLibrary(cached.library ?? []);
+          setRentals(cached.rentals ?? []);
+          setSubscription(cached.subscription ?? null);
+          setOfflineNotice('Showing your saved shelf offline. Connect to refresh.');
+          setError('');
+          return;
+        }
+      } catch { /* ignore bad cache */ }
+      setError(errorText(cause, 'Could not load your shelf.'));
     }).finally(() => {
       if (active) setLoading(false);
     });
+    listOfflineBookIds().then((ids) => { if (active) setOfflineIds(new Set(ids)); }).catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -214,13 +234,14 @@ export function MobileShelfScreen({ onBack, onOpenBook, onBrowse }: ScreenProps 
       const note = `Rental · ends ${new Date(rental.expiresAt).toLocaleDateString()}`;
       byId.set(rental.bookId, { book: rental.book, note });
     });
-    return [...byId.values()];
-  }, [library, rentals]);
+    return [...byId.values()].map((entry) => (offlineIds.has(entry.book.id) ? { ...entry, note: `${entry.note} · Offline` } : entry));
+  }, [library, rentals, offlineIds]);
 
   return (
     <FeatureShell title="My shelf" onBack={onBack}>
       <FeatureIntro label="YOUR LITTLE CORNER" title="My shelf" text="Books you own or rent, ready to read." />
       {error && <p className="m-inline-error" role="alert">{error}</p>}
+      {offlineNotice && <p className="m-feature-hint" role="status">{offlineNotice}</p>}
       {subscription?.active && (
         <section className="m-feature-note">
           <strong>Membership active</strong>

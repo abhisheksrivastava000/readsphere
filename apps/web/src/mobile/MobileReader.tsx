@@ -10,6 +10,7 @@ import { useBookNarrationPlayer } from '../utils/bookNarration';
 import { flattenEpubToc, getPdfSelectionInStage, getReaderSelection, isEpubCfi, type EpubTocItem, type ReaderSelection } from '../utils/readerSelection';
 import { MobilePdfPage, MobilePdfThumb } from './MobileReaderPdf';
 import { ReaderSettingsPanel, SelectionSheet } from './MobileReaderSheets';
+import { flushPendingProgress, getOfflineBook, getPendingProgress, removeOfflineBook, saveOfflineBook, savePendingProgress } from './offlineBooks';
 
 export type MobileReaderBook = {
   id: string;
@@ -122,6 +123,10 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   const [assistantError, setAssistantError] = useState('');
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [resizeTick, setResizeTick] = useState(0);
+  const [offlineSaved, setOfflineSaved] = useState(false);
+  const [offlineBusy, setOfflineBusy] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
+  const offlineDataRef = useRef<ArrayBuffer | null>(null);
   const narration = useBookNarrationPlayer(book.id, (message) => setNotice(message));
 
   const queueProgress = useCallback((position: string, percent: number) => {
@@ -135,7 +140,7 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
       void apiJson(`/me/progress/${encodeURIComponent(book.id)}`, {
         method: 'PUT',
         body: JSON.stringify(pending),
-      }).catch(() => undefined);
+      }).catch(() => savePendingProgress(book.id, pending));
     }, 600);
   }, [book.id]);
 
@@ -144,6 +149,26 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
   }, [queueProgress]);
 
   const handlePdfError = useCallback((message: string) => setNotice(message), []);
+
+  const toggleOffline = async () => {
+    if (!offlineDataRef.current || !format) return;
+    setOfflineBusy(true);
+    try {
+      if (offlineSaved) {
+        await removeOfflineBook(book.id);
+        setOfflineSaved(false);
+        setNotice('Offline copy removed from this device.');
+      } else {
+        await saveOfflineBook({ bookId: book.id, title: book.title, format, data: offlineDataRef.current });
+        setOfflineSaved(true);
+        setNotice('Saved for offline reading on this device.');
+      }
+    } catch {
+      setNotice('Could not save this book for offline reading.');
+    } finally {
+      setOfflineBusy(false);
+    }
+  };
 
   const resetWordLookup = useCallback(() => {
     wordLookupRequestRef.current += 1;
@@ -295,22 +320,35 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
     const load = async () => {
       try {
         if (!format) throw new Error('This book has no readable file yet.');
-        const saved = await apiJson<{ position: string; percent: number } | null>(`/me/progress/${encodeURIComponent(book.id)}`)
+        const pending = getPendingProgress(book.id);
+        const saved = pending ?? await apiJson<{ position: string; percent: number } | null>(`/me/progress/${encodeURIComponent(book.id)}`)
           .catch(() => null);
+        if (pending) void flushPendingProgress();
         if (!active) return;
         if (saved && typeof saved.percent === 'number') setEpubPercent(Math.min(100, Math.max(0, saved.percent)));
-        const response = await authenticatedFetch(`/books/${encodeURIComponent(book.id)}/read`);
+        const offline = await getOfflineBook(book.id).catch(() => null);
         if (!active) return;
-        if (!response.ok) {
-          const message = await responseError(response);
+        let data: ArrayBuffer;
+        if (offline?.data) {
+          data = offline.data;
+          offlineDataRef.current = data.slice(0);
+          setOfflineSaved(true);
+        } else {
+          setOfflineSaved(false);
+          const response = await authenticatedFetch(`/books/${encodeURIComponent(book.id)}/read`);
           if (!active) return;
-          setNoAccess(response.status === 403 || response.status === 404);
-          setError(message);
-          setPhase('error');
-          return;
+          if (!response.ok) {
+            const message = await responseError(response);
+            if (!active) return;
+            setNoAccess(response.status === 403 || response.status === 404);
+            setError(message);
+            setPhase('error');
+            return;
+          }
+          data = await response.arrayBuffer();
+          if (!active) return;
+          offlineDataRef.current = data.slice(0);
         }
-        const data = await response.arrayBuffer();
-        if (!active) return;
 
         if (format === 'PDF') {
           const pdfjs = await import('pdfjs-dist');
@@ -445,10 +483,23 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
       renditionRef.current = null;
       epubBookRef.current = null;
       pdfDocumentRef.current = null;
+      offlineDataRef.current = null;
     };
   // The reader loads once per book. Settings and text size change through effects below.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.id, format, retryTick, narration.stop]);
+
+  useEffect(() => {
+    const onOnline = () => { setIsOffline(false); void flushPendingProgress(); };
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    void flushPendingProgress();
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (format !== 'EPUB' || phase !== 'ready') return;
@@ -841,10 +892,14 @@ export default function MobileReader({ book, onClose, onOpenWeb, darkMode = fals
           </button>
           <button type="button" className={pageMode === 'single' ? 'active' : ''} aria-pressed={pageMode === 'single'} onClick={() => setPageMode('single')}>1 page</button>
           <button type="button" className={pageMode === 'double' ? 'active' : ''} aria-pressed={pageMode === 'double'} disabled={doublePageDisabled} title={doublePageDisabled ? 'Two-page view needs a wider screen' : undefined} onClick={() => setPageMode('double')}>2 pages</button>
+          <button type="button" className={offlineSaved ? 'active' : ''} aria-pressed={offlineSaved} disabled={offlineBusy} onClick={() => void toggleOffline()}>
+            <Icon name="shelf" size={15} /> {offlineBusy ? 'Saving…' : offlineSaved ? 'Remove offline' : 'Save offline'}
+          </button>
         </div>
       )}
 
       {notice && <p className="m-reader-notice" role="alert">{notice}</p>}
+      {isOffline && <p className="m-reader-notice" role="status">You are offline. Reading uses your saved copy; notes, highlights, AI and dictionary need a connection. Progress uploads when you are back online.</p>}
       {narration.active && <NarrationPlayer title={book.title} playing={narration.playing} currentTime={narration.currentTime} duration={narration.duration} rate={narration.rate} chapters={narration.chapters} onToggle={narration.toggle} onSeek={narration.seek} onSkip={narration.skip} onRate={narration.cycleRate} onClose={stopReadAloud} />}
 
       <div className={`m-reader-body m-reader-body-${theme}`}>
