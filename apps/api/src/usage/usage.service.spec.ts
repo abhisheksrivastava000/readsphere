@@ -93,6 +93,23 @@ describe('UsageService', () => {
     });
   });
 
+  it('adds bought token packs to the plan limit', async () => {
+    const prisma = {
+      subscription: {
+        findUnique: jest.fn().mockResolvedValue({
+          plan: 'MONTHLY',
+          status: 'ACTIVE',
+          periodEnd: new Date('2027-02-01T00:00:00Z'),
+          aiTokensUsed: 100,
+          aiTokensBonus: 50,
+        }),
+      },
+    };
+    const service = new UsageService(config, prisma as never);
+    const quota = await service.aiQuota('user-1');
+    expect(quota).toMatchObject({ active: true, limit: 150, used: 100, remaining: 50 });
+  });
+
   it('reports AI quota for a yearly membership', async () => {
     const prisma = {
       subscription: {

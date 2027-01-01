@@ -54,6 +54,8 @@ import { PublicDraftPage, SpacePage } from './pages/SpacePage';
 import { PrivacyPage, SupportPage, TermsPage } from './pages/LegalPages';
 import { AdminPayoutsPage } from './pages/AdminPayoutsPage';
 import { AdminReportsPage } from './pages/AdminReportsPage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { StatsPage } from './pages/StatsPage';
 import { AdminRefundsPage } from './pages/AdminRefundsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { PodcastsPage } from './pages/PodcastsPage';
@@ -84,11 +86,12 @@ type PaymentOptions = {
 };
 
 type CheckoutRequest = {
-  kind: 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION' | 'ARTICLE';
+  kind: 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION' | 'ARTICLE' | 'AI_TOKENS';
   book?: Book;
   articleId?: string;
   days?: number;
   plan?: 'MONTHLY' | 'YEARLY';
+  tokenPack?: 'TOKENS_50' | 'TOKENS_250';
   title: string;
   prices: { USD: number; INR: number };
 };
@@ -253,6 +256,7 @@ function AppContent() {
     { label: 'Highlights', path: '/highlights', icon: 'bookmark' },
     { label: 'Saved quotes', path: '/saved', icon: 'quote' },
     { label: 'Reading goals', path: '/goals', icon: 'target' },
+    { label: 'Reading stats', path: '/stats', icon: 'target' },
     { label: 'Personal notepad', path: '/notepad', icon: 'pen' },
     { label: 'Book Studio', path: '/studio', icon: 'book' },
     { label: 'Whiteboards', path: '/whiteboards', icon: 'board' },
@@ -261,6 +265,7 @@ function AppContent() {
     { label: 'Rentals & membership', path: '/membership', icon: 'headphones' },
     { label: 'Settings & security', path: '/settings', icon: 'settings' },
     ...(viewer?.role === 'ADMIN' || viewer?.role === 'SUPER_ADMIN' ? [
+      { label: 'Admin dashboard', path: '/admin', icon: 'list' as IconName },
       { label: 'Admin reports', path: '/admin/reports', icon: 'list' as IconName },
       { label: 'Admin refunds', path: '/admin/refunds', icon: 'list' as IconName },
       { label: 'Admin payouts', path: '/admin/payouts', icon: 'list' as IconName },
@@ -497,7 +502,9 @@ function AppContent() {
     void loadEntitlements();
     if (kind === 'ARTICLE' || articleId) setSpaceRefreshTick((tick) => tick + 1);
     notify(
-      kind === 'SUBSCRIPTION'
+      kind === 'AI_TOKENS'
+        ? 'Payment confirmed. AI tokens added to your membership.'
+        : kind === 'SUBSCRIPTION'
         ? 'Payment confirmed. Your membership is active.'
         : kind === 'ARTICLE'
           ? 'Payment confirmed. The article is now unlocked.'
@@ -654,6 +661,7 @@ function AppContent() {
             <Route path="/highlights" element={<HighlightsPage />} />
             <Route path="/saved" element={<SavedPage />} />
             <Route path="/goals" element={<GoalsPage />} />
+            <Route path="/stats" element={<StatsPage />} />
             <Route path="/notepad" element={<NotepadPage />} />
             <Route path="/studio" element={<BookStudioPage onNotify={notify} />} />
             <Route path="/whiteboards" element={<WhiteboardsPage onNotify={notify} />} />
@@ -669,6 +677,7 @@ function AppContent() {
             <Route path="/notifications" element={<NotificationsPage onUnreadChange={setUnreadNotifications} />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage darkMode={darkMode} onDarkModeChange={setDarkMode} />} />
+            <Route path="/admin" element={<AdminDashboardPage isAdmin={isAdmin} />} />
             <Route path="/admin/payouts" element={<AdminPayoutsPage isAdmin={isAdmin} />} />
             <Route path="/admin/reports" element={<AdminReportsPage isAdmin={isAdmin} />} />
             <Route path="/admin/refunds" element={<AdminRefundsPage isAdmin={isAdmin} />} />
@@ -2713,7 +2722,7 @@ function CheckoutModal({ request, onClose, onCompleted }: {
         const response = await authenticatedFetch('/payments/stripe/sessions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bookId: request.book?.id, articleId: request.articleId, kind: request.kind, days: request.days, plan: request.plan, currency }),
+          body: JSON.stringify({ bookId: request.book?.id, articleId: request.articleId, kind: request.kind, days: request.days, plan: request.plan, tokenPack: request.tokenPack, currency }),
         });
         if (response.status === 401) setAuthenticated(false);
         if (!response.ok) throw new Error(await responseError(response));

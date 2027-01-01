@@ -97,6 +97,11 @@ export class LibraryController {
     return this.library.deleteNote(req.user.id, id);
   }
 
+  @Get('stats')
+  getStats(@Req() req: AuthedRequest) {
+    return this.library.getStats(req.user.id);
+  }
+
   @Get('goals')
   getGoal(@Req() req: AuthedRequest) {
     return this.library.getGoal(req.user.id);

@@ -16,11 +16,13 @@ export type MFeatureKey =
   | 'highlights'
   | 'quotes'
   | 'goals'
+  | 'stats'
   | 'requests'
   | 'membership'
   | 'profile'
   | 'settings'
-  | 'notifications';
+  | 'notifications'
+  | 'admin';
 
 export type FeatureBook = {
   id: string;
@@ -461,6 +463,113 @@ export function MobileGoalsScreen({ onBack }: ScreenProps) {
               <button type="button" className="m-primary" disabled={busy === 'session'} onClick={() => void logSession()}>{busy === 'session' ? 'Logging…' : 'Log reading session'}</button>
             </section>
           )}
+        </>
+      )}
+    </FeatureShell>
+  );
+}
+
+type MobileReadingStats = {
+  totals: { minutes: number; pages: number; books: number };
+  daily: { date: string; minutes: number; pages: number; books: number }[];
+  activeDays: number;
+  streak: number;
+  week: { date: string; label: string; read: boolean; today: boolean }[];
+  booksStarted: number;
+  booksFinished: number;
+};
+
+export function MobileStatsScreen({ onBack }: ScreenProps) {
+  const [stats, setStats] = useState<MobileReadingStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<MobileReadingStats>('/me/stats')
+      .then((result) => { if (active) { setStats(result); setError(''); } })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load your reading stats.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  const readDays = (stats?.daily ?? []).filter((day) => day.minutes || day.pages || day.books);
+  return (
+    <FeatureShell title="Reading stats" onBack={onBack}>
+      <FeatureIntro label="YOUR READING" title="Reading stats" text="Your reading time, pages, books and streak from logged sessions." />
+      {error && <p className="m-inline-error" role="alert">{error}</p>}
+      {loading ? <p className="m-muted m-center">Loading your stats…</p> : stats && (
+        <>
+          <section className="m-feature-goal">
+            <span className="m-feature-eyebrow">TOTALS</span>
+            <h2>{stats.totals.minutes} minutes · {stats.totals.pages} pages</h2>
+            <p>{stats.totals.books} {stats.totals.books === 1 ? 'book' : 'books'} logged · {stats.booksStarted > 0 ? `${stats.booksFinished} of ${stats.booksStarted} started books finished` : 'No started books tracked yet'} · {stats.streak} day streak · {stats.activeDays} active days.</p>
+            <div className="m-feature-week">{stats.week.map((day, index) => <span key={`${day.date}-${index}`} className={`${day.read ? 'read' : ''} ${day.today ? 'today' : ''}`}><i>{day.label}</i><b /></span>)}</div>
+          </section>
+          <h2 className="m-list-label">Last 30 days</h2>
+          {readDays.length === 0
+            ? <p className="m-muted">No reading logged in the last 30 days.</p>
+            : readDays.map((day) => <p className="m-muted" key={day.date}>{new Date(`${day.date}T00:00:00Z`).toLocaleDateString()} · {day.minutes} min · {day.pages} pages · {day.books} {day.books === 1 ? 'book' : 'books'}</p>)}
+        </>
+      )}
+    </FeatureShell>
+  );
+}
+
+type MobileAdminOverview = {
+  users: number;
+  books: number;
+  activeMemberships: number;
+  activeRentals: number;
+  paidOrders: number;
+  revenue: { currency: string; orders: number; amountCents: number }[];
+  aiTokensUsed: number;
+  openReports: number;
+  studioPending: number;
+  payoutsPending: number;
+};
+
+export function MobileAdminScreen({ onBack }: ScreenProps) {
+  const [data, setData] = useState<MobileAdminOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson<MobileAdminOverview>('/admin/overview')
+      .then((result) => { if (active) { setData(result); setError(''); } })
+      .catch((cause: unknown) => { if (active) setError(errorText(cause, 'Could not load the admin dashboard.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  const rows: [string, number][] = data ? [
+    ['Readers', data.users],
+    ['Books', data.books],
+    ['Active memberships', data.activeMemberships],
+    ['Active rentals', data.activeRentals],
+    ['Paid orders', data.paidOrders],
+    ['AI tokens used', data.aiTokensUsed],
+    ['Open reports', data.openReports],
+    ['Books in review', data.studioPending],
+    ['Pending payouts', data.payoutsPending],
+  ] : [];
+  return (
+    <FeatureShell title="Admin dashboard" onBack={onBack}>
+      <FeatureIntro label="ADMIN" title="Admin dashboard" text="Sales, memberships, AI token use and open queues at a glance." />
+      {error && <p className="m-inline-error" role="alert">{error}</p>}
+      {loading ? <p className="m-muted m-center">Loading…</p> : data && (
+        <>
+          <div className="m-feature-list">
+            {rows.map(([label, value]) => (
+              <article className="m-feature-plan" key={label}>
+                <span className="m-feature-eyebrow">{label.toUpperCase()}</span>
+                <h2>{value}</h2>
+              </article>
+            ))}
+          </div>
+          <h2 className="m-list-label">Revenue</h2>
+          {data.revenue.length === 0
+            ? <p className="m-muted">No paid orders yet.</p>
+            : data.revenue.map((row) => (
+              <p className="m-muted" key={row.currency}>{row.currency === 'INR' ? `₹${(row.amountCents / 100).toLocaleString('en-IN')}` : `$${(row.amountCents / 100).toLocaleString('en-US')}`} · {row.orders} {row.orders === 1 ? 'order' : 'orders'} ({row.currency})</p>
+            ))}
         </>
       )}
     </FeatureShell>

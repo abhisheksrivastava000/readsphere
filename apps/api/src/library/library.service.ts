@@ -8,8 +8,8 @@ import {
 import { PassageKind } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { buildGoalWeek, computeStreak, utcDay } from './goal-progress';
-import { SUBSCRIPTION_PLAN_LIST } from '../payments/pricing';
+import { buildGoalWeek, buildReadingStats, computeStreak, utcDay } from './goal-progress';
+import { AI_TOKEN_PACK_LIST, SUBSCRIPTION_PLAN_LIST } from '../payments/pricing';
 import {
   CreateBookCommentDto,
   CreateBookRequestDto,
@@ -354,6 +354,27 @@ export class LibraryService {
     };
   }
 
+  async getStats(userId: string) {
+    const sessions = await this.prisma.readingSession.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 5000,
+      select: { amount: true, unit: true, createdAt: true },
+    });
+    const [booksStarted, booksFinished, libraryCount] = await Promise.all([
+      this.prisma.readingProgress.count({ where: { userId } }),
+      this.prisma.readingProgress.count({ where: { userId, percent: { gte: 99.5 } } }),
+      this.prisma.libraryItem.count({ where: { userId } }),
+    ]);
+    return {
+      ...buildReadingStats(sessions),
+      booksStarted,
+      booksFinished,
+      libraryCount,
+      recentSessions: sessions.slice(0, 10),
+    };
+  }
+
   async setGoal(userId: string, dto: UpdateGoalDto) {
     await this.prisma.readingGoal.upsert({
       where: { userId },
@@ -422,6 +443,7 @@ export class LibraryService {
     return {
       subscription: subscription ? { ...subscription, active } : null,
       plans: SUBSCRIPTION_PLAN_LIST,
+      aiTokenPacks: AI_TOKEN_PACK_LIST,
     };
   }
 

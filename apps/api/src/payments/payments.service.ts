@@ -12,6 +12,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import Stripe from 'stripe';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  AI_TOKEN_PACKS,
   RENTAL_DAYS,
   SUBSCRIPTION_PLANS,
   amountForCurrency,
@@ -21,6 +22,7 @@ import {
   pricePair,
   estimateWordCount,
   rentalQuoteCents,
+  type AiTokenPackId,
   type SubscriptionPlanId,
   type SupportedCurrency,
 } from './pricing';
@@ -32,13 +34,14 @@ import {
 } from './seller-payouts';
 
 type Buyer = { id: string; email: string };
-type CheckoutKind = 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION' | 'ARTICLE';
+type CheckoutKind = 'EBOOK' | 'RENT_EBOOK' | 'RENT_AUDIO' | 'AUDIOBOOK' | 'SUBSCRIPTION' | 'ARTICLE' | 'AI_TOKENS';
 export type CheckoutInput = {
   bookId?: string;
   articleId?: string;
   kind?: CheckoutKind;
   days?: number;
   plan?: SubscriptionPlanId;
+  tokenPack?: AiTokenPackId;
   currency?: SupportedCurrency;
 };
 type RazorpayOrder = { id: string };
@@ -58,6 +61,7 @@ type CheckoutTarget = {
   currency: string;
   days: number | null;
   plan: SubscriptionPlanId | null;
+  pack: AiTokenPackId | null;
 };
 type PayoutProvider = 'RAZORPAY' | 'STRIPE';
 type PayoutMode = 'DIRECT' | 'SELLER_KEYS';
@@ -508,8 +512,25 @@ export class PaymentsService {
   private async resolveCheckout(input: CheckoutInput): Promise<CheckoutTarget> {
     const kind: CheckoutKind = input.kind ?? 'EBOOK';
     const requestedCurrency = input.currency ? normalizeCurrency(input.currency) : null;
-    if (!['EBOOK', 'RENT_EBOOK', 'RENT_AUDIO', 'AUDIOBOOK', 'SUBSCRIPTION', 'ARTICLE'].includes(kind)) {
+    if (!['EBOOK', 'RENT_EBOOK', 'RENT_AUDIO', 'AUDIOBOOK', 'SUBSCRIPTION', 'ARTICLE', 'AI_TOKENS'].includes(kind)) {
       throw new BadRequestException('Unknown checkout type.');
+    }
+    if (kind === 'AI_TOKENS') {
+      const pack = input.tokenPack ? AI_TOKEN_PACKS[input.tokenPack] : undefined;
+      if (!pack) throw new BadRequestException('Choose a valid AI token pack.');
+      const currency = requestedCurrency ?? 'USD';
+      return {
+        kind,
+        bookId: null,
+        articleId: null,
+        sellerId: null,
+        bookTitle: pack.name,
+        amountCents: currency === 'INR' ? pack.priceInrCents : pack.priceCents,
+        currency,
+        days: null,
+        plan: null,
+        pack: pack.id,
+      };
     }
     if (kind === 'ARTICLE') {
       if (!input.articleId) throw new BadRequestException('Article id is required.');
@@ -552,6 +573,7 @@ export class PaymentsService {
         currency,
         days: null,
         plan: null,
+        pack: null,
       };
     }
     if (kind === 'SUBSCRIPTION') {
@@ -568,6 +590,7 @@ export class PaymentsService {
         currency,
         days: null,
         plan: plan.id,
+        pack: null,
       };
     }
     if (!input.bookId) throw new BadRequestException('Book id is required.');
@@ -600,6 +623,7 @@ export class PaymentsService {
         currency,
         days,
         plan: null,
+        pack: null,
       };
     }
     if (kind === 'AUDIOBOOK') {
@@ -614,6 +638,7 @@ export class PaymentsService {
         currency,
         days: null,
         plan: null,
+        pack: null,
       };
     }
     const prices = pricePair(book.priceCents, book.priceInrCents, book.currency);
@@ -627,10 +652,18 @@ export class PaymentsService {
       currency,
       days: null,
       plan: null,
+      pack: null,
     };
   }
 
   private async assertCanBuy(userId: string, target: CheckoutTarget) {
+    if (target.kind === 'AI_TOKENS') {
+      const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
+      if (!subscription || subscription.status !== 'ACTIVE' || subscription.periodEnd <= new Date()) {
+        throw new BadRequestException('AI token packs need an active membership.');
+      }
+      return;
+    }
     if (target.kind === 'ARTICLE' && target.articleId) {
       const article = await this.prisma.article.findUnique({
         where: { id: target.articleId },
@@ -663,7 +696,9 @@ export class PaymentsService {
     return this.prisma.paymentOrder.findFirst({
       where: target.kind === 'SUBSCRIPTION'
         ? { userId, kind: 'SUBSCRIPTION', subscriptionPlan: target.plan, status: 'PENDING' }
-        : target.kind === 'ARTICLE'
+        : target.kind === 'AI_TOKENS'
+          ? { userId, kind: 'AI_TOKENS', tokenPack: target.pack, status: 'PENDING' }
+          : target.kind === 'ARTICLE'
           ? { userId, kind: 'ARTICLE', articleId: target.articleId, status: 'PENDING' }
           : { userId, bookId: target.bookId, status: 'PENDING' },
       select: {
@@ -676,12 +711,13 @@ export class PaymentsService {
         articleId: true,
         rentalDays: true,
         subscriptionPlan: true,
+        tokenPack: true,
       },
     });
   }
 
   private assertPendingMatches(
-    pending: { provider: string; kind: string; articleId?: string | null; rentalDays: number | null; subscriptionPlan: string | null; currency: string },
+    pending: { provider: string; kind: string; articleId?: string | null; rentalDays: number | null; subscriptionPlan: string | null; tokenPack?: string | null; currency: string },
     target: CheckoutTarget,
     provider: string,
   ) {
@@ -691,6 +727,7 @@ export class PaymentsService {
       (pending.articleId ?? null) !== target.articleId ||
       (pending.rentalDays ?? null) !== target.days ||
       (pending.subscriptionPlan ?? null) !== target.plan ||
+      (pending.tokenPack ?? null) !== target.pack ||
       pending.currency !== target.currency
     ) {
       throw new ConflictException('Another checkout for this item is already in progress.');
@@ -776,6 +813,7 @@ export class PaymentsService {
           kind: target.kind,
           rentalDays: target.days,
           subscriptionPlan: target.plan,
+          tokenPack: target.pack,
           sellerId: target.sellerId,
           authorEarningsCents: authorEarnings,
           platformFeeCents: platformFee,
@@ -818,6 +856,7 @@ export class PaymentsService {
           kind: true,
           rentalDays: true,
           subscriptionPlan: true,
+          tokenPack: true,
           amountCents: true,
           currency: true,
           status: true,
@@ -906,8 +945,19 @@ export class PaymentsService {
             periodEnd,
             expiryReminderSentAt: null,
             aiTokensUsed: 0,
+            aiTokensBonus: 0,
           },
         });
+      } else if (order.kind === 'AI_TOKENS') {
+        const pack = order.tokenPack && order.tokenPack in AI_TOKEN_PACKS
+          ? AI_TOKEN_PACKS[order.tokenPack as AiTokenPackId]
+          : null;
+        if (pack) {
+          await transaction.subscription.updateMany({
+            where: { userId: order.userId, status: 'ACTIVE', periodEnd: { gt: now } },
+            data: { aiTokensBonus: { increment: pack.aiTokens } },
+          });
+        }
       }
       return { paid: true, bookId: order.bookId, articleId: order.articleId, kind: order.kind };
     });

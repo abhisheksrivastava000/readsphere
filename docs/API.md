@@ -42,9 +42,10 @@ deep link for native app sign-in and defaults to `readsphere://auth/callback`.
 | `GET` | `/me/profile` | Returns the authenticated user's profile (`id`, `email`, `role`, `emailVerified`, `twoFactorEnabled`). Requires `Authorization: Bearer <accessToken>`. |
 | `GET` | `/me/library` | List owned books with `hasEbook` and `hasAudio` flags. |
 | `GET` | `/me/rentals` | List the user's rentals with `active`, `expiresAt`, `kind` (`EBOOK` or `AUDIO`) and book details. |
-| `GET` | `/me/subscription` | Return the user's subscription (or `null`) and the available membership plans. |
+| `GET` | `/me/subscription` | Return the user's subscription (or `null`), the available membership plans, and `aiTokenPacks` (extra AI token packs with price and token amount). |
 | `GET` | `/me/progress/:bookId` | Return the saved reading position for a book. |
 | `PUT` | `/me/progress/:bookId` | Save `{ "position": "page:2", "percent": 40 }` for sample books, or an EPUB CFI for uploaded books. |
+| `GET` | `/me/stats` | Reading stats from logged sessions: `{ totals: { minutes, pages, books }, daily (last 30 days), activeDays, streak, week, booksStarted, booksFinished, libraryCount, recentSessions }`. |
 | `GET` | `/me/goals` | Get the reading goal. Returns `{ target, unit, period, completed, streak, week }`. |
 | `PUT` | `/me/goals` | Set target, unit (`books`, `minutes`, `pages`) and period (`year`, `month`, `day`). Returns the goal with `completed`, `streak`, and `week`. |
 | `POST` | `/me/goals/sessions` | Log a reading session. Body `{ "amount"?: number (1-100), "unit"?: "books"\|"minutes"\|"pages" }`. Returns the updated goal. |
@@ -228,6 +229,7 @@ script to create or rotate the super-admin account.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/admin/stats` | Counts books, users, posts, and comments. |
+| `GET` | `/admin/overview` | Admin dashboard totals: users, books, active memberships, active rentals, paid orders, revenue by currency, AI tokens used, open reports, studio books in review and pending payouts. |
 | `GET` | `/admin/books` | List catalog books and file formats. |
 | `POST` | `/admin/books` | Create a book with multipart fields `title`, `author`, `genre`, `price`, optional `currency` (`USD` or `INR`), optional `audiobookPrice`, optional `subtitle`, `tagline`, `description`, `isbn`, `publishedAt`, and required `file`. Prices are decimal major-unit amounts (for example `9.99`). |
 | `DELETE` | `/admin/books/:id` | Remove a book, its file metadata, stored files, and library entries. |
@@ -270,7 +272,7 @@ cannot set the purchase price.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/payments/options?currency=INR` | Publicly reports which configured providers can be offered for the currency. |
-| `POST` | `/payments/razorpay/orders` | Create or resume a Razorpay order. Body: `{ "bookId": "<UUID>", "kind": "EBOOK" }`. Optional `kind`: `EBOOK`, `RENT_EBOOK`, `RENT_AUDIO`, `AUDIOBOOK`, `SUBSCRIPTION`. Rentals add `days` (7, 14 or 30); subscriptions add `plan` (`MONTHLY` or `YEARLY`) and need no `bookId`. |
+| `POST` | `/payments/razorpay/orders` | Create or resume a Razorpay order. Body: `{ "bookId": "<UUID>", "kind": "EBOOK" }`. Optional `kind`: `EBOOK`, `RENT_EBOOK`, `RENT_AUDIO`, `AUDIOBOOK`, `SUBSCRIPTION`, `ARTICLE`, `AI_TOKENS`. Rentals add `days` (7, 14 or 30); subscriptions add `plan` (`MONTHLY` or `YEARLY`) and need no `bookId`. AI token packs add `tokenPack` (`TOKENS_50` or `TOKENS_250`) and need an active membership. A paid token pack adds its AI tokens to the current membership period. |
 | `POST` | `/payments/razorpay/verify` | Verify a captured payment signature and provider-side payment details. Body: `{ "orderId", "paymentId", "signature" }`. |
 | `POST` | `/payments/razorpay/webhook` | Verify Razorpay `payment.captured` webhooks using `RAZORPAY_WEBHOOK_SECRET`. |
 | `POST` | `/payments/stripe/sessions` | Create or resume a Stripe Checkout session. Uses the same body as Razorpay orders. Returns a hosted checkout URL. |

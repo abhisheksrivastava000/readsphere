@@ -2253,3 +2253,13 @@ body:has(.app-frame.theme-dark) { background: #141a16; }
 .app-frame.theme-dark .account-search-book small { color: #a9b3a4; }
 .app-frame.theme-dark .account-search-status { border-color: #344136; background: #1c2620; color: #a9b3a4; }
 .app-frame.theme-dark .account-search-more { color: #9ed3ad; }
+
+.list-label { margin: 22px 0 10px; font-size: 14px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #7f8c7d; }
+.stats-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 720px; }
+.stats-list li { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: center; font-size: 13px; color: #6b6252; }
+.stats-list li:nth-child(2):last-child { grid-template-columns: 110px 1fr; }
+.stats-bar { height: 8px; border-radius: 99px; background: #efe7d8; overflow: hidden; }
+.stats-bar span { display: block; height: 100%; background: #2f6a45; border-radius: 99px; }
+.app-frame.theme-dark .list-label { color: #a9b3a4; }
+.app-frame.theme-dark .stats-list li { color: #c8d1c3; }
+.app-frame.theme-dark .stats-bar { background: #344136; }

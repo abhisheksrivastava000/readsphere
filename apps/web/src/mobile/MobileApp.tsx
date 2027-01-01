@@ -14,6 +14,8 @@ import MobileWhiteboard from './MobileWhiteboard';
 import {
   MobileDictionaryScreen,
   MobileGoalsScreen,
+  MobileStatsScreen,
+  MobileAdminScreen,
   MobileMembershipScreen,
   MobilePassagesScreen,
   MobileProfileScreen,
@@ -160,6 +162,7 @@ const MORE_GROUPS: { label: string; pages: MoreEntry[] }[] = [
       { key: 'highlights', title: 'Highlights', detail: 'Passages you marked while reading.', icon: 'quote' },
       { key: 'quotes', title: 'Saved quotes', detail: 'Quotes you kept from books.', icon: 'bookmark' },
       { key: 'goals', title: 'Reading goals', detail: 'Set a target and log reading sessions.', icon: 'target' },
+      { key: 'stats', title: 'Reading stats', detail: 'See your reading time, pages and streaks.', icon: 'target' },
       { key: 'requests', title: 'Book requests', detail: 'Ask for a book you want to read.', icon: 'list' },
     ],
   },
@@ -170,6 +173,7 @@ const MORE_GROUPS: { label: string; pages: MoreEntry[] }[] = [
       { key: 'notifications', title: 'Notifications', detail: 'Comments, follows, report results, refunds and payouts.', icon: 'bell' },
       { key: 'profile', title: 'Profile', detail: 'Name, bio and avatar.', icon: 'user' },
       { key: 'settings', title: 'Settings', detail: 'Dark mode, reminders, payouts, 2FA and account security.', icon: 'settings' },
+      { key: 'admin', title: 'Admin dashboard', detail: 'Sales, memberships, AI token use and open queues.', icon: 'list' },
     ],
   },
 ];
@@ -1453,6 +1457,10 @@ export function MobileApp() {
         return <MobilePassagesScreen onBack={onBack} kind="QUOTE" onOpenBookById={(id) => void openReaderById(id)} />;
       case 'goals':
         return <MobileGoalsScreen onBack={onBack} />;
+      case 'stats':
+        return <MobileStatsScreen onBack={onBack} />;
+      case 'admin':
+        return <MobileAdminScreen onBack={onBack} />;
       case 'requests':
         return <MobileRequestsScreen onBack={onBack} />;
       case 'membership':
@@ -2019,7 +2027,7 @@ export function MobileApp() {
                 <section className="m-more-group" key={group.label}>
                   <h2 className="m-list-label">{group.label}</h2>
                   <div className="m-more-list">
-                    {group.pages.map((page) => (
+                    {group.pages.filter((page) => page.key !== 'admin' || isAdmin).map((page) => (
                       <button type="button" className="m-more-row" key={page.key} onClick={() => openMoreEntry(page.key)}>
                         <span className="m-more-icon"><Icon name={page.icon} size={19} /></span>
                         <span className="m-more-copy"><strong>{page.title}</strong><small>{page.detail}</small></span>

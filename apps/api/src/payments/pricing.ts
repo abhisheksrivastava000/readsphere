@@ -89,6 +89,18 @@ export function aiTokensForPlan(plan: string) {
 
 export const SUBSCRIPTION_PLAN_LIST = Object.values(SUBSCRIPTION_PLANS);
 
+export type AiTokenPackId = 'TOKENS_50' | 'TOKENS_250';
+
+export const AI_TOKEN_PACKS: Record<
+  AiTokenPackId,
+  { id: AiTokenPackId; name: string; aiTokens: number; priceCents: number; priceInrCents: number; currency: string }
+> = {
+  TOKENS_50: { id: 'TOKENS_50', name: '50 AI tokens', aiTokens: 50, priceCents: 299, priceInrCents: 14900, currency: 'USD' },
+  TOKENS_250: { id: 'TOKENS_250', name: '250 AI tokens', aiTokens: 250, priceCents: 999, priceInrCents: 49900, currency: 'USD' },
+};
+
+export const AI_TOKEN_PACK_LIST = Object.values(AI_TOKEN_PACKS);
+
 export const AUTHOR_SHARE_PERCENT = 90;
 export const PLATFORM_FEE_PERCENT = 100 - AUTHOR_SHARE_PERCENT;
 

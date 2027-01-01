@@ -214,6 +214,7 @@ model Subscription {
   periodEnd   DateTime
   expiryReminderSentAt DateTime?
   aiTokensUsed Int @default(0)
+  aiTokensBonus Int @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -229,6 +230,7 @@ model PaymentOrder {
   kind                String        @default("EBOOK")
   rentalDays          Int?
   subscriptionPlan    String?
+  tokenPack           String?
   sellerId            String?
   authorEarningsCents Int           @default(0)
   platformFeeCents    Int           @default(0)

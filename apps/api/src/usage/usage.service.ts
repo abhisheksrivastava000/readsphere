@@ -31,7 +31,7 @@ export class UsageService {
     if (!subscription || subscription.status !== 'ACTIVE' || subscription.periodEnd <= now) {
       return { active: false, plan: subscription?.plan ?? null, limit: 0, used: 0, remaining: 0, periodEnd: null };
     }
-    const limit = aiTokensForPlan(subscription.plan);
+    const limit = aiTokensForPlan(subscription.plan) + (subscription.aiTokensBonus ?? 0);
     const used = Math.min(subscription.aiTokensUsed, limit);
     return {
       active: true,
@@ -55,7 +55,7 @@ export class UsageService {
         HttpStatus.PAYMENT_REQUIRED,
       );
     }
-    const limit = aiTokensForPlan(subscription.plan);
+    const limit = aiTokensForPlan(subscription.plan) + (subscription.aiTokensBonus ?? 0);
     if (subscription.aiTokensUsed >= limit) {
       throw new HttpException(
         'You have used all your subscription tokens for this membership period. Extend or renew your membership to use AI again.',

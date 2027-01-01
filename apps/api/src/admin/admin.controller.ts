@@ -48,6 +48,11 @@ export class AdminController {
     return this.adminService.getStats();
   }
 
+  @Get('overview')
+  getOverview() {
+    return this.adminService.getOverview();
+  }
+
   @Get('books')
   listBooks() {
     return this.adminService.listBooks();

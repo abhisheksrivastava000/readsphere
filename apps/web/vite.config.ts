@@ -24,6 +24,10 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
         secure: false,
+        // Only forward API calls. Browser page loads for the /admin routes must get the web app.
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
+        },
       },
       '/books': {
         target: 'http://localhost:3000',
@@ -44,6 +48,10 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
         secure: false,
+        // Only forward API calls. Browser page loads for the /membership route must get the web app.
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) return '/index.html';
+        },
       },
       '/ai': {
         target: 'http://localhost:3000',

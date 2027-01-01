@@ -3313,10 +3313,13 @@ export function DictionaryPage() {
   </div>;
 }
 
-type SubscriptionCheckout = { kind: 'SUBSCRIPTION'; plan: 'MONTHLY' | 'YEARLY'; title: string; prices: { USD: number; INR: number } };
+type SubscriptionCheckout =
+  | { kind: 'SUBSCRIPTION'; plan: 'MONTHLY' | 'YEARLY'; title: string; prices: { USD: number; INR: number } }
+  | { kind: 'AI_TOKENS'; tokenPack: 'TOKENS_50' | 'TOKENS_250'; title: string; prices: { USD: number; INR: number } };
 type SubscriptionApi = {
   subscription: { plan: 'MONTHLY' | 'YEARLY'; status: string; periodEnd: string; active: boolean } | null;
   plans: { id: 'MONTHLY' | 'YEARLY'; name: string; priceCents: number; priceInrCents: number; currency: string; days: number; aiTokens: number }[];
+  aiTokenPacks?: { id: 'TOKENS_50' | 'TOKENS_250'; name: string; aiTokens: number; priceCents: number; priceInrCents: number; currency: string }[];
 };
 
 export function SubscriptionPage({ onCheckout }: { onCheckout: (request: SubscriptionCheckout) => void }) {
@@ -3341,6 +3344,13 @@ export function SubscriptionPage({ onCheckout }: { onCheckout: (request: Subscri
     <div className="plans-grid">
       {(data?.plans ?? []).map((plan) => <article className="plan-card" key={plan.id}><span className="eyebrow">MEMBERSHIP</span><h2>{plan.name}</h2><p>Unlock every uploaded ebook and audiobook while your membership is active. {plan.days} days of access and {plan.aiTokens} AI tokens for book chat and AI story search.</p><strong>{formatDualMoney(plan.priceCents, plan.priceInrCents)}</strong><button className="button button-outline" onClick={() => onCheckout({ kind: 'SUBSCRIPTION', plan: plan.id, title: plan.name, prices: { USD: plan.priceCents, INR: plan.priceInrCents } })}>{activeSubscription ? 'Extend membership' : 'Choose plan'}</button></article>)}
     </div>
+    {(data?.aiTokenPacks?.length ?? 0) > 0 && <>
+      <h2 className="list-label">Extra AI tokens</h2>
+      <p className="pricing-explainer">Running out? Add more AI tokens to your current membership period. Token packs need an active membership.</p>
+      <div className="plans-grid">
+        {data!.aiTokenPacks!.map((pack) => <article className="plan-card" key={pack.id}><span className="eyebrow">TOKEN PACK</span><h2>{pack.name}</h2><p>Adds {pack.aiTokens} AI tokens for book chat, book companion and AI story search in this membership period.</p><strong>{formatDualMoney(pack.priceCents, pack.priceInrCents)}</strong><button className="button button-outline" disabled={!activeSubscription} onClick={() => onCheckout({ kind: 'AI_TOKENS', tokenPack: pack.id, title: pack.name, prices: { USD: pack.priceCents, INR: pack.priceInrCents } })}>{activeSubscription ? 'Buy tokens' : 'Needs an active membership'}</button></article>)}
+      </div>
+    </>}
     {!data && !error && <p className="pricing-explainer">Loading membership plans…</p>}
     <p className="pricing-explainer">Book rentals are priced by book length for 7, 14 or 30 days. Choose “Rent to read” or “Rent audiobook” on a book page. Access ends automatically when the rental period ends.</p>
   </div>;

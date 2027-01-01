@@ -64,6 +64,41 @@ export class AdminService {
     return { books, users, posts, comments };
   }
 
+  async getOverview() {
+    const now = new Date();
+    const [users, books, activeMemberships, activeRentals, openReports, studioPending, payoutsPending, tokens, revenue] = await Promise.all([
+      this.prisma.user.count(),
+      this.prisma.book.count(),
+      this.prisma.subscription.count({ where: { status: 'ACTIVE', periodEnd: { gt: now } } }),
+      this.prisma.rental.count({ where: { expiresAt: { gt: now } } }),
+      this.prisma.userReport.count({ where: { status: 'OPEN' } }),
+      this.prisma.studioProject.count({ where: { status: 'IN_REVIEW' } }),
+      this.prisma.paymentOrder.count({
+        where: { status: 'PAID', refundStatus: { not: 'REFUNDED' }, payoutMode: 'PLATFORM', sellerId: { not: null }, authorEarningsCents: { gt: 0 }, payoutStatus: null },
+      }),
+      this.prisma.subscription.aggregate({ _sum: { aiTokensUsed: true } }),
+      this.prisma.paymentOrder.groupBy({
+        by: ['currency'],
+        where: { status: 'PAID', refundStatus: { not: 'REFUNDED' } },
+        _sum: { amountCents: true },
+        _count: { _all: true },
+      }),
+    ]);
+    const paidOrders = revenue.reduce((sum, row) => sum + row._count._all, 0);
+    return {
+      users,
+      books,
+      activeMemberships,
+      activeRentals,
+      paidOrders,
+      revenue: revenue.map((row) => ({ currency: row.currency, orders: row._count._all, amountCents: row._sum.amountCents ?? 0 })),
+      aiTokensUsed: tokens._sum.aiTokensUsed ?? 0,
+      openReports,
+      studioPending,
+      payoutsPending,
+    };
+  }
+
   listBooks() {
     return this.prisma.book.findMany({
       include: { files: true },
